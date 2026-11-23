@@ -1,6 +1,6 @@
 package com.topodroid.TDX;
 
-import android.database.sqlite.SQLiteDatabase;
+import io.requery.android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import androidx.test.platform.app.InstrumentationRegistry;

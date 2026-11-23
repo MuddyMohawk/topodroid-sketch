@@ -1,7 +1,7 @@
 package com.topodroid.TDX;
 
 import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
+import io.requery.android.database.sqlite.SQLiteDatabase;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.topodroid.TDX.qa.TestTier;
 import com.topodroid.qa.TestFeatures;

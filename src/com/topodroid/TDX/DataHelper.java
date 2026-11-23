@@ -47,10 +47,8 @@ import android.content.DialogInterface;
 import android.database.Cursor;
 import android.database.SQLException;
 import android.database.DataSetObservable;
-import android.database.DatabaseUtils.InsertHelper;
-import android.database.sqlite.SQLiteDatabase;
-// import android.database.sqlite.SQLiteOpenHelper;
-import android.database.sqlite.SQLiteStatement;
+import io.requery.android.database.sqlite.SQLiteDatabase;
+import io.requery.android.database.sqlite.SQLiteStatement;
 import android.database.sqlite.SQLiteException;
 import android.database.sqlite.SQLiteDiskIOException;
 
@@ -2162,105 +2160,54 @@ public class DataHelper extends DataSetObservable
   public long insertImportShots( long sid, long id, ArrayList< ParserShot > shots )
   {
     if ( myDB == null ) return -1L;
-    // if ( myDB == null ) return -1L;
-    long millis = 0L;
-    long color  = 0L;
-
-    InsertHelper ih = new InsertHelper( myDB, SHOT_TABLE ); // DEPRECATED API-17
-    // TODO use SQliteStatement
-    final int surveyIdCol = ih.getColumnIndex( "surveyId" );
-    final int idCol       = ih.getColumnIndex( "id" );
-    final int fStationCol = ih.getColumnIndex( "fStation" );
-    final int tStationCol = ih.getColumnIndex( "tStation" );
-    final int distanceCol = ih.getColumnIndex( "distance" );
-    final int bearingCol  = ih.getColumnIndex( "bearing" );
-    final int clinoCol    = ih.getColumnIndex( "clino" );
-    final int rollCol     = ih.getColumnIndex( "roll" );
-    final int accelerationCol = ih.getColumnIndex( "acceleration" );
-    final int magneticCol = ih.getColumnIndex( "magnetic" );
-    final int dipCol      = ih.getColumnIndex( "dip" );
-    final int extendCol   = ih.getColumnIndex( "extend" );
-    final int flagCol     = ih.getColumnIndex( "flag" );
-    final int legCol      = ih.getColumnIndex( "leg" );
-    final int statusCol   = ih.getColumnIndex( "status" );
-    final int commentCol  = ih.getColumnIndex( "comment" );
-    final int typeCol     = ih.getColumnIndex( "type" );
-    final int millisCol   = ih.getColumnIndex( "millis" );
-    final int colorCol    = ih.getColumnIndex( "color" );
-    final int stretchCol  = ih.getColumnIndex( "stretch" );
-    final int addressCol  = ih.getColumnIndex( "address" );
-    final int rawMxCol    = ih.getColumnIndex( "rawMx" );
-    final int rawMyCol    = ih.getColumnIndex( "rawMy" );
-    final int rawMzCol    = ih.getColumnIndex( "rawMz" );
-    final int rawGxCol    = ih.getColumnIndex( "rawGx" );
-    final int rawGyCol    = ih.getColumnIndex( "rawGy" );
-    final int rawGzCol    = ih.getColumnIndex( "rawGz" );
+    ContentValues values = new ContentValues();
+    values.put( "surveyId", sid );
+    values.put( "acceleration", 0.0 );
+    values.put( "magnetic", 0.0 );
+    values.put( "dip", 0.0 );
+    values.put( "status", 0 );
+    values.put( "type", 0 );
+    values.put( "millis", 0L );
+    values.put( "color", 0L );
+    values.put( "stretch", 0.0 );
+    values.put( "address", "" );
+    values.put( "rawMx", 0 );
+    values.put( "rawMy", 0 );
+    values.put( "rawMz", 0 );
+    values.put( "rawGx", 0 );
+    values.put( "rawGy", 0 );
+    values.put( "rawGz", 0 );
+    myDB.beginTransaction();
     try {
-      // myDB.execSQL("PRAGMA synchronous=OFF");
-      // myDB.setLockingEnabled( false );
-      myDB.beginTransaction();
-      for ( ParserShot s : shots ) {
-        ih.prepareForInsert();
-        ih.bind( surveyIdCol, sid );
-        ih.bind( idCol, id );
-        ih.bind( fStationCol, s.from );
-        ih.bind( tStationCol, s.to);
-        ih.bind( distanceCol, s.len );
-        ih.bind( bearingCol, s.ber );
-        ih.bind( clinoCol, s.cln );
-        ih.bind( rollCol, s.rol);
-        ih.bind( accelerationCol, 0.0);
-        ih.bind( magneticCol, 0.0);
-        ih.bind( dipCol, 0.0);
-        ih.bind( extendCol, s.extend );
-        ih.bind( flagCol, (s.duplicate ? DBlock.FLAG_DUPLICATE : 0)
-                       | (s.surface ? DBlock.FLAG_SURFACE : 0)
-                       | (s.backshot ? DBlock.FLAG_BACKSHOT : 0)
-                       | (s.noPlot ? DBlock.FLAG_NONE : 0) );
-        ih.bind( legCol, s.leg );
-        ih.bind( statusCol, 0 );
-        ih.bind( commentCol, s.comment );
-        ih.bind( typeCol, 0 ); // parser shot are not-modifiable
-        ih.bind( millisCol, millis );
-        ih.bind( colorCol, color );
-	ih.bind( stretchCol, 0.0 );
-	ih.bind( addressCol, "" );
-	ih.bind( rawMxCol, 0 );
-	ih.bind( rawMyCol, 0 );
-	ih.bind( rawMzCol, 0 );
-	ih.bind( rawGxCol, 0 );
-	ih.bind( rawGyCol, 0 );
-	ih.bind( rawGzCol, 0 );
-        ih.execute();
+      for ( ParserShot shot : shots ) {
+        values.put( "id", id );
+        // InsertHelper used a column's declared default when its bound value was null.
+        if ( shot.from == null ) values.remove( "fStation" ); else values.put( "fStation", shot.from );
+        if ( shot.to == null ) values.remove( "tStation" ); else values.put( "tStation", shot.to );
+        if ( shot.comment == null ) values.remove( "comment" ); else values.put( "comment", shot.comment );
+        values.put( "distance", shot.len );
+        values.put( "bearing", shot.ber );
+        values.put( "clino", shot.cln );
+        values.put( "roll", shot.rol );
+        values.put( "extend", shot.extend );
+        values.put( "leg", shot.leg );
+        values.put( "flag", (shot.duplicate ? DBlock.FLAG_DUPLICATE : 0)
+                          | (shot.surface ? DBlock.FLAG_SURFACE : 0)
+                          | (shot.backshot ? DBlock.FLAG_BACKSHOT : 0)
+                          | (shot.noPlot ? DBlock.FLAG_NONE : 0) );
+        myDB.insertOrThrow( SHOT_TABLE, null, values );
         ++id;
       }
       myDB.setTransactionSuccessful();
-    } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-    } catch (SQLiteException e ) { logError("parser shot insert", e);
+    } catch ( SQLiteDiskIOException e ) {
+      handleDiskIOError( e );
+      throw e;
+    } catch ( SQLiteException e ) {
+      logError( "parser shot insert", e );
+      throw e;
     } finally {
-      ih.close(); // FIXME this was before endTransaction
       myDB.endTransaction();
-      // myDB.setLockingEnabled( true );
-      // myDB.execSQL("PRAGMA synchronous=NORMAL");
     }
-    /* ---- IF_COSURVEY
-    if ( mListeners != null ) {
-      // synchronized( mListeners )
-      for ( ParserShot s : shots ) {
-        mListeners.onInsertShot( sid, id, millis, color, s.from, s.to, s.len, s.ber, s.cln, s.rol,
-                        s.extend, 0.0, // stretch = 0.0
-                        s.duplicate ? DBlock.FLAG_DUPLICATE    // flag
-                          : s.surface ? DBlock.FLAG_SURFACE 
-                          // : s.commented ? DBlock.FLAG_COMMENTED 
-                          : s.backshot ? DBlock.FLAG_BACKSHOT
-                          : 0,
-                        s.leg, // leg
-                        0L, // status
-                        0L, // shot_type: parser-shots are not modifiable
-                        s.comment );
-      }
-    }
-    */
     return id;
   }
   

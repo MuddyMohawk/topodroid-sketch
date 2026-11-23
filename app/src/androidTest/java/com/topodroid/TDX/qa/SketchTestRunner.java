@@ -56,7 +56,8 @@ public final class SketchTestRunner extends AndroidJUnitRunner {
       List<String> names = Collections.list(dex.entries());
       Collections.sort(names);
       for (String name : names) {
-        if (!name.startsWith("com.topodroid.")) continue;
+        // D8 lambda wrappers have no JUnit methods and may reference interfaces absent on API 21.
+        if (!name.startsWith("com.topodroid.") || name.contains("$$ExternalSynthetic")) continue;
         Class<?> cls = Class.forName(name, false, getContext().getClassLoader());
         if(!java.lang.reflect.Modifier.isPublic(cls.getModifiers()) || java.lang.reflect.Modifier.isAbstract(cls.getModifiers()) || cls.isAnonymousClass() || cls.isLocalClass())continue;
         for (Method method : cls.getMethods()) {

@@ -60,8 +60,9 @@ public class SqliteEngineInstrumentedTest {
       try (android.database.sqlite.SQLiteDatabase platform = android.database.sqlite.SQLiteDatabase.create(null);
            Cursor cursor = platform.rawQuery("SELECT sqlite_version(), sqlite_source_id()", null)) {
         assertTrue(cursor.moveToFirst());
-        if (!SOURCE_ID.equals(cursor.getString(1))) {
-          assertNotEquals(cursor.getString(1), scalar(db, "SELECT sqlite_source_id()"));
+        // These Android releases ship older engines. Also check the JNI path above on newer devices.
+        if (android.os.Build.VERSION.SDK_INT <= 33) {
+          assertNotEquals("Platform SQLite was used", cursor.getString(0), version);
         }
         report("bundled=" + version + " source=" + SOURCE_ID + " native=" + library
             + " platform=" + cursor.getString(0) + " platformSource=" + cursor.getString(1));

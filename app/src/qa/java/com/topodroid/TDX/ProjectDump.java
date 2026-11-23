@@ -1,7 +1,7 @@
 package com.topodroid.TDX;
 
 import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
+import io.requery.android.database.sqlite.SQLiteDatabase;
 import com.topodroid.types.PlotType;
 import java.io.*;
 import java.nio.ByteBuffer;

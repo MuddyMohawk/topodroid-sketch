@@ -93,7 +93,6 @@ import android.os.RemoteException;
 // import android.os.Debug;
 // import android.os.SystemClock; // FIXME TROBOT
 
-// import android.database.sqlite.SQLiteDatabase;
 
 import android.app.Application;
 import android.app.Activity;
