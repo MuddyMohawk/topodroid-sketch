@@ -113,8 +113,9 @@ public final class QaFixtureRule implements TestRule {
       boolean emulator = false;
       try { emulator = "1".equals(Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null,"ro.kernel.qemu")); }
       catch (Exception ex) { throw new IllegalStateException("Cannot establish fixture target safety", ex); }
-      boolean safePhysical = SketchTestRunner.PHYSICAL_CLASS.equals(description.getClassName()) &&
-          "true".equals(InstrumentationRegistry.getArguments().getString("qa_physical"));
+      boolean safePhysical = !emulator && SketchTestRunner.permitsTarget(false,
+          description.getClassName() + "#" + description.getMethodName(),
+          "true".equals(InstrumentationRegistry.getArguments().getString("qa_physical")));
       if (!emulator && !safePhysical) throw new AssertionError("Unsafe physical target refused before fixture setup");
       Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
       // UiAutomator otherwise inserts its own ten-second idle wait before every query.

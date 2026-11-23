@@ -93,12 +93,26 @@ final class SketchDrawingRewrite {
       else if (curve != 0) throw new IOException("Invalid curve flag");
     }
   }
-  private byte[] run() throws IOException {
+  interface RecordVisitor {
+    void record(char kind, int scrap, int start, int end, int mediaIdOffset) throws IOException;
+  }
+
+  /** Walk the original bytes without constructing drawing objects or applying any edits. */
+  static int scan(byte[] source, RecordVisitor visitor) throws IOException {
+    SketchDrawingRewrite parser = new SketchDrawingRewrite(source, Collections.emptyMap(), 0, 0);
+    parser.readRecords(visitor);
+    return parser.version;
+  }
+
+  private void readRecords(RecordVisitor visitor) throws IOException {
     if (in.readUnsignedByte() != 'V') throw new IOException("Missing drawing version");
     version = in.readInt();
     if (version < 207038 || version > 604028) throw new IOException("Unsupported drawing version: " + version);
     boolean header = false, end = false;
+    int scrap = 0;
     while (!end && bytes.available() > 0) {
+      int start = position();
+      int mediaIdOffset = -1;
       int kind = in.readUnsignedByte();
       switch (kind) {
         case 'S':
@@ -107,7 +121,7 @@ final class SketchDrawingRewrite {
         case 'I':
           bounds = position(); minX = in.readFloat(); minY = in.readFloat(); maxX = in.readFloat(); maxY = in.readFloat();
           int north = in.readInt(); if (north == 1) skip(16); else if (north != 0) throw new IOException("Invalid bounds"); break;
-        case 'N': skip(4); break;
+        case 'N': scrap = in.readInt(); break;
         case 'P': {
           int coordinates = position(); skip(8); String symbol = string(false);
           if (version >= 401147) string(false);
@@ -135,7 +149,10 @@ final class SketchDrawingRewrite {
           if (kind == 'T') { if (version > 401090) skip(4); if (version > 401160) skip(4); }
           else { if (version >= 401090) skip(4); if (kind == 'Y' ? version >= 401160 : version > 401160) skip(4); }
           string(false); string(false);
-          if (kind != 'T') skip(4);
+          if (kind != 'T') {
+            mediaIdOffset = position();
+            skip(4);
+          }
           if (kind == 'Y' && version >= 602067) {
             string(false); int picture = in.readInt();
             if (picture == 1) skip(12); else if (picture != 0) throw new IOException("Invalid picture flag");
@@ -156,8 +173,13 @@ final class SketchDrawingRewrite {
         case 'E': end = true; break;
         default: throw new IOException("Unsupported drawing record: " + kind);
       }
+      if (visitor != null) visitor.record((char)kind, scrap, start, position(), mediaIdOffset);
     }
     if (!header || !end || bytes.available() != 0) throw new IOException("Incomplete drawing");
+  }
+
+  private byte[] run() throws IOException {
+    readRecords(null);
     if (bounds >= 0 && (dx != 0 || dy != 0)) {
       number(bounds,minX); number(bounds+4,minY); number(bounds+8,maxX); number(bounds+12,maxY);
     }

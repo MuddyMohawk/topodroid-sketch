@@ -14,6 +14,7 @@
 - Compass `.dat` import now uses the Android provider's display name, so valid files exposed through opaque URI IDs retain their `.dat` suffix.
 - Native Sketch ZIP import preserves fixed-point horizontal and vertical accuracy even when the point has no converted coordinate system.
 - Native Sketch survey ZIPs serialize shot distances to 0.001 m and bearings and inclinations to 0.01 degrees in `survey.sql`; ZIP round trips can round stored measurements and are not exact-value recovery snapshots.
+- A literal line break in a database comment splits its record in native Sketch `survey.sql`. The current ZIP importer reads one line per record and cannot reconstruct that comment.
 - GPX export filenames now resolve back to the GPX format through the shared extension registry.
 - Sketch symbol files now carry private `sketch_picker_category`, `sketch_picker_section`, and `sketch_search_terms` directives; a future Vanilla symbol conversion path must strip or safely ignore these directives while preserving the standard symbol definition.
 

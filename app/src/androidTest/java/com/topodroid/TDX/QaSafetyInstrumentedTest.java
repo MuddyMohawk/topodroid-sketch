@@ -48,13 +48,20 @@ public class QaSafetyInstrumentedTest {
     assertEquals(sentinel,data.getSurveyId("unrelated_sentinel"));
     assertTrue("Unrelated survey files must survive",sentinelFile.isFile());
   }
-  @Test public void physicalGuard_acceptsOnlyExplicitAllowlistedCompatibilityCheck() {
+  @Test public void physicalGuard_acceptsOnlyAllowlistedCompatibilityAndTimingChecks() {
     String safe=SketchTestRunner.PHYSICAL_CLASS;
     assertFalse(SketchTestRunner.permitsTarget(false,"",false));
     assertFalse(SketchTestRunner.permitsTarget(false,safe,false));
     assertFalse(SketchTestRunner.permitsTarget(false,safe+",com.topodroid.TDX.SpecialPointInstrumentedTest",true));
     assertFalse(SketchTestRunner.permitsTarget(false,safe+"#notAllowlisted",true));
     assertTrue(SketchTestRunner.permitsTarget(false,safe,true));
+    String benchmark = "com.topodroid.TDX.ProjectDumpInstrumentedTest";
+    assertFalse(SketchTestRunner.permitsTarget(false,benchmark,true));
+    assertFalse(SketchTestRunner.permitsTarget(false,benchmark+"#buildFixtureCandidates",true));
+    assertTrue(SketchTestRunner.permitsTarget(false,benchmark+"#measureFixtureSketchLoadAndSave",true));
+      String engine = "com.topodroid.TDX.SqliteEngineInstrumentedTest";
+      assertFalse(SketchTestRunner.permitsTarget(false,engine,true));
+      assertTrue(SketchTestRunner.permitsTarget(false,engine+"#sharedStorageEngineCapabilities",true));
     assertTrue(SketchTestRunner.permitsTarget(true,"",false));
   }
   @Test public void physicalCwdRecord_survivesUntilExactOriginalPreferenceIsRestored() throws Exception {

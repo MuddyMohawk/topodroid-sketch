@@ -1,0 +1,53 @@
+SURVEY name=Kitchen day=2026.11.16 team=QA declination=0.1234567890123 comment=Synthetic\scave init_station=A xsections=0 datamode=0 extend=0 created=1700000000 immutable=0
+SHOT 1 from=A to=B d=6.25 b=25.4 c=2.25 roll=0.0 acc=0.0 mag=0.0 dip=0.0 extend=1 flag=0 leg=0 status=0 type=0 millis=1700000000 color=0 stretch=0.0 address=02:00:00:00:00:01 raw=0,0,0,0,0,0 idx=5 time=0 comment=Café\s"entrée"
+SHOT 2 from=B to= d=1.75 b=115.37 c=0.0 roll=0.0 acc=0.0 mag=0.0 dip=0.0 extend=0 flag=0 leg=2 status=0 type=1 millis=1700000000 color=0 stretch=0.0 address= raw=0,0,0,0,0,0 idx=0 time=0 comment=
+SHOT 3 from=B to=A d=6.122 b=205.37 c=-2.15 roll=0.0 acc=0.0 mag=0.0 dip=0.0 extend=1 flag=0 leg=3 status=0 type=0 millis=1700000000 color=0 stretch=0.0 address=02:00:00:00:00:01 raw=0,0,0,0,0,0 idx=5 time=0 comment=
+SHOT 4 from=B to= d=1.125 b=90.0 c=5.0 roll=0.0 acc=0.0 mag=0.0 dip=0.0 extend=1 flag=0 leg=0 status=0 type=0 millis=1700000000 color=0 stretch=0.0 address=02:00:00:00:00:01 raw=0,0,0,0,0,0 idx=5 time=0 comment=
+SHOT 5 from=B to= d=0.8 b=10.0 c=55.0 roll=0.0 acc=0.0 mag=0.0 dip=0.0 extend=1 flag=0 leg=0 status=1 type=0 millis=1700000000 color=0 stretch=0.0 address=02:00:00:00:00:01 raw=0,0,0,0,0,0 idx=5 time=0 comment=
+SHOT 6 from=B to= d=55.0 b=75.0 c=60.0 roll=0.0 acc=0.0 mag=0.0 dip=0.0 extend=1 flag=0 leg=0 status=2 type=0 millis=1700000000 color=0 stretch=0.0 address=02:00:00:00:00:01 raw=0,0,0,0,0,0 idx=5 time=0 comment=
+SHOT 7 from=B to=E d=4.25 b=31.5 c=1.25 roll=0.0 acc=0.0 mag=0.0 dip=0.0 extend=1 flag=0 leg=0 status=0 type=0 millis=1700000000 color=0 stretch=0.0 address=02:00:00:00:00:01 raw=0,0,0,0,0,0 idx=5 time=0 comment=
+SHOT 8 from=B to=C d=12.3456789012 b=123.456789012 c=-7.000000001 roll=0.0 acc=0.0 mag=0.0 dip=0.0 extend=1 flag=0 leg=0 status=0 type=0 millis=1700000001 color=0 stretch=0.0 address=02:00:00:00:00:01 raw=0,0,0,0,0,0 idx=5 time=0 comment=
+SHOT 9 from=C to=D d=13.0 b=100.0 c=-3.0 roll=0.0 acc=0.0 mag=0.0 dip=0.0 extend=1 flag=0 leg=0 status=0 type=0 millis=1700000001 color=0 stretch=0.0 address=02:00:00:00:00:01 raw=0,0,0,0,0,0 idx=5 time=0 comment=Measured\stwice\nRésumé\sat\sB
+ORIGINAL shot=1 d=6.125 b=25.37 c=2.15 depth=0.0 datamode=0
+ORIGINAL shot=9 d=12.345678329467773 b=100.25000762939453 c=-3.000000238418579 depth=0.0 datamode=0
+STATION name=B comment=Repère\s"rouge" flag=1 presentation=B code=mark photo=54d925aeea0ce3636a1a2f2cea05b94e290d5f80f7075321637acdbc70858517
+FIXED station=A lon=-83.01234 lat=36.54321 alt=450.5 altimetric=429.2 comment=Entrance status=0 source=2 cs_name= cs_longitude=0.0 cs_latitude=0.0 cs_altitude=0.0 cs_decimals=2 convergence=0.0 accuracy=1.5 accuracy_v=3.0 m_to_units=1.0 m_to_vunits=1.0
+FIXED station=D lon=-83.123456789012 lat=36.987654321098 alt=431.123456789 altimetric=410.987654321 comment=Precision status=0 source=2 cs_name= cs_longitude=0.0 cs_latitude=0.0 cs_altitude=0.0 cs_decimals=2 convergence=0.0 accuracy=0.12 accuracy_v=0.34 m_to_units=1.0 m_to_vunits=1.0
+PLOT name=mainp type=1 status=0 start=A view= xoffset=0.0 yoffset=0.0 zoom=9.6 azimuth=0.0 clino=0.0 hide= nick= orientation=0 maxscrap=1 intercept=-1.0 center_x=0.0 center_y=0.0 center_z=0.0 order=2
+TDR plot=mainp version=604028
+ITEM plot=mainp scrap=0 n=1 kind=L sha256=00ca40f10d0bc86aa1a0d9c55fbe869a9b927a5f9fdcf36419f2432fc0943fe1 len=64
+ITEM plot=mainp scrap=0 n=2 kind=L sha256=823591722cca2090e64f981d29a4c621e1139cef0e5231243405fba21ac745d5 len=61
+ITEM plot=mainp scrap=0 n=3 kind=P sha256=5ecec5ff87b370494021f89f60280c0e7a818d3ce1676102667b01e9421ae579 len=58
+ITEM plot=mainp scrap=1 n=1 kind=A sha256=1abd85bfd13451abf6a0ad4f6530e80a317ac04314bb72648e4a8aeb88c07894 len=68
+ITEM plot=mainp scrap=1 n=2 kind=P sha256=734828d003d0c58780ac2d98af3e95e5e03be20eeab6b8e2da0cfd25bab1b20e len=37
+ITEM plot=mainp scrap=1 n=3 kind=T sha256=af199bbe5a990bbdc90e5089e3fa7a92839bedb6ac65e04de802c0a342fdefd1 len=37
+ITEM plot=mainp scrap=1 n=4 kind=Y sha256=25c9ba2e7131d1b33c6d1db44dae98910f1d2dde892ad0f4412cd07237c936c0 len=48 link=photo:5f6eb3794fe23da4a242f8addeedae4a0483314feb15bb1152de32d16fc909a2
+ITEM plot=mainp scrap=1 n=5 kind=Z sha256=d9fc704e1a93fc633c7d8dfac7fd33816c900169dd80915d0377f4e2f1060959 len=33 link=audio:93550ebe2296c5ae7e2fc9a87b2a25170550d92b5bd4b808b234f274c1256023
+ITEM plot=mainp scrap=1 n=6 kind=P sha256=7623c5ae0a71d93e9b649c4c86da8d748217e11f1bf79caf54cc1d2c606336e8 len=116
+ITEM plot=mainp scrap=1 n=7 kind=U sha256=786cd050ff9f1b0c754b82454c9d79946e406398198e8a077be33ec891cca584 len=24
+PLOT name=mains type=2 status=0 start=A view= xoffset=0.0 yoffset=0.0 zoom=9.6 azimuth=0.0 clino=0.0 hide= nick= orientation=0 maxscrap=1 intercept=-1.0 center_x=0.0 center_y=0.0 center_z=0.0 order=2
+TDR plot=mains version=604028
+ITEM plot=mains scrap=0 n=1 kind=L sha256=00ca40f10d0bc86aa1a0d9c55fbe869a9b927a5f9fdcf36419f2432fc0943fe1 len=64
+ITEM plot=mains scrap=1 n=1 kind=A sha256=1abd85bfd13451abf6a0ad4f6530e80a317ac04314bb72648e4a8aeb88c07894 len=68
+ITEM plot=mains scrap=1 n=2 kind=P sha256=734828d003d0c58780ac2d98af3e95e5e03be20eeab6b8e2da0cfd25bab1b20e len=37
+ITEM plot=mains scrap=1 n=3 kind=T sha256=af199bbe5a990bbdc90e5089e3fa7a92839bedb6ac65e04de802c0a342fdefd1 len=37
+ITEM plot=mains scrap=1 n=4 kind=U sha256=786cd050ff9f1b0c754b82454c9d79946e406398198e8a077be33ec891cca584 len=24
+PLOT name=oldp type=1 status=1 start=A view= xoffset=0.0 yoffset=0.0 zoom=9.6 azimuth=0.0 clino=0.0 hide= nick= orientation=0 maxscrap=0 intercept=-1.0 center_x=0.0 center_y=0.0 center_z=0.0 order=1
+TDR plot=oldp version=MISSING
+PLOT name=olds type=2 status=1 start=A view= xoffset=0.0 yoffset=0.0 zoom=9.6 azimuth=0.0 clino=0.0 hide= nick= orientation=0 maxscrap=0 intercept=-1.0 center_x=0.0 center_y=0.0 center_z=0.0 order=1
+TDR plot=olds version=MISSING
+PLOT name=xx0 type=5 status=0 start=A view=B xoffset=0.0 yoffset=0.0 zoom=1.0 azimuth=90.0 clino=0.0 hide=mainp nick=Passage orientation=0 maxscrap=0 intercept=-1.0 center_x=0.0 center_y=0.0 center_z=0.0 order=NONE
+TDR plot=xx0 version=604028
+ITEM plot=xx0 scrap=0 n=1 kind=L sha256=00ca40f10d0bc86aa1a0d9c55fbe869a9b927a5f9fdcf36419f2432fc0943fe1 len=64
+PLOT name=xx1 type=5 status=0 start=1\,7 view= xoffset=0.0 yoffset=0.0 zoom=1.0 azimuth=270.0 clino=0.0 hide=mainp nick=Multileg orientation=0 maxscrap=0 intercept=-1.0 center_x=0.0 center_y=0.0 center_z=0.0 order=NONE
+TDR plot=xx1 version=604028
+ITEM plot=xx1 scrap=0 n=1 kind=L sha256=00ca40f10d0bc86aa1a0d9c55fbe869a9b927a5f9fdcf36419f2432fc0943fe1 len=64
+REFIMAGE plot=mainp file_sha256=a494161321c1ddcbdfb9902d07df9d368679eee0e55844aad295789e103e466c size=119 scrap=1 x=50.0 y=60.0 orientation=30.0 scale=0 width=80.00 height=50.00 alpha=45 show=1
+PHOTO ref=plot:mainp title=Breakdown date=2026.11.16 comment=Fixture\simage camera=0 code= format=1 status=0 file_sha256=5f6eb3794fe23da4a242f8addeedae4a0483314feb15bb1152de32d16fc909a2
+PHOTO ref=shot:1 title=Survey\smarker date=2026.11.16 comment=Fixture\simage camera=0 code= format=0 status=0 file_sha256=b77663d648dab5a3a2f0ed699b69f03157df22138dca5c850fa78df4d5afb64d
+PHOTO ref=station:B title=B date=2026.11.16 comment=Fixture\simage camera=0 code= format=0 status=0 file_sha256=54d925aeea0ce3636a1a2f2cea05b94e290d5f80f7075321637acdbc70858517
+AUDIO ref=plot:mainp date=2026.11.16 file_sha256=93550ebe2296c5ae7e2fc9a87b2a25170550d92b5bd4b808b234f274c1256023
+SENSOR ref=shot:1 title=Temperature date=2026.11.16 comment=Air type=Celsius value=12.3 status=0
+NOTE sha256=32e38dd78a0520ec5a372892561a2ba802d5ed88d22c8ed6d0c312b7bb56485b
+CONFIG section_refs=xx0 stations=A hiddenSplays=B showOutOfPlane=false
+CONFIG sketch_order=oldp,mainp

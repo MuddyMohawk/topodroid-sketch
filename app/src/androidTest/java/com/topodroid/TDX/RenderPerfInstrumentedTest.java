@@ -90,7 +90,6 @@ public class RenderPerfInstrumentedTest
     mSupport.transformFirstReference( 1.0f, 0.0, 0.6f, false, 0f, 0f );
 
     mSupport.writeRenderPerfReport( report );
-    for ( String line : report ) mSupport.reportStep( "RENDER_PERF " + line );
   }
 
   private String timeVariant( String variant, float ox, float oy, float zoom, boolean displayPoints, boolean mipCache ) throws Exception
@@ -100,11 +99,13 @@ public class RenderPerfInstrumentedTest
     Arrays.sort( sorted );
     long sum = 0;
     for ( long v : ns ) sum += v;
-    return String.format( Locale.US, "%s frames %d mean %.2f p50 %.2f p95 %.2f max %.2f ms",
+    String result = String.format( Locale.US, "%s frames %d mean %.2f p50 %.2f p95 %.2f max %.2f ms",
       variant, ns.length,
       sum / ( ns.length * 1e6 ),
       sorted[ ns.length / 2 ] / 1e6,
       sorted[ (int)( ns.length * 0.95 ) ] / 1e6,
       sorted[ ns.length - 1 ] / 1e6 );
+    mSupport.reportStep( "RENDER_PERF " + result );
+    return result;
   }
 }

@@ -26,6 +26,19 @@ $repo=Split-Path -Parent $PSScriptRoot
 . "$PSScriptRoot/android-test-common.ps1"
 . "$PSScriptRoot/test-suite-common.ps1"
 $Feature=@($Feature | ForEach-Object {$_.ToLowerInvariant()} | Sort-Object -Unique)
+$tabletDiagnostics=$Suite -eq 'diagnostics' -and $PhysicalSerial
+$tabletEngine=$Suite -eq 'fast' -and $PhysicalSerial
+if($tabletEngine -and ($Selector.Count -ne 1 -or $Selector[0] -cne 'com.topodroid.TDX.SqliteEngineInstrumentedTest#sharedStorageEngineCapabilities')) {
+  throw 'Tablet fast testing requires the exact sharedStorageEngineCapabilities selector.'
+}
+$tabletSelection=$tabletDiagnostics -or $tabletEngine
+$primaryDevice=if($Suite -eq 'physical' -or $tabletSelection){$PhysicalSerial}else{$Serial}
+if($tabletDiagnostics) {
+  $benchmarks=@('com.topodroid.TDX.ProjectDumpInstrumentedTest#measureFixtureSketchLoadAndSave',
+                'com.topodroid.TDX.RenderPerfInstrumentedTest#renderDemoFixture_reportsFrameTimes')
+  if(!$Selector.Count){$Selector=$benchmarks}
+  foreach($id in $Selector){if($id -cnotin $benchmarks){throw "Unsupported tablet diagnostic: $id"}}
+}
 Assert-QaRequestedScope -Suite $Suite -Features $Feature -Selector $Selector
 $commandStarted=Get-Date
 $commandClock=[Diagnostics.Stopwatch]::StartNew()
@@ -71,10 +84,15 @@ function Adb-Text([string]$Target, [string[]]$NativeArgs) {
   return ((Invoke-AdbChecked -Adb $adb -Serial $Target -Arguments $NativeArgs -Description ($NativeArgs -join ' ')) -join "`n")
 }
 function Grant-QaPermissions([string]$Target) {
-  foreach ($p in @('ACCESS_FINE_LOCATION','ACCESS_COARSE_LOCATION','CAMERA','RECORD_AUDIO','BLUETOOTH_SCAN','BLUETOOTH_CONNECT')) {
+  $api=[int](Adb-Text $Target @('shell','getprop','ro.build.version.sdk'))
+  if($api -lt 23){return} # Manifest permissions are granted at install time.
+  $permissions=@('ACCESS_FINE_LOCATION','ACCESS_COARSE_LOCATION','CAMERA','RECORD_AUDIO')
+  if($api -ge 31){$permissions+=@('BLUETOOTH_SCAN','BLUETOOTH_CONNECT')}
+  if($api -lt 30){$permissions+=@('READ_EXTERNAL_STORAGE','WRITE_EXTERNAL_STORAGE')}
+  foreach ($p in $permissions) {
     Adb-Text $Target @('shell','pm','grant',$package,"android.permission.$p") | Out-Null
   }
-  Adb-Text $Target @('shell','appops','set','--uid',$package,'MANAGE_EXTERNAL_STORAGE','allow') | Out-Null
+  if($api -ge 30){Adb-Text $Target @('shell','appops','set','--uid',$package,'MANAGE_EXTERNAL_STORAGE','allow') | Out-Null}
 }
 function Wake-QaPhysicalTarget([string]$Target) {
   Adb-Text $Target @('shell','input','keyevent','KEYCODE_WAKEUP') | Out-Null
@@ -106,6 +124,7 @@ function Run-QaGroup([object[]]$Tests,[string]$Target,[string]$Name,[switch]$Phy
   $timer=[Diagnostics.Stopwatch]::StartNew()
   $isUiGroup=@($Tests | Where-Object {$_.tier -in @('UI','SMOKE')}).Count -gt 0
   $timeout=if($Name -eq 'fast'){150}elseif(@($Tests | Where-Object tier -eq 'COMPAT').Count){600}elseif($isUiGroup){[Math]::Max(180,$Tests.Count*180)}else{[Math]::Max(180,$Tests.Count*120)}
+  if($Physical -and $Name -eq 'com.topodroid.TDX.RenderPerfInstrumentedTest'){$timeout=720} # Eight 100-frame measurements on a field tablet.
   if($Record){$timeout=[Math]::Max(360,$timeout)} # Three independent exports; each file retains its 45s deadline.
   $physicalJournal=if($Physical){Join-Path $OutputDirectory ($Name+'-cwd.json')}else{''}
   try {
@@ -166,7 +185,10 @@ Push-Location $repo
 try {
   # All prerequisites must be checked before builds, installs or tests.
   if ($Suite -in @('all','physical') -and !$PhysicalSerial) {throw "$Suite requires an explicit -PhysicalSerial; no field tablet is selected automatically."}
-  if ($Suite -eq 'physical') {
+  if ($tabletSelection) {
+    Assert-SafeQaTarget -Adb $adb -Serial $PhysicalSerial -Physical
+    Wake-QaPhysicalTarget $PhysicalSerial
+  } elseif ($Suite -eq 'physical') {
     if (!$PhysicalSerial) { throw 'physical requires -PhysicalSerial; a tablet is never selected automatically.' }
   } else { Assert-SafeQaTarget -Adb $adb -Serial $Serial }
   if ($Suite -in @('all','refresh')) {Assert-EmulatorProfile -Adb $adb -Serial $Serial}
@@ -181,7 +203,7 @@ try {
   if(!(Get-Command python -ErrorAction SilentlyContinue)){throw 'Python 3 is required for suite reporting before tests can start.'}
   Invoke-NativeChecked -FilePath 'python' -Arguments @('-c','import json,sys; assert sys.version_info.major == 3') -Description 'Check reporting runtime' -TimeoutSeconds 30 -IdleTimeoutSeconds 30
   $pythonReady=$true
-  if($Suite -in @('all','physical')){Invoke-QaPhysicalCwd 'check' $PhysicalSerial}
+  if($Suite -in @('all','physical') -or $tabletSelection){Invoke-QaPhysicalCwd 'check' $PhysicalSerial}
   & "$PSScriptRoot/test-runner-contracts.ps1"
   $clock=[Diagnostics.Stopwatch]::StartNew()
   if (!$SkipBuild) {
@@ -200,7 +222,7 @@ try {
   Copy-Item -LiteralPath $testApk -Destination "$OutputDirectory/used-test.apk"
   @($appApk,$testApk) | ForEach-Object { $f=Get-Item $_; "APK $($f.FullName) bytes=$($f.Length) SHA256=$((Get-FileHash $_ -Algorithm SHA256).Hash)" } | Tee-Object -FilePath "$OutputDirectory/apks.txt" | Write-Host
   $clock.Restart()
-  $targets=if ($Suite -eq 'physical') {@($PhysicalSerial)} elseif ($Suite -eq 'all') {@($Serial,$PhysicalSerial)} else {@($Serial)}
+  $targets=if ($Suite -eq 'all') {@($Serial,$PhysicalSerial)} else {@($primaryDevice)}
   foreach ($target in $targets) {
     Install-ApkChecked -Adb $adb -Serial $target -ApkPath $appApk -Description 'Install QA app'
     Install-ApkChecked -Adb $adb -Serial $target -ApkPath $testApk -Description 'Install QA tests'
@@ -208,14 +230,15 @@ try {
   }
   $timings.install=$clock.Elapsed.TotalSeconds
   $validationClock=[Diagnostics.Stopwatch]::StartNew()
-  if ($Suite -ne 'physical') {
+  if ($Suite -ne 'physical' -and !$tabletSelection) {
     $clock.Restart()
     $raw=Adb-Text $Serial @('shell','am','instrument','-w','-r','-e','qa_discover','true',$instrumentation)
     $raw | Set-Content "$OutputDirectory/discovery.log"
     $inventory=@(ConvertFrom-QaInventory $raw)
     $timings.discovery=$clock.Elapsed.TotalSeconds
   } else {
-    $raw=Adb-Text $PhysicalSerial @('shell','am','instrument','-w','-r','-e','class','com.topodroid.TDX.PhysicalCompatInstrumentedTest','-e','qa_physical','true','-e','qa_discover','true',$instrumentation)
+    $discoveryClass=if($tabletSelection){$Selector[0]}else{'com.topodroid.TDX.PhysicalCompatInstrumentedTest'}
+    $raw=Adb-Text $PhysicalSerial @('shell','am','instrument','-w','-r','-e','class',$discoveryClass,'-e','qa_physical','true','-e','qa_discover','true',$instrumentation)
     $raw | Set-Content "$OutputDirectory/discovery.log"
     $inventory=@(ConvertFrom-QaInventory $raw)
   }
@@ -224,7 +247,7 @@ try {
     diagnostics {@('DIAGNOSTIC')}; all {@('FAST','UI','SMOKE','DIAGNOSTIC','COMPAT')}
     physical {@('COMPAT')}; refresh {@('UI','SMOKE')}
   }
-  foreach($row in $inventory){$row.device=if($Suite -eq 'physical'){$PhysicalSerial}else{$Serial}}
+  foreach($row in $inventory){$row.device=$primaryDevice}
   # A feature can have only JVM methods in the quick tier. The composed
   # selection must still contain actual requested methods after JVM discovery.
   $selected=@(Select-QaTests -Inventory $inventory -Tiers $tiers -Selector $Selector -Features $Feature -AllowEmpty:($Suite -in @('fast','full') -and !$Selector.Count))
@@ -284,7 +307,7 @@ try {
   if(!@($inventory | Where-Object {$_.status -ne 'NOT_REQUESTED'}).Count){throw 'The composed JVM/Android selection contains zero requested tests.'}
   $fast=@($selected | Where-Object tier -eq 'FAST')
   if($Reverse){[array]::Reverse($fast)}
-  if ($fast.Count) { Run-QaGroup $fast $Serial 'fast' }
+  if ($fast.Count) { Run-QaGroup $fast $primaryDevice 'fast' -Physical:$tabletEngine }
   $ui=@($selected | Where-Object { $_.tier -in @('UI','SMOKE') })
   if ($ui.Count -and !$stoppedTargets.ContainsKey($Serial)) {
     $environmentClock=[Diagnostics.Stopwatch]::StartNew()
@@ -312,7 +335,9 @@ try {
     Set-QaInfrastructureResults $ui "$($stoppedTargets[$Serial]); UI checks not attempted after target stopped."
     Save-QaRun
   }
-  foreach ($group in @($selected | Where-Object tier -eq 'DIAGNOSTIC' | Group-Object {($_.id -split '#')[0]})) { Run-QaGroup @($group.Group) $Serial $group.Name }
+  foreach ($group in @($selected | Where-Object tier -eq 'DIAGNOSTIC' | Group-Object {($_.id -split '#')[0]})) {
+    Run-QaGroup @($group.Group) $primaryDevice $group.Name -Physical:$tabletDiagnostics
+  }
   $compat=@($selected | Where-Object tier -eq 'COMPAT')
   if ($compat.Count) {
     if ($Suite -in @('all','full')) { Run-QaGroup $compat $Serial 'emulator-compat' }

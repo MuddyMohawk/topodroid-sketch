@@ -15,7 +15,10 @@ public final class SketchTestRunner extends AndroidJUnitRunner {
 
   public static boolean permitsTarget(boolean emulator, String selector, boolean physical) {
     return emulator || (physical && (PHYSICAL_CLASS.equals(selector) ||
-      (PHYSICAL_CLASS+"#sketchVanillaZipRoundTrip_onPhysicalTablet").equals(selector)));
+      (PHYSICAL_CLASS+"#sketchVanillaZipRoundTrip_onPhysicalTablet").equals(selector) ||
+      "com.topodroid.TDX.SqliteEngineInstrumentedTest#sharedStorageEngineCapabilities".equals(selector) ||
+      "com.topodroid.TDX.ProjectDumpInstrumentedTest#measureFixtureSketchLoadAndSave".equals(selector) ||
+      "com.topodroid.TDX.RenderPerfInstrumentedTest#renderDemoFixture_reportsFrameTimes".equals(selector)));
   }
 
   @Override public void onCreate(Bundle args) {

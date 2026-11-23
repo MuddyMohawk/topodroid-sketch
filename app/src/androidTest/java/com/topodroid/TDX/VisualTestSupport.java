@@ -404,7 +404,7 @@ final class VisualTestSupport
     // enters DRAW, in DRAW it returns to MOVE. If two callers both "defensively"
     // invoke this (e.g. open-sketch setup and the draw helper), the second call
     // flips the mode back to MOVE and every subsequent swipe pans the canvas
-    // instead of drawing. Make this idempotent by checking the action-bar title.
+    // instead of drawing. Check the active window's mode before tapping.
     if ( isInDrawMode() ) return;
     tapToolbarChild( "listview", 0 );
     waitForIdle();
@@ -431,13 +431,12 @@ final class VisualTestSupport
 
   private boolean isInDrawMode()
   {
-    String title = getDrawingWindowTitleText();
-    if ( title == null ) return false;
-    // See DrawingWindow#setTheTitle: draw-mode titles are "<plot>: LINE <name>",
-    // "<plot>: POINT <name>", "<plot>: AREA <name>". Move-mode is "<plot>: Moving".
-    return title.contains( ": LINE " )
-        || title.contains( ": POINT " )
-        || title.contains( ": AREA " );
+    final boolean[] drawing = {false};
+    runOnMainChecked("read drawing mode", () -> {
+      DrawingWindow window = findCurrentDrawingWindow();
+      drawing[0] = window != null && (int)getPrivateField(window,"mMode") == DrawingWindow.MODE_DRAW;
+    });
+    return drawing[0];
   }
 
   private String getDrawingWindowTitleText()

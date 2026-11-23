@@ -1,0 +1,236 @@
+package com.topodroid.TDX;
+
+import android.database.sqlite.SQLiteDatabase;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import androidx.test.platform.app.InstrumentationRegistry;
+import com.topodroid.types.LegType;
+import com.topodroid.types.PlotType;
+import com.topodroid.util.TDStatus;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.zip.*;
+import static org.junit.Assert.*;
+
+final class ProjectDumpFixtures {
+  static final String NOTE = "Survey notes from the entrance.\nSecond line: café at station B.\n";
+  static final String COMMENT = "Measured twice\nRésumé at B";
+  static final String DATE = "2026.11.16";
+  final TopoDroidApp app = (TopoDroidApp)InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext();
+  final String rootCwd = TDInstance.cwd;
+
+  File switchFolder(String name) throws IOException {
+    if (TopoDroidApp.mData != null) TopoDroidApp.mData.closeDatabase();
+    TDInstance.cwd = rootCwd + "/" + name;
+    TDPath.setTdPaths(TDInstance.cwd);
+    File directory = new File(TDPath.getDatabase()).getParentFile();
+    if (!QaFixtureRule.owns(directory)) throw new IOException("Expected isolated QA folder");
+    TDInstance.survey = null;
+    TDInstance.sid = -1;
+    TopoDroidApp.mData = null;
+    return directory;
+  }
+
+  void open() { TopoDroidApp.mData = new DataHelper(app); }
+
+  static InputStream asset(String name) throws IOException {
+    return InstrumentationRegistry.getInstrumentation().getContext().getAssets().open(name);
+  }
+
+  static void copy(InputStream in, OutputStream out) throws IOException {
+    byte[] buffer = new byte[16384];
+    int count;
+    while ((count = in.read(buffer)) != -1) out.write(buffer,0,count);
+  }
+
+  static void write(File file, byte[] bytes) throws IOException {
+    File parent = file.getParentFile();
+    if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Cannot create " + parent);
+    try (OutputStream out = new FileOutputStream(file)) { out.write(bytes); }
+  }
+
+  long importAsset(String name) throws IOException {
+    try (InputStream in = asset("fixtures/" + name + ".zip")) { assertTrue(Archiver.getOkManifest(app,in) >= 0); }
+    try (InputStream in = asset("fixtures/" + name + ".zip")) { assertTrue(Archiver.unArchive(app,in) >= 0); }
+    assertTrue(TopoDroidApp.mData.getSurveyIdFromName(name) > 0);
+    return activate(name);
+  }
+
+  long activate(String name) {
+    long sid = TopoDroidApp.mData.setSurvey(name,0);
+    TDInstance.sid = sid;
+    TDInstance.survey = name;
+    TDPath.setSurveyPaths(name);
+    return sid;
+  }
+
+  static SQLiteDatabase writable() {
+    if (!QaFixtureRule.owns(new File(TDPath.getDatabase()))) throw new AssertionError("Expected QA database");
+    return SQLiteDatabase.openDatabase(TDPath.getDatabase(),null,SQLiteDatabase.OPEN_READWRITE);
+  }
+
+  private static long instrument(long sid, double d, double b, double c, int status, String from, String to) {
+    DataHelper data = TopoDroidApp.mData;
+    long id = data.insertDistoXShot(sid,-1,d,b,c,0,1,status,"02:00:00:00:00:01",5);
+    assertTrue(id > 0);
+    data.updateShotName(id,sid,from,to);
+    return id;
+  }
+
+  void kitchen(File archive) throws Exception {
+    long sid = activate("Kitchen");
+    DataHelper data = TopoDroidApp.mData;
+    data.updateSurveyInfo(sid,DATE,"QA",1.2345,"Synthetic cave","A",0);
+    long leg = instrument(sid,6.125,25.37,2.15,0,"A","B");
+    long back = instrument(sid,6.122,205.37,-2.15,0,"B","A");
+    data.updateShotLeg(back,sid,LegType.BACK);
+    instrument(sid,1.125,90,5,0,"B","");
+    instrument(sid,0.8,10,55,TDStatus.DELETED,"B","");
+    instrument(sid,55,75,60,TDStatus.OVERSHOOT,"B","");
+    // Insert a right-wall LRUD splay before the existing backsight, before attaching media.
+    assertEquals(back,data.insertManualShotAt(sid,back,1700000000,0,1.75,115.37,0,0,0,0,0,LegType.XSPLAY,1));
+    data.updateShotName(back,sid,"B","");
+    long nextLeg = instrument(sid,4.25,31.5,1.25,0,"B","E");
+    data.updateShotComment(leg,sid,"Café \"entrée\"");
+    data.saveShotDistanceBearingClino(sid,data.selectShot(leg,sid));
+    data.updateShotDistanceBearingClino(leg,sid,6.25f,25.4f,2.25f);
+    assertTrue(data.insertStation(sid,"B","Repère \"rouge\"",1,"B","mark"));
+    assertTrue(data.insertFixed(sid,-1,"A",-83.01234,36.54321,450.5,429.2,"Entrance",0,2,1.5,3.0)>=0);
+    SketchManagementService service = new SketchManagementService(data,sid);
+    SketchSummary main = service.create(SketchManagementFixtures.draft("main"));
+    SketchSummary old = service.create(SketchManagementFixtures.draft("old"));
+    service.reorder(Arrays.asList(old.id(),main.id()));
+    service.setDeleted(old.id(),true);
+    long section = data.insertPlot(sid,-1,"xx0",PlotType.PLOT_SECTION,0,"A","B",0,0,1,90,0,"mainp","Passage",0);
+    long other = data.insertPlot(sid,-1,"xx1",PlotType.PLOT_SECTION,0,leg+" "+nextLeg,"",0,0,1,270,0,"mainp","Multileg",0);
+    assertTrue(section >= 0 && other >= 0);
+    SectionReferenceSelection choices = new SectionReferenceSelection();
+    choices.setStation("A",true); choices.setSplays("B",false); choices.showOutOfPlane = false;
+    assertTrue(SectionReferenceRepository.save(data,sid,section,choices));
+    long shotPhoto = photo(sid,leg,MediaInfo.TYPE_SHOT,"Survey marker",0);
+    long plotPhoto = photo(sid,main.id(),MediaInfo.TYPE_PLOT,"Breakdown",1);
+    long stationPhoto = photo(sid,0,MediaInfo.TYPE_STATION,"B",0);
+    data.updateStationPhoto(sid,"B",stationPhoto);
+    assertTrue(shotPhoto != plotPhoto);
+    data.updateAudio(sid,11,main.id(),DATE,MediaInfo.TYPE_PLOT);
+    short[] samples = {0,1024,2048,0,-2048,-1024,0};
+    ByteBuffer wav = ByteBuffer.allocate(44+2*samples.length).order(ByteOrder.LITTLE_ENDIAN);
+    wav.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(wav.capacity()-8);
+    wav.put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short)1).putShort((short)1);
+    wav.putInt(8000).putInt(16000).putShort((short)2).putShort((short)16);
+    wav.put("data".getBytes(StandardCharsets.US_ASCII)).putInt(2*samples.length);
+    for (short sample : samples) wav.putShort(sample);
+    write(new File(TDPath.getSurveyWavFile("Kitchen",MediaInfo.getMediaName(11,MediaInfo.TYPE_PLOT))),wav.array());
+    assertTrue(data.insertSensor(sid,-1,leg,"Temperature",DATE,"Air","Celsius","12.3",MediaInfo.TYPE_SHOT)>=0);
+    image(new File(TDPath.getSurveyPngFile("Kitchen","reference-grid")),true,0xff007733);
+    for (PlotInfo plot : new PlotInfo[]{main.plan, main.profile, data.getPlotInfo(sid,section),data.getPlotInfo(sid,other)}) {
+      drawing(plot,plotPhoto);
+      if (PlotType.isSketch2D(plot.type)) data.updatePlotMaxScrap(sid,plot.id,1);
+    }
+    write(new File(TDPath.getSurveyNoteFile("Kitchen")),NOTE.getBytes(StandardCharsets.UTF_8));
+    // Pin clock-generated fields so a second authoring run has the same semantic output.
+    try (SQLiteDatabase db = writable()) {
+      db.execSQL("UPDATE surveys SET created=1700000000 WHERE id=?",new Object[]{sid});
+      db.execSQL("UPDATE shots SET millis=1700000000 WHERE surveyId=?",new Object[]{sid});
+    }
+    assertTrue(new Archiver().archiveSurvey(app,Uri.fromFile(archive)));
+  }
+
+  private static long photo(long sid,long target,int type,String title,int format) throws IOException {
+    long id = TopoDroidApp.mData.insertOrUpdatePhoto(sid,-1,target,title,DATE,"Fixture image",0,"",type,format);
+    assertTrue(id >= 0);
+    image(new File(TDPath.getSurveyPhotoDir("Kitchen"),id + (format == 0 ? ".jpg" : ".png")),
+        format != 0,0xff003311 | type << 20);
+    return id;
+  }
+
+  private static void image(File file, boolean png, int color) throws IOException {
+    Bitmap bitmap = Bitmap.createBitmap(12,8,Bitmap.Config.ARGB_8888);
+    bitmap.eraseColor(color);
+    bitmap.setPixel(2,3,0xffffffff);
+    try (FileOutputStream out = new FileOutputStream(file)) {
+      assertTrue(bitmap.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,90,out));
+    } finally { bitmap.recycle(); }
+  }
+
+  private static void drawing(PlotInfo plot,long photo) throws IOException {
+    boolean plan = PlotType.isPlan(plot.type);
+    boolean paired = PlotType.isSketch2D(plot.type);
+    DrawingCommandManager manager = new DrawingCommandManager(plan ? DrawingSurface.DRAWING_PLAN :
+        paired ? DrawingSurface.DRAWING_PROFILE : DrawingSurface.DRAWING_SECTION,plot.name);
+    DrawingLinePath wall = new DrawingLinePath(BrushManager.getLineWallIndex(),0);
+    wall.addStartPoint(4,8); wall.addPoint(24,32); wall.addPoint(60,20);
+    manager.addCommand(wall);
+    if (paired) {
+      DrawingAreaPath pool = new DrawingAreaPath(BrushManager.getAreaIndexByThName("water"),1,"a",true,1);
+      pool.addStartPoint(10,10); pool.addPoint(25,10); pool.addPoint(20,30); pool.closePath();
+      manager.addCommand(pool);
+      manager.addCommand(new DrawingPointPath(BrushManager.getPointIndexByThName("user"),20,12,0,1));
+      manager.addCommand(new DrawingLabelPath("Étage B",22,24,0,"",1));
+      manager.addUserStation(new DrawingStationUser("B",30,18,0,1));
+    }
+    if (plan) {
+      DrawingLinePath section = new DrawingLinePath(BrushManager.getLineIndexByThName("section"),0);
+      section.addStartPoint(20,5); section.addPoint(20,35); section.setOptions("-id xx0");
+      manager.addCommand(section);
+      manager.addCommand(new DrawingPointPath(BrushManager.getPointIndexByThName("section"),30,40,0,"","-scrap Kitchen-xx0",0));
+      manager.addCommand(new DrawingPhotoPath("Breakdown",33,44,0,"",photo,1));
+      manager.addCommand(new DrawingAudioPath(55,32,0,"",11,1));
+      DrawingReferencePath ref = new DrawingReferencePath(BrushManager.getPointIndexByThName("reference"),50,60,0,1);
+      ref.setSourceName("reference-grid.png"); ref.setSceneSize(80,50);
+      ReferencePointHelper.setAlpha(ref,0.45f); ReferencePointHelper.setVisible(ref,true);
+      ref.setOrientation(30);
+      manager.addCommand(ref);
+    }
+    try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(SketchManagementService.drawingFile("Kitchen",plot.name))))) {
+      DrawingIO.exportDataStreamFile(manager,(int)plot.type,plot,out,"Kitchen-"+plot.name,0,0);
+    }
+  }
+
+  void addPrecision(long sid) {
+    DataHelper data = TopoDroidApp.mData;
+    long precise = instrument(sid,12.3456789012,123.456789012,-7.000000001,0,"B","C");
+    long edit = instrument(sid,12.345678329467773,100.25000762939453,-3.000000238418579,0,"C","D");
+    data.saveShotDistanceBearingClino(sid,data.selectShot(edit,sid));
+    data.updateShotDistanceBearingClino(edit,sid,13f,100f,-3f);
+    data.updateShotComment(edit,sid,COMMENT);
+    assertTrue(data.updateSurveyDeclination(sid,0.1234567890123));
+    assertTrue(data.insertFixed(sid,-1,"D",-83.123456789012,36.987654321098,431.123456789,410.987654321,"Precision",0,2,0.12,0.34)>=0);
+    try (SQLiteDatabase db = writable()) {
+      db.execSQL("UPDATE shots SET millis=1700000001 WHERE surveyId=? AND id IN (?,?)",new Object[]{sid,precise,edit});
+    }
+  }
+
+  static void pack(File root,File dir,ZipOutputStream out) throws IOException {
+    File[] children = dir.listFiles();
+    if (children == null) throw new IOException("Cannot enumerate " + dir);
+    Arrays.sort(children);
+    for (File child : children) {
+      String name = root.toURI().relativize(child.toURI()).getPath();
+      out.putNextEntry(new ZipEntry(name));
+      if (child.isFile()) {
+        try (InputStream in = new FileInputStream(child)) { copy(in,out); }
+      }
+      out.closeEntry();
+      if (child.isDirectory()) pack(root,child,out);
+    }
+  }
+
+  static void unpack(File root, InputStream input) throws IOException {
+    try (ZipInputStream zip = new ZipInputStream(input)) {
+      ZipEntry entry;
+      while ((entry = zip.getNextEntry()) != null) {
+        File dest = new File(root,entry.getName());
+        if (!dest.getCanonicalPath().startsWith(root.getCanonicalPath()+File.separator)) throw new IOException("Invalid fixture entry");
+        File dir = entry.isDirectory() ? dest : dest.getParentFile();
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create " + dir);
+        if (!entry.isDirectory()) {
+          try (OutputStream out = new FileOutputStream(dest)) { copy(zip,out); }
+        }
+      }
+    }
+  }
+}
