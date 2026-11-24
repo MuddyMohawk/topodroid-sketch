@@ -26,6 +26,50 @@ public class ProjectDumpInstrumentedTest {
 
   @Before public void initialize() { fixtures = new ProjectDumpFixtures(); }
 
+  @Test public void versionOneProjectMigratesWithGoldenIntact() throws Exception {
+    fixtures.importAsset("Kitchen"); // Supplies the drawing, media and note files for the fixture.
+    File project = new File(TDPath.getSurveyDir("Kitchen"), "project.sqlite");
+    TopoDroidApp.mData.closeDatabase();
+    assertTrue(QaFixtureRule.owns(project));
+    try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v1.sqlite");
+         OutputStream out = new FileOutputStream(project)) {
+      ProjectDumpFixtures.copy(in, out);
+    }
+    byte[] projectId, replicaId;
+    try (SQLiteDatabase reader = com.topodroid.store.ProjectStore.openReader(project);
+         Cursor c = reader.rawQuery("SELECT value FROM meta WHERE key='project_uuid'",null)) {
+      assertEquals(1, reader.getVersion());
+      assertTrue(c.moveToFirst());
+      projectId = c.getBlob(0);
+    }
+    try (com.topodroid.store.ProjectStore migrated = com.topodroid.store.ProjectStore.open(project)) {
+      assertEquals(2, migrated.db().getVersion());
+      assertEquals(0, migrated.revision());
+      try (Cursor c = migrated.db().rawQuery("SELECT uuid,name,(SELECT value FROM meta WHERE key='project_uuid'),"
+          + "(SELECT value FROM meta WHERE key='lamport'),(SELECT value FROM meta WHERE key='local_seq')"
+          + " FROM replica WHERE idx=(SELECT value FROM meta WHERE key='self_replica')",null)) {
+        assertTrue(c.moveToFirst());
+        replicaId = c.getBlob(0);
+        assertEquals(16,replicaId.length);
+        assertFalse(Arrays.equals(projectId,replicaId));
+        assertEquals(android.os.Build.MODEL,c.getString(1));
+        assertArrayEquals(projectId,c.getBlob(2));
+        assertEquals(0,c.getLong(3));
+        assertEquals(0,c.getLong(4));
+        assertFalse(c.moveToNext());
+      }
+    }
+    try (com.topodroid.store.ProjectStore reopened = com.topodroid.store.ProjectStore.open(project);
+         Cursor c = reopened.db().rawQuery("SELECT uuid FROM replica",null)) {
+      assertTrue(c.moveToFirst());
+      assertArrayEquals(replicaId,c.getBlob(0));
+      assertFalse(c.moveToNext());
+    }
+    assertTrue(SQLiteDatabase.deleteDatabase(new File(project.getParentFile().getParentFile(), "catalog.sqlite")));
+    fixtures.open();
+    assertEquals(golden("Kitchen"), dumpTwice(TopoDroidApp.mData.getSurveyIdFromName("Kitchen")));
+  }
+
   private static String dumpTwice(long sid) throws IOException {
     String first = ProjectDump.dump(sid);
     assertEquals(first,ProjectDump.dump(sid));

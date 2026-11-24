@@ -34,7 +34,7 @@ public class ProjectStoreInstrumentedTest {
     String id;
     try (ProjectStore store = ProjectStore.create(file, "qa", null)) {
       SQLiteDatabase db = store.db();
-      assertEquals(1, db.getVersion());
+      assertEquals(com.topodroid.store.Migrations.VERSION, db.getVersion());
       id = scalar(db, "SELECT hex(value) FROM meta WHERE key='project_uuid'");
       assertEquals(32, id.length());
       assertEquals("qa", scalar(db, "SELECT value FROM meta WHERE key='created_by'"));
@@ -58,11 +58,11 @@ public class ProjectStoreInstrumentedTest {
     try (ProjectStore store = ProjectStore.open(file)) {
       assertEquals(id, scalar(store.db(), "SELECT hex(value) FROM meta WHERE key='project_uuid'"));
       assertEquals("Kitchen", scalar(store.db(), "SELECT name FROM surveys"));
-      store.db().setVersion(2);
+      store.db().setVersion(com.topodroid.store.Migrations.VERSION + 1);
     }
     byte[] saved = SketchFileJournal.read(file);
     try (ProjectStore ignored = ProjectStore.open(file)) { fail("Opened a newer project"); }
-    catch (IllegalStateException expected) { assertTrue(expected.getMessage().contains("2")); }
+    catch (IllegalStateException expected) { assertTrue(expected.getMessage().contains(Integer.toString(com.topodroid.store.Migrations.VERSION + 1))); }
     assertArrayEquals(saved, SketchFileJournal.read(file));
   }
 

@@ -1,0 +1,49 @@
+package com.topodroid.TDX;
+
+import android.database.Cursor;
+import com.topodroid.TDX.qa.TestTier;
+import com.topodroid.qa.TestFeatures;
+import com.topodroid.store.ProjectRegistry;
+import com.topodroid.store.ProjectStore;
+import java.io.File;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+@RunWith(QaJUnit4.class)
+@QaFixtureRule.Database
+@TestTier(TestTier.Tier.FAST)
+@TestFeatures(TestFeatures.Feature.DATA)
+public class ProjectRevisionInstrumentedTest {
+  @Rule public final QaFixtureRule fixture = new QaFixtureRule();
+
+  private static long scalar(ProjectStore store, String query) {
+    try (Cursor c = store.db().rawQuery(query,null)) { assertTrue(c.moveToFirst()); return c.getLong(0); }
+  }
+
+  private static void raisesRevision(ProjectStore store, Runnable operation) {
+    long before = store.revision();
+    operation.run();
+    assertTrue("Expected revision above " + before, store.revision() > before);
+  }
+
+  @Test public void legacyDataHelperWritesRaiseRevision() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    long sid = fixtures.importAsset("Kitchen");
+    File project = ProjectRegistry.file(ProjectRegistry.workFolder(),"Kitchen");
+    DataHelper data = TopoDroidApp.mData;
+    try (ProjectStore store = ProjectStore.open(project)) {
+      long before = store.revision();
+      long shot = data.insertDistoXShot(sid,-1,1,2,3,0,1,0,"",5);
+      assertTrue(shot > 0 && store.revision() > before);
+      raisesRevision(store, () -> data.updateShotDistanceBearingClino(shot,sid,7f,8f,9f));
+      raisesRevision(store, () -> data.insertStation(sid,"B","Revised station",1,"B","mark"));
+      long plot = scalar(store,"SELECT id FROM plots LIMIT 1");
+      raisesRevision(store, () -> data.updatePlot(plot,sid,1,2,0.75));
+      long photo = scalar(store,"SELECT id FROM photos LIMIT 1");
+      raisesRevision(store, () -> data.deletePhotoRecord(sid,photo));
+      assertEquals(0,scalar(store,"SELECT value FROM meta WHERE key='local_seq'"));
+    }
+  }
+}

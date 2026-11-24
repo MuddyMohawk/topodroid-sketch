@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.topodroid.TDX.ProjectWriteWarning xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/project_write_warning"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_gravity="bottom"
+    android:accessibilityLiveRegion="assertive"
+    android:background="#862C19"
+    android:gravity="center"
+    android:padding="8dp"
+    android:text="@string/project_write_failed"
+    android:textColor="#FFFFFF"
+    android:visibility="gone" />

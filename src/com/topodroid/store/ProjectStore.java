@@ -9,13 +9,17 @@ import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration;
 import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.util.UUID;
 
 /** Owns the connections for one installed project or one private conversion target. */
 public final class ProjectStore implements Closeable {
   public static final String FILE_NAME = "project.sqlite";
   private final SQLiteDatabase database;
+  final SyncTables syncedTables = new SyncTables();
+  private final ThreadLocal<WriteTransaction> writer = new ThreadLocal<>();
+  private final ThreadLocal<SQLiteDatabase> reader = new ThreadLocal<>();
+
+  public interface TxBody<T> { T run(Tx tx) throws Exception; }
+  public interface ReadBody<T> { T run(SQLiteDatabase db); }
 
   // Android's default corruption handler can delete the file. A field project must survive a failed open.
   static final DatabaseErrorHandler PRESERVE_FILE = db -> {
@@ -32,11 +36,9 @@ public final class ProjectStore implements Closeable {
       if (legacySource == null) flags |= SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING;
       db = configure(file, flags);
       Migrations.apply(db);
-      UUID uuid = UUID.randomUUID();
       ContentValues identity = new ContentValues();
       identity.put("key", "project_uuid");
-      identity.put("value", ByteBuffer.allocate(16).putLong(uuid.getMostSignificantBits())
-          .putLong(uuid.getLeastSignificantBits()).array());
+      identity.put("value", Uuids.random());
       db.beginTransaction();
       try {
         db.insertOrThrow("meta", null, identity);
@@ -61,8 +63,7 @@ public final class ProjectStore implements Closeable {
       }
       check(reader, "quick_check");
       // The binding skips writable connection initialization on standalone readers.
-      reader.execSQL("PRAGMA foreign_keys=ON");
-      reader.execSQL("PRAGMA synchronous=FULL");
+      configureReader(reader);
       return reader;
     } catch (RuntimeException e) {
       reader.close();
@@ -112,6 +113,77 @@ public final class ProjectStore implements Closeable {
   }
 
   public SQLiteDatabase db() { return database; }
+
+  private static void configureReader(SQLiteDatabase db) {
+    db.execSQL("PRAGMA foreign_keys=ON");
+    db.execSQL("PRAGMA synchronous=FULL");
+  }
+
+  public long revision() {
+    SQLiteDatabase snapshot = reader.get();
+    return WriteTransaction.meta(snapshot == null ? database : snapshot, "revision");
+  }
+
+  public <T> T write(TxBody<T> body) {
+    WriteTransaction tx = writer.get();
+    if (tx != null) {
+      try {
+        tx.db();
+        return body.run(tx);
+      } catch (Throwable error) { throw tx.failed(error); }
+    }
+    tx = new WriteTransaction(database, syncedTables);
+    try {
+      if (reader.get() != null) throw new StoreException("Cannot promote a read snapshot to a writer");
+      database.beginTransactionNonExclusive();
+      try {
+        writer.set(tx);
+        T result = body.run(tx);
+        if (tx.failure != null) throw tx.failure;
+        database.setTransactionSuccessful();
+        return result;
+      } catch (Throwable error) {
+        throw tx.failed(error);
+      } finally {
+        tx.finish();
+        writer.remove();
+        try { database.endTransaction(); }
+        catch (RuntimeException endFailure) {
+          if (tx.failure == null) throw endFailure;
+          tx.failure.addSuppressed(endFailure);
+        }
+      }
+    } catch (Throwable error) {
+      StoreException failure = StoreException.wrap(error);
+      try { StoreFailureHandler.report(failure); }
+      catch (RuntimeException handlerFailure) { if (handlerFailure != failure) failure.addSuppressed(handlerFailure); }
+      throw failure;
+    }
+  }
+
+  public <T> T read(ReadBody<T> body) {
+    WriteTransaction tx = writer.get();
+    if (tx != null) return body.run(tx.db());
+    SQLiteDatabase nested = reader.get();
+    if (nested != null) return body.run(nested);
+    // The binding pins deferred transactions to a primary handle. A separate read-only
+    // handle gives this snapshot its own connection while the project writer proceeds.
+    database.acquireReference();
+    try (SQLiteDatabase snapshot = SQLiteDatabase.openDatabase(database.getPath(), null,
+        SQLiteDatabase.OPEN_READONLY, PRESERVE_FILE)) {
+      configureReader(snapshot);
+      snapshot.beginTransactionDeferred();
+      try {
+        reader.set(snapshot);
+        T result = body.run(snapshot);
+        snapshot.setTransactionSuccessful();
+        return result;
+      } finally {
+        reader.remove();
+        snapshot.endTransaction();
+      }
+    } finally { database.releaseReference(); }
+  }
 
   public void checkpoint() {
     try (Cursor result = database.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {

@@ -1,24 +1,47 @@
 package com.topodroid.store;
 
+import android.content.ContentValues;
+import android.os.Build;
 import io.requery.android.database.sqlite.SQLiteDatabase;
 
 /** Each numbered change runs in its own transaction. */
 public final class Migrations {
-  public static final int VERSION = 1;
+  public static final int VERSION = 2;
 
   private Migrations() { }
 
   static void apply(SQLiteDatabase db) {
     int version = db.getVersion();
     if (version > VERSION) throw new IllegalStateException("Project schema " + version + " requires a newer app");
-    if (version != 0) return;
-    db.beginTransaction();
-    try {
-      createVersionOne(db);
-      db.setVersion(1);
-      db.setTransactionSuccessful();
-    } finally {
-      db.endTransaction();
+    while (version < VERSION) {
+      db.beginTransactionNonExclusive();
+      try {
+        version = db.getVersion();
+        if (version > VERSION) throw new IllegalStateException("Project schema " + version + " requires a newer app");
+        if (version < VERSION) {
+          if (version == 0) createVersionOne(db);
+          else createVersionTwo(db);
+          db.setVersion(++version);
+        }
+        db.setTransactionSuccessful();
+      } finally {
+        db.endTransaction();
+      }
+    }
+  }
+
+  private static void createVersionTwo(SQLiteDatabase db) {
+    db.execSQL("CREATE TABLE replica (idx INTEGER PRIMARY KEY, uuid BLOB NOT NULL UNIQUE,"
+        + " name TEXT NOT NULL DEFAULT '') STRICT");
+    ContentValues self = new ContentValues();
+    self.put("uuid", Uuids.random());
+    self.put("name", Build.MODEL);
+    long index = db.insertOrThrow("replica", null, self);
+    db.execSQL("INSERT INTO meta (key,value) VALUES ('self_replica',?),('lamport',0),('local_seq',0),('revision',0)",
+        new Object[]{index});
+    // android_metadata holds the binding's locale. Changing it must preserve the survey revision.
+    for (String table : new String[]{"surveys","shots","stations","plots","fixeds","photos","audios","sensors","originals","configs"}) {
+      SyncTables.createRevisionTriggers(db, table);
     }
   }
 

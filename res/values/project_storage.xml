@@ -2,4 +2,5 @@
 <resources>
   <string name="checking_legacy_surveys">Checking surveys in this work folder…</string>
   <string name="converting_legacy_survey">Converting survey %1$d of %2$d · %3$s</string>
+  <string name="project_write_failed">Some changes could not be saved.</string>
 </resources>

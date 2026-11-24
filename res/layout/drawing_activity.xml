@@ -131,4 +131,5 @@
     </LinearLayout>
   </LinearLayout>
 
+  <include layout="@layout/project_write_warning" />
 </FrameLayout>
