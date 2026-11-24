@@ -13,7 +13,7 @@ def verifyBundledSqlite = tasks.register('verifyBundledSqlite') {
     inputs.file(bundledSqlite)
     doLast {
         def digest = java.security.MessageDigest.getInstance('SHA-256').digest(bundledSqlite.bytes).encodeHex().toString()
-        if (digest != '0f9a682484e3573bc5ba39240c884219b62f784cbda1d277660839cb8f076283') {
+        if (digest != '4eefdcbff1dbbb1ca3a4bb2b1dc6a05babb2377ed22d1231949f356aa9961bd8') {
             throw new GradleException("Unexpected bundled SQLite SHA-256: ${digest}")
         }
     }

@@ -25,6 +25,34 @@ def download(name, url, algorithm, digest):
     return zipfile.ZipFile(path)
 
 
+def configure_wal_binding(module):
+    """Let an individual database request FULL on every connection created by its pool."""
+    sources = module / "src/main/java/io/requery/android/database/sqlite"
+    replacements = {
+        "SQLiteDatabaseConfiguration.java": [
+            ("    public boolean foreignKeyConstraintsEnabled;",
+             "    public boolean foreignKeyConstraintsEnabled;\n\n"
+             "    /** Use FULL synchronous mode on all WAL connections for this database. */\n"
+             "    public boolean fullWalSync;"),
+            ("        foreignKeyConstraintsEnabled = other.foreignKeyConstraintsEnabled;",
+             "        foreignKeyConstraintsEnabled = other.foreignKeyConstraintsEnabled;\n"
+             "        fullWalSync = other.fullWalSync;"),
+        ],
+        "SQLiteConnection.java": [
+            ("setSyncMode(SQLiteGlobal.getWALSyncMode());",
+             'setSyncMode(mConfiguration.fullWalSync ? "FULL" : SQLiteGlobal.getWALSyncMode());'),
+        ],
+    }
+    for name, changes in replacements.items():
+        path = sources / name
+        source = path.read_text(encoding="utf-8")
+        for old, new in changes:
+            if source.count(old) != 1:
+                raise ValueError(f"Unexpected upstream WAL configuration in {name}")
+            source = source.replace(old, new)
+        path.write_bytes(source.encode("utf-8"))
+
+
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
     module = WORK / "library"
@@ -39,6 +67,7 @@ def main():
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(archive.read(member))
         license_text = archive.read(f"sqlite-android-{COMMIT}/LICENSE")
+    configure_wal_binding(module)
     with download("sqlite.zip", "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip",
                   "sha3_256", "92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30") as archive:
         for filename in ("sqlite3.c", "sqlite3.h"):

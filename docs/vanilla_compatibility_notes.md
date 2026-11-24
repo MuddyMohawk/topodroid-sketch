@@ -1,5 +1,7 @@
 # Compatibility
 
+- A Sketch work folder stores each survey in a schema-v1 `project.sqlite`. Native survey ZIPs still use the v60 `survey.sql` layout. A converter reading live Sketch data must open the project folder, since the retained `distox14.sqlite` holds the pre-conversion survey state.
+
 - Native Sketch ZIPs carry sketch ordering in optional `sketch_order.json`, keyed by plan plot names and including deleted pairs. Import resolves names to local IDs; missing or invalid ordering falls back to ID order. A future Vanilla conversion may omit this presentation metadata.
 
 - Large PNG exports created before bounded raster rendering can omit area fills on older Android; regenerate affected PNGs from the original sketches before using them for interchange.

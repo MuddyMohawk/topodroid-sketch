@@ -169,27 +169,15 @@ public class TDPath
     RELATIVE_TMP = null;
   }
 
-  /** @return the fullpath of the survey database
-   */
-  static String getDatabase() 
-  { 
-    File dir = new File( PATH_CW_DIR );
-    if ( ! dir.exists() ) dir.mkdirs();
-    return PATH_CW_DIR + "/distox14.sqlite";
-  }
-
   // /** delete a database - only in the private storage
   //  * @param name  database filename
   //  */
   // static void deleteDatabase( String name ) 
   // {
   //   if ( TDandroid.PRIVATE_STORAGE ) {
-  //     // TDFile.deletePrivateFile( "TopoDroid", "distox14.sqlite" );
-  //     String path = PATH_CW_DIR + "/distox14.sqlite";
   //     TDLog.v("PATH delete " + path );
   //     File file = new File( path );
   //     if ( file.exists() ) file.delete();
-  //     path = PATH_CW_DIR + "/distox14.sqlite-journal";
   //     file = new File( path );
   //     if ( file.exists() ) file.delete();
   //   }
@@ -1276,8 +1264,6 @@ public class TDPath
   //     return;
   //   }
   //   // if ( tv != null ) tv.setText("moving project files to sdcard + "/Documents/TopoDroid Sketch");
-  //   f = TDFile.getTopoDroidFile( sdcard + "/Documents/TopoDroid/distox14.sqlite" );
-  //   File f2 = new File( cwd, "distox14.sqlite" );
   //   copyFile( f, f2, dry_run );
   //   f = TDFile.getTopoDroidFile( sdcard + "/Documents/TopoDroid/zip" );
   //   copyDir( f, new File( cwd, "zip" ), dry_run );

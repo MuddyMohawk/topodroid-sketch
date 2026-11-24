@@ -15,7 +15,7 @@ import com.topodroid.TDX.R;
 
 import com.topodroid.util.TDLog;
 import com.topodroid.util.TDString;
-import com.topodroid.util.TDVersion;
+import com.topodroid.store.ProjectRegistry;
 import com.topodroid.c3db.DataHelper;
 import com.topodroid.c3db.SurveyFixed;
 import com.topodroid.c3db.SurveyInfo;
@@ -72,7 +72,7 @@ public class ParserTh extends TglParser
 
   public ArrayList< String > mMarks;
 
-  DataHelper mData;
+  private File projectRoot;
 
   private Cave3DCS cs0 = new Cave3DCS( ); // long-lat CS ?
   private Cave3DCS cs1 = null;  // custom CS
@@ -134,9 +134,7 @@ public class ParserTh extends TglParser
     super( app, surveyname );
     mMarks = new ArrayList< String >();
 
-    String path = base + "/distox14.sqlite";
-    // TDLog.v( "Th parser DB " + path + " survey " + surveyname );
-    mData = new DataHelper( app, path, TDVersion.DATABASE_VERSION );
+    projectRoot = new File(base);
 
     StringWriter sw = new StringWriter();
     PrintWriter  pw = new PrintWriter( sw );
@@ -169,13 +167,7 @@ public class ParserTh extends TglParser
     // TDLog.v( "Th parser, file: " + filename + " type " + type );
     mMarks = new ArrayList< String >();
     int pos = filename.indexOf("thconfig");
-    if ( pos >= 0 ) {
-      String path = filename.substring(0, pos) + "/distox14.sqlite";
-      // TDLog.v( "Th DB " + path );
-      mData = new DataHelper( app, path, TDVersion.DATABASE_VERSION );
-    } else {
-      mData = null;
-    }
+    if (pos >= 0) projectRoot = new File(filename.substring(0,pos));
     // clearData();
 
     StringWriter sw = new StringWriter();
@@ -238,15 +230,23 @@ public class ParserTh extends TglParser
    */
   private int readSurvey( String surveyname, String basepath, boolean usd, double sd, int color, PrintWriter pw ) // throws ParserException
   {
-    if ( mData == null ) {
-      if ( pw != null ) pw.printf( mApp.getResources().getString( R.string.no_database ) );
-      return ERR_NO_DB; 
+    if (projectRoot == null) return ERR_NO_DB;
+    try (DataHelper project = new DataHelper(ProjectRegistry.file(projectRoot,surveyname))) {
+      return readProject(project,surveyname,basepath,usd,sd,color,pw);
+    } catch (RuntimeException e) {
+      TDLog.e("Cannot open 3D survey " + surveyname + ": " + e.getMessage());
+      if (pw != null) pw.println(e.getMessage());
+      return ERR_NO_DB;
     }
+  }
 
+  private int readProject(DataHelper project, String surveyname, String basepath, boolean usd,
+                          double sd, int color, PrintWriter pw)
+  {
     // TDLog.v("TH read survey " + surveyname + " color " + color );
     // Toast.makeText( mApp, "Reading " + surveyname, Toast.LENGTH_SHORT ).show();
 
-    SurveyInfo info = mData.getSurveyInfo( surveyname );
+    SurveyInfo info = project.getSurveyInfo( surveyname );
     if ( info == null ) {
       if ( pw != null ) pw.printf( String.format( mApp.getResources().getString( R.string.cno_survey ), surveyname ) );
       return ERR_NO_SURVEY;
@@ -254,7 +254,7 @@ public class ParserTh extends TglParser
     info.color = color;
     long sid = info.id;
 
-    List< DBlock > blks = mData.getSurveyShots( sid, 0 );
+    List< DBlock > blks = project.getSurveyShots( sid, 0 );
     // TDLog.v("TH survey: shots " + blks.size() );
     if ( blks.size() == 0 ) {
       if ( pw != null ) pw.printf( String.format( mApp.getResources().getString( R.string.empty_survey ), surveyname ) );
@@ -278,7 +278,7 @@ public class ParserTh extends TglParser
     path = surveyname + "." + path;
     // ++ks;
 
-    List< SurveyFixed > fixeds = mData.getSurveyFixeds( sid );
+    List< SurveyFixed > fixeds = project.getSurveyFixeds( sid );
     // TDLog.v("TH survey: fixed points " + fixeds.size() + " shots " + shots.size() + " splays " + splays.size() );
 
     if ( fixeds != null && fixeds.size() > 0 ) {
@@ -760,7 +760,7 @@ public class ParserTh extends TglParser
                   // TDLog.v("TH parser color " + color + " " + idx + ": " + vals[idx] );
                 }
                 // TDLog.v( "TH load survey " + filename + " color " + color );
-                if ( mData == null ) {
+                if (projectRoot == null) {
                   String base = null;
                   if ( dirname.toLowerCase( Locale.getDefault() ).endsWith( "tdconfig/" ) ) {
                     // base = dirname.replace( "tdconfig/", "" );
@@ -770,13 +770,7 @@ public class ParserTh extends TglParser
                   } else {
                     base = dirname;
                   }
-                  String db_path = base + "/distox14.sqlite";
-                  // TDLog.v( "TH DB " + db_path );
-                  if ( (new File(db_path)).exists() ) { // DB FILE
-                    mData = new DataHelper( mApp, db_path, TDVersion.DATABASE_VERSION );
-                  } else {
-                    TDLog.e("TH inexistent database " + db_path );
-                  }
+                  projectRoot = new File(base);
                 }
                 int res = readSurvey( filename, path, use_survey_declination, survey_declination, color, pw );
                 if ( res != SUCCESS ) {

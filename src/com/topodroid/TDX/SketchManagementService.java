@@ -44,6 +44,17 @@ final class SketchManagementService {
       if (directory.exists()) new SketchFileJournal(directory).recover(data.getSketchConfig(commitKey(sid)));
     }
   }
+
+  void recoverInstalled(String surveyName) throws IOException {
+    synchronized (TDPath.mTdrLock) {
+      File root = new File(TDPath.getSurveyDir(surveyName));
+      // A registered copy may have been assigned a new sid while its journal still has the old name.
+      File[] pending = root.listFiles(f -> f.isDirectory() && f.getName().matches("\\.sketch-edit-[0-9]+"));
+      if (pending == null) throw new IOException("Cannot inspect pending sketch edits");
+      if (pending.length > 1) throw new IOException("Multiple pending sketch journals require review");
+      if (pending.length == 1) new SketchFileJournal(pending[0]).recover(data.getSketchConfig(commitKey(sid)));
+    }
+  }
   List<SketchSummary> list() {
     Set<Long> deleted = new HashSet<>();
     for (PlotInfo plot : data.selectAllPlots(sid,TDStatus.DELETED)) deleted.add(plot.id);

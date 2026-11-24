@@ -378,7 +378,7 @@ public class MainWindow extends Activity
   //
   private void startSurvey( String value, int mustOpen ) // , long old_sid, long old_id )
   {
-    mApp.setSurveyFromName( value, -1, true, true ); // open survey activity: tell app to update survey name+id
+    if (mApp.setSurveyFromName(value,-1,true,true) <= 0) return;
     Intent surveyIntent = new Intent( Intent.ACTION_VIEW ).setClass( this, SurveyWindow.class );
     surveyIntent.putExtra( TDTag.TOPODROID_SURVEY, mustOpen );
     // surveyIntent.putExtra( TDTag.TOPODROID_OLDSID, old_sid );
@@ -430,7 +430,7 @@ public class MainWindow extends Activity
    */
   void doOpenSurvey( String name )
   {
-    mApp.setSurveyFromName( name, -1, true, true ); // open survey: tell app to update survey name+id
+    if (mApp.setSurveyFromName(name,-1,true,true) <= 0) return;
     Intent intent = new Intent( this, ShotWindow.class );
     intent.setAction( Intent.ACTION_VIEW ); // SDK-35
     startActivity( intent );
@@ -1266,6 +1266,9 @@ public class MainWindow extends Activity
   }
 
 
+  private boolean resumedForStorage;
+  private android.app.ProgressDialog storageProgress;
+
   @Override
   public synchronized void onResume() 
   {
@@ -1276,8 +1279,42 @@ public class MainWindow extends Activity
     // setMenuAdapter();
     // closeMenu();
 
-    // TODO OPEN DATABASE HERE
-    boolean ok_folder = TopoDroidApp.initEnvironmentThird();
+    resumedForStorage = true;
+    if (storageProgress != null) return;
+    if ((TopoDroidApp.mData == null || !TopoDroidApp.mData.hasDB())
+        && com.topodroid.store.LegacyConversion.hasSource(com.topodroid.store.ProjectRegistry.workFolder())) {
+      storageProgress = android.app.ProgressDialog.show(this,null,getString(R.string.checking_legacy_surveys),true,false);
+      new Thread(() -> {
+        try {
+          TopoDroidApp.openProjectRegistry((name,i,total) -> runOnUiThread(() -> {
+            if (storageProgress != null) storageProgress.setMessage(getString(R.string.converting_legacy_survey,i,total,name));
+          }));
+          runOnUiThread(() -> finishOpeningStorage(null));
+        } catch (RuntimeException e) { runOnUiThread(() -> finishOpeningStorage(e)); }
+      },"Survey conversion").start();
+      return;
+    }
+    finishOpeningStorage(null);
+  }
+
+  private void finishOpeningStorage(RuntimeException error) {
+    if (storageProgress != null) {
+      if (!isDestroyed()) storageProgress.dismiss();
+      storageProgress = null;
+    }
+    if (!resumedForStorage || isFinishing() || isDestroyed()) return;
+    if (error != null) {
+      TopoDroidAlertDialog.makeAlert(this,getResources(),error.getMessage());
+      return;
+    }
+    boolean ok_folder;
+    try { ok_folder = TopoDroidApp.initEnvironmentThird(); }
+    catch (RuntimeException e) {
+      TopoDroidAlertDialog.makeAlert(this,getResources(),e.getMessage());
+      return;
+    }
+    java.util.List<String> problems = TopoDroidApp.mData.takeConversionProblems();
+    if (!problems.isEmpty()) TopoDroidAlertDialog.makeAlert(this,getResources(),android.text.TextUtils.join("\n",problems));
 
     // TDLog.v( "MAIN init environment third done return " + ok_folder );
 
@@ -1353,6 +1390,7 @@ public class MainWindow extends Activity
   @Override
   protected synchronized void onPause() 
   { 
+    resumedForStorage = false;
     ActionKeyBindingManager.unregisterHost( this );
     super.onPause();
     TDLog.v("Main Activity on Pause");
@@ -1373,6 +1411,10 @@ public class MainWindow extends Activity
   @Override
   public synchronized void onDestroy() 
   {
+    if (storageProgress != null) {
+      storageProgress.dismiss();
+      storageProgress = null;
+    }
     super.onDestroy();
     if ( doubleBackHandler != null ) {
       doubleBackHandler.removeCallbacks( doubleBackRunnable );

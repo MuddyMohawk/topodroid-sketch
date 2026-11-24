@@ -64,12 +64,73 @@ public class ProjectDumpInstrumentedTest {
     }
   }
 
+  @Test public void conversionRecoversPendingSketchEditsFromCopiedCommitTokens() throws Exception {
+    File root = fixtures.switchFolder("journal-conversion");
+    ProjectDumpFixtures.unpack(root,ProjectDumpFixtures.asset("fixtures/legacy-workdir-v60.zip"));
+    File legacy = new File(root,"distox14.sqlite");
+    File prepared = new File(root,"fixture-preparation.sqlite");
+    assertTrue(legacy.renameTo(prepared));
+    byte[] before = {1,2,3}, after = {4,5,6};
+    List<File> originals = new ArrayList<>(), targets = new ArrayList<>(), journals = new ArrayList<>();
+    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(prepared.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      for (String name : Arrays.asList("Demo","Kitchen")) {
+        long sid;
+        try (Cursor c = db.rawQuery("SELECT id FROM surveys WHERE name=?",new String[]{name})) { assertTrue(c.moveToFirst()); sid=c.getLong(0); }
+        File survey = new File(root,name);
+        File journalDir=new File(survey,".sketch-edit-"+sid), from=new File(survey,"tdr/before.tdr"), to=new File(survey,"tdr/after.tdr");
+        ProjectDumpFixtures.write(from,before);
+        SketchFileJournal journal=new SketchFileJournal(journalDir);
+        journal.stage(from,to,after);
+        journal.seal();
+        journal.apply(null);
+        String key=SketchManagementService.commitKey(sid);
+        db.delete("configs","key=?",new String[]{key});
+        db.execSQL("INSERT INTO configs (key,value) VALUES (?,?)",new Object[]{key,name.equals("Demo") ? journal.token : "older-token"});
+        originals.add(from); targets.add(to); journals.add(journalDir);
+      }
+    }
+    assertTrue(prepared.renameTo(legacy));
+    byte[] frozen=SketchFileJournal.read(legacy);
+    fixtures.open();
+    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+    assertArrayEquals(frozen,SketchFileJournal.read(legacy));
+    assertFalse(originals.get(0).exists());
+    assertArrayEquals(after,SketchFileJournal.read(targets.get(0)));
+    assertArrayEquals(before,SketchFileJournal.read(originals.get(1)));
+    assertFalse(targets.get(1).exists());
+    for (File journal : journals) assertFalse(journal.exists());
+  }
+
   private static void assertPrecision(String dump) {
     assertTrue(dump.contains("d=12.3456789012 b=123.456789012 c=-7.000000001"));
     assertTrue(dump.contains("d=12.345678329467773 b=100.25000762939453 c=-3.000000238418579"));
     assertTrue(dump.contains("declination=0.1234567890123"));
     assertTrue(dump.contains("lon=-83.123456789012 lat=36.987654321098"));
     assertTrue(dump.contains("comment=" + ProjectDump.escape(ProjectDumpFixtures.COMMENT)));
+  }
+
+  @Test public void appRenameKeepsDrawingsNoteAndViewerInTheRenamedProject() throws Exception {
+    File root=fixtures.switchFolder("native-rename");
+    fixtures.open();
+    long sid=fixtures.importAsset("Kitchen");
+    File previous=new File(root,"Kitchen"), renamed=new File(root,"Renamed");
+    File[] drawings=new File(previous,"tdr").listFiles((dir,file) -> file.startsWith("Kitchen-") && file.endsWith(".tdr"));
+    assertNotNull(drawings);
+    assertTrue(drawings.length > 0);
+    byte[] note=SketchFileJournal.read(new File(previous,"note/Kitchen.txt"));
+    assertTrue(fixtures.app.renameCurrentSurvey(sid,"Renamed"));
+    assertFalse(previous.exists());
+    assertEquals(sid,TopoDroidApp.mData.getSurveyId("Renamed"));
+    assertArrayEquals(note,SketchFileJournal.read(new File(renamed,"note/Renamed.txt")));
+    for (File drawing : drawings) {
+      assertTrue(drawing.getName(),new File(renamed,"tdr/Renamed-"+drawing.getName().substring("Kitchen-".length())).isFile());
+    }
+    try (com.topodroid.c3db.DataHelper viewer = new com.topodroid.c3db.DataHelper(new File(renamed,"project.sqlite"))) {
+      assertEquals(sid,viewer.getSurveyInfo("Renamed").id);
+      assertFalse(viewer.getSurveyShots(sid,0).isEmpty());
+      assertNull(viewer.getSurveyInfo("Kitchen"));
+    }
+    assertFalse(new File(root,"distox14.sqlite").exists());
   }
 
   @Test @TestTier(TestTier.Tier.DIAGNOSTIC)
@@ -93,7 +154,7 @@ public class ProjectDumpInstrumentedTest {
     writeGolden(out,"legacy-Kitchen",precise);
     TopoDroidApp.mData.closeDatabase();
     try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(new File(out,"legacy-workdir-v60.zip")))) {
-      ProjectDumpFixtures.pack(legacy,legacy,zip);
+      ProjectDumpFixtures.packLegacy(legacy,zip);
     }
     if ("true".equals(InstrumentationRegistry.getArguments().getString("project_fixture_output"))) {
       File dest = new File(fixtures.app.getExternalFilesDir(null),"project-dump-" + System.currentTimeMillis());

@@ -26,7 +26,7 @@ final class ProjectDumpFixtures {
     if (TopoDroidApp.mData != null) TopoDroidApp.mData.closeDatabase();
     TDInstance.cwd = rootCwd + "/" + name;
     TDPath.setTdPaths(TDInstance.cwd);
-    File directory = new File(TDPath.getDatabase()).getParentFile();
+    File directory = com.topodroid.store.ProjectRegistry.workFolder();
     if (!QaFixtureRule.owns(directory)) throw new IOException("Expected isolated QA folder");
     TDInstance.survey = null;
     TDInstance.sid = -1;
@@ -68,8 +68,9 @@ final class ProjectDumpFixtures {
   }
 
   static SQLiteDatabase writable() {
-    if (!QaFixtureRule.owns(new File(TDPath.getDatabase()))) throw new AssertionError("Expected QA database");
-    return SQLiteDatabase.openDatabase(TDPath.getDatabase(),null,SQLiteDatabase.OPEN_READWRITE);
+    File file = com.topodroid.store.ProjectRegistry.file(com.topodroid.store.ProjectRegistry.workFolder(),TDInstance.survey);
+    if (!QaFixtureRule.owns(file)) throw new AssertionError("Expected QA database");
+    return SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
   }
 
   private static long instrument(long sid, double d, double b, double c, int status, String from, String to) {
@@ -204,12 +205,50 @@ final class ProjectDumpFixtures {
     }
   }
 
-  static void pack(File root,File dir,ZipOutputStream out) throws IOException {
+  /** Author a v60 input from the isolated candidate projects, even after the production cutover. */
+  static void packLegacy(File root,ZipOutputStream out) throws IOException {
+    if (!QaFixtureRule.owns(root)) throw new IOException("Expected a QA work folder");
+    File fixture = File.createTempFile("v60-",".sqlite",QaFixtureRule.root());
+    try {
+      try (SQLiteDatabase db = SQLiteDatabase.openDatabase(fixture.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+        boolean schema = false;
+        for (String survey : new String[]{"Demo","Kitchen"}) {
+          db.execSQL("ATTACH DATABASE ? AS project",new Object[]{new File(root,survey+"/project.sqlite").getPath()});
+          try (android.database.Cursor tables = db.rawQuery("SELECT name,sql FROM project.sqlite_master "
+              + "WHERE type='table' AND name NOT IN ('meta','android_metadata') AND name NOT LIKE 'sqlite_%'",null)) {
+            while (tables.moveToNext()) {
+              String table=tables.getString(0);
+              if (!schema) db.execSQL(tables.getString(1));
+              java.util.List<String> columns = new java.util.ArrayList<>();
+              try (android.database.Cursor fields=db.rawQuery("PRAGMA project.table_info("+table+")",null)) {
+                while (fields.moveToNext()) columns.add("\""+fields.getString(1).replace("\"","\"\"")+"\"");
+              }
+              String names=android.text.TextUtils.join(",",columns);
+              db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+names+" FROM project."+table);
+            }
+          }
+          db.execSQL("DETACH DATABASE project");
+          schema = true;
+        }
+        db.execSQL("ATTACH DATABASE ? AS catalog",new Object[]{new File(root,"catalog.sqlite").getPath()});
+        db.execSQL("INSERT INTO configs (key,value) SELECT key,value FROM catalog.config");
+        db.execSQL("DETACH DATABASE catalog");
+        db.setVersion(60);
+      }
+      out.putNextEntry(new ZipEntry("distox14.sqlite"));
+      try (InputStream in = new FileInputStream(fixture)) { copy(in,out); }
+      out.closeEntry();
+      pack(root,root,out);
+    } finally { SQLiteDatabase.deleteDatabase(fixture); }
+  }
+
+  private static void pack(File root,File dir,ZipOutputStream out) throws IOException {
     File[] children = dir.listFiles();
     if (children == null) throw new IOException("Cannot enumerate " + dir);
     Arrays.sort(children);
     for (File child : children) {
       String name = root.toURI().relativize(child.toURI()).getPath();
+      if (dir.equals(root) && !child.isDirectory() || child.getName().startsWith("project.sqlite")) continue;
       out.putNextEntry(new ZipEntry(name));
       if (child.isFile()) {
         try (InputStream in = new FileInputStream(child)) { copy(in,out); }

@@ -30,7 +30,9 @@ final class ProjectDump {
   }
 
   static String dump(long sid, SketchItemSource sketches) throws IOException {
-    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(TDPath.getDatabase(), null, SQLiteDatabase.OPEN_READONLY)) {
+    File project = com.topodroid.store.ProjectRegistry.file(com.topodroid.store.ProjectRegistry.workFolder(),
+        TopoDroidApp.mData.getSurveyFromId(sid));
+    try (SQLiteDatabase db = com.topodroid.store.ProjectStore.openReader(project)) {
       return new ProjectDump(db, sid, sketches).read();
     }
   }

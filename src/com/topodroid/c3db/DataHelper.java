@@ -11,7 +11,6 @@
  */
 package com.topodroid.c3db;
 
-import com.topodroid.util.TDLog;
 
 // import java.io.File;
 // import java.io.FileNotFoundException;
@@ -22,13 +21,11 @@ import com.topodroid.util.TDLog;
 // import java.io.PrintWriter;
 // import java.io.StringWriter;
 
-import android.content.Context;
 // import android.content.ContentValues;
 import android.database.Cursor;
 // import android.database.SQLException;
 import android.database.DataSetObservable;
 import io.requery.android.database.sqlite.SQLiteDatabase;
-import android.database.sqlite.SQLiteException;
 
 // import android.widget.Toast;
 
@@ -37,7 +34,7 @@ import java.util.List;
 // import java.util.Locale;
 
 // @SuppressWarnings("SyntaxError")
-public class DataHelper extends DataSetObservable
+public class DataHelper extends DataSetObservable implements java.io.Closeable
 {
   private static final String SURVEY_TABLE = "surveys";
   private static final String SHOT_TABLE   = "shots";
@@ -48,7 +45,7 @@ public class DataHelper extends DataSetObservable
 
   // private final static String WHERE_SID_ID      = "surveyId=? AND id=?";
 
-  private SQLiteDatabase myDB = null;
+  private final SQLiteDatabase myDB;
 
   static private final String[] mReducedShotFields =
     { "id", "millis", "fStation", "tStation", "distance", "bearing", "clino", "flag"};
@@ -57,45 +54,11 @@ public class DataHelper extends DataSetObservable
   //     "extend", "flag", "leg", "comment", "type", "millis", "color", "stretch", "address"              // 9 .. 17
   //   };
 
-  public DataHelper( Context context, String db_name, int db_version )
-  {
-    // TDLog.v( "data helper cstr - database " + db_name + " version " + db_version );
-    openDatabase( context, db_name, db_version );
+  public DataHelper(java.io.File project) {
+    myDB = com.topodroid.store.ProjectStore.openReader(project);
   }
 
-  void closeDatabase()
-  {
-    if ( myDB == null ) return;
-    myDB.close();
-    myDB = null;
-  }
-
-  private void openDatabase( Context context, String database_name, int db_version )
-  {
-    // String database_name = TDPath.getDatabase();
-    // TDLog.v( "open database ");
-    try {
-        // DistoXOpenHelper openHelper = new DistoXOpenHelper( context, database_name, db_version );
-        // myDB = openHelper.getWritableDatabase();
-        // myDB = openHelper.getReadableDatabase();
-        myDB = SQLiteDatabase.openDatabase( database_name, null, SQLiteDatabase.OPEN_READONLY );
-        if ( myDB == null ) {
-          TDLog.e("DB failed get readable database" );
-          // return;
-        } 
-        // TDLog.v("DB opened database");
-
-        // while ( myDB.isDbLockedByOtherThreads() ) {
-        //   TDUtil.slowDown( 200 );
-        // }
-
-        // updateConfig = myDB.compileStatement( "UPDATE configs SET value=? WHERE key=?" );
-
-     } catch ( SQLiteException e ) {
-       myDB = null;
-       TDLog.e( "DB Data Helper cstr failed to get DB " + e.getMessage() );
-     }
-   }
+  @Override public void close() { myDB.close(); }
 
   // /** print an error log
   //  * @param msg  header

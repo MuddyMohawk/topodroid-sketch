@@ -766,9 +766,9 @@ public class SurveyWindow extends Activity
     //  * FIXME_SKETCH_3D */
     // // TDPath.deleteSurveyOverviewFiles( survey );
 
+    try { mApp_mData.doDeleteSurvey(TDInstance.sid); }
+    catch (RuntimeException e) { TDToast.makeBad(e.getMessage()); return; }
     TDPath.deleteSurveyDir( survey );
-
-    mApp_mData.doDeleteSurvey( TDInstance.sid );
     mApp.setSurveyFromName( null, SurveyInfo.DATAMODE_NORMAL, false, true ); // tell app to clear survey name and id
     setResult( RESULT_OK, new Intent() );
     TopoDroidApp.mSurveyWindow = null;

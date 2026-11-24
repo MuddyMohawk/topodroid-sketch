@@ -66,7 +66,8 @@ public class DrawingToolsRestoreInstrumentedTest
     ToolsetProfile duplicate = ToolsetRepository.duplicate( mData,
       ToolsetRepository.profile( mData, ToolsetProfile.DEFAULT_ID ), "Restore fixture" );
     assertTrue( duplicate != null );
-    assertTrue( ToolsetRepository.selectProfile( mData, 1234567L, duplicate.mId ) );
+    long survey = mData.setSurvey("RestoreFixture",0);
+    assertTrue( ToolsetRepository.selectProfile( mData, survey, duplicate.mId ) );
 
     mApp.restoreDrawingTools();
 
@@ -77,7 +78,7 @@ public class DrawingToolsRestoreInstrumentedTest
     assertEquals( Integer.toString( ItemDrawer.TOOLBAR_SEED_VERSION ),
                   mData.getValue( ItemDrawer.KEY_TOOLBAR_SEED ) );
     assertEquals( 1, ToolsetRepository.profiles( mData ).size() );
-    assertEquals( ToolsetProfile.DEFAULT_ID, ToolsetRepository.activeProfileId( mData, 1234567L ) );
+    assertEquals( ToolsetProfile.DEFAULT_ID, ToolsetRepository.activeProfileId( mData, survey ) );
     assertEquals( 101, ToolsetCatalog.all().size() );
 
     Map< String, Set< String > > packaged = packagedFiles();

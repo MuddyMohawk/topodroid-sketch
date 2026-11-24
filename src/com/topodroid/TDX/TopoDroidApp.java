@@ -154,7 +154,6 @@ public class TopoDroidApp extends Application
    */
   static boolean hasTopoDroidDatabase() 
   { 
-    // return ( TDFile.getTopoDroidFile( TDPath.getDatabase() ).exists() );
     return mData != null && mData.hasDB();
   }
 
@@ -1468,6 +1467,18 @@ public class TopoDroidApp extends Application
     return true;
   }
 
+  static synchronized void openProjectRegistry(com.topodroid.store.LegacyConversion.Progress progress) {
+    if (mData == null || !mData.hasDB()) mData = new DataHelper(thisApp,progress);
+  }
+
+  @Override public void onTrimMemory(int level) {
+    super.onTrimMemory(level);
+    if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && mData != null) {
+      try { mData.checkpoint(); }
+      catch (RuntimeException e) { TDLog.e("Project checkpoint: " + e.getMessage()); TDToast.makeBad(e.getMessage()); }
+    }
+  }
+
   static boolean initEnvironmentThird()
   {
     // TDLog.v("TDApp init env [3] loaded palette " + done_loaded_palette );
@@ -1475,7 +1486,7 @@ public class TopoDroidApp extends Application
     // ***** DATABASE MUST COME BEFORE PREFERENCES
     // if ( ! with_dialog_r ) {
       // TDLog.v( "Open TopoDroid Database");
-      mData = new DataHelper( thisApp ); 
+      openProjectRegistry(null);
     // }
     if ( ! done_loaded_palette ) {
       if ( mData.hasDB() ) {
@@ -1552,13 +1563,19 @@ public class TopoDroidApp extends Application
     // TDLog.v( "TDApp set CWD " + cwd /* + " CBD " + cbd */ );
 
     if ( cwd.equals( TDInstance.cwd ) ) return;
-    // TDInstance.cbd = cbd;
+    if (mData != null) {
+      try { mData.closeDatabase(); }
+      catch (RuntimeException e) { TDToast.makeBad(e.getMessage()); return; }
+    }
     TDInstance.cwd = cwd;
-    // TDLog.Log( TDLog.LOG_PATH, "TDApp set cwd <" + cwd + /* "> cbd <" + cbd + */ ">");
-    mData.closeDatabase();
 
     boolean created_cwd = TDPath.setTdPaths( TDInstance.cwd /*, TDInstance.cbd */ );
-    boolean created_db  = mData.openSurveyDatabase( TDInstance.context );
+    boolean created_db = !new java.io.File(com.topodroid.store.ProjectRegistry.workFolder(),"catalog.sqlite").isFile();
+    // The main window owns progress for legacy conversion on resume.
+    if (!com.topodroid.store.LegacyConversion.hasSource(com.topodroid.store.ProjectRegistry.workFolder())) {
+      try { openProjectRegistry(null); }
+      catch (RuntimeException e) { TDToast.makeBad(e.getMessage()); }
+    }
     // TDLog.v("TD app: cwd created " + created_cwd + " db created " + created_db );
     if ( created_db ) done_loaded_palette = false; // 20241018 force reloading palette
 
@@ -1781,6 +1798,7 @@ public class TopoDroidApp extends Application
     if ( name.equals( TDInstance.survey ) ) return true;
     if ( mData == null ) return false;
     if ( mData.renameSurvey( sid, name ) ) {  
+      TDPath.setSurveyPaths(name);
       { // rename plot/sketch files: th3
         List< PlotInfo > plots = mData.selectAllPlots( sid );
         for ( PlotInfo p : plots ) {
@@ -1846,9 +1864,6 @@ public class TopoDroidApp extends Application
       // rename audio folder: audio
       // TDFile.renameFile( TDPath.getSurveyAudioDir( TDInstance.survey ), TDPath.getSurveyAudioDir( name ) );
 
-      // rename survey folder
-      TDFile.renameFile( TDPath.getSurveyDir( TDInstance.survey ), TDPath.getSurveyDir( name ) );
-
       TDInstance.survey = name;
       return true;
     }
@@ -1888,6 +1903,7 @@ public class TopoDroidApp extends Application
    */
   public long setSurveyFromName( String name, int datamode, boolean update, boolean all_info )
   { 
+    if (name == null && mData != null) mData.closeSelectedProject();
     TDInstance.sid      = -1;       // no survey by default
     TDInstance.survey   = null;
     TDInstance.datamode = 0;
@@ -2012,8 +2028,8 @@ public class TopoDroidApp extends Application
   { 
     if ( TDInstance.cwd.equals( cwd ) /* && TDInstance.cbd.equals( cbd ) */ ) return;
     // TDLog.v( "set CWD preference " + cwd );
-    TDPrefHelper.update( "DISTOX_CWD", cwd /* , "DISTOX_CBD", cbd */ ); 
     setCWD( cwd /*, cbd */ ); 
+    if (cwd.equals(TDInstance.cwd)) TDPrefHelper.update("DISTOX_CWD",cwd);
   }
 
   /** set the PT map preference

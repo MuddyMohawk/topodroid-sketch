@@ -44,8 +44,8 @@ public class ToolsetRepositoryInstrumentedTest
     duplicate.moveRowToCanvasEnd( 2 );
     assertTrue( ToolsetRepository.saveProfile( mData, duplicate ) );
 
-    long firstSurvey = 982451653L;
-    long secondSurvey = 982451707L;
+    long firstSurvey = mData.setSurvey("First",0);
+    long secondSurvey = mData.setSurvey("Second",0);
     assertTrue( ToolsetRepository.selectProfile( mData, firstSurvey, duplicate.mId ) );
     assertEquals( duplicate.mId, ToolsetRepository.activeProfileId( mData, firstSurvey ) );
     assertEquals( ToolsetProfile.DEFAULT_ID, ToolsetRepository.activeProfileId( mData, secondSurvey ) );

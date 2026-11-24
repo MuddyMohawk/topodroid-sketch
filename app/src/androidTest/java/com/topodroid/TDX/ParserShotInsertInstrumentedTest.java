@@ -25,12 +25,14 @@ public class ParserShotInsertInstrumentedTest {
   @SuppressWarnings("deprecation")
   @Test public void importedRowsMatchPlatformInsertHelper() {
     ParserShot leg = new ParserShot("A", "B", 12.345678f, 123.4567f, -7.654321f, 3.75f,
-        -1, 2, true, true, true, "café \u201cA\u201d");
+        -1, 2, true, true, true, "cafÃ© \u201cA\u201d");
     leg.noPlot = true;
     ParserShot splay = new ParserShot("B", "", 0.125f, 90.0f, 0.0f, 0.0f, 1, 0);
     ParserShot nullable = new ParserShot(null, null, 1, 0, 0, 0, 0, 0, false, false, false, null);
     ArrayList<ParserShot> shots = new ArrayList<>(Arrays.asList(leg, splay, nullable));
-    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(TDPath.getDatabase(), null, SQLiteDatabase.OPEN_READWRITE);
+    long sid = TopoDroidApp.mData.setSurvey("Parser",0);
+    java.io.File project = com.topodroid.store.ProjectRegistry.file(com.topodroid.store.ProjectRegistry.workFolder(),"Parser");
+    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(project.getPath(),null,SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
          android.database.sqlite.SQLiteDatabase old = android.database.sqlite.SQLiteDatabase.create(null);
          Cursor schema = db.rawQuery("SELECT sql FROM sqlite_master WHERE name='shots'", null)) {
       assertTrue(schema.moveToFirst());
@@ -40,7 +42,7 @@ public class ParserShotInsertInstrumentedTest {
         long id = 40;
         for (ParserShot shot : shots) {
           ContentValues row = new ContentValues();
-          row.put("surveyId", 17L);
+          row.put("surveyId", sid);
           row.put("id", id++);
           row.put("fStation", shot.from);
           row.put("tStation", shot.to);
@@ -62,8 +64,8 @@ public class ParserShotInsertInstrumentedTest {
       } finally {
         helper.close();
       }
-      assertEquals(43L, TopoDroidApp.mData.insertImportShots(17L, 40L, shots));
-      String query = "SELECT * FROM shots WHERE surveyId=17 ORDER BY id";
+      assertEquals(43L, TopoDroidApp.mData.insertImportShots(sid, 40L, shots));
+      String query = "SELECT * FROM shots WHERE surveyId=" + sid + " ORDER BY id";
       try (Cursor expected = old.rawQuery(query, null); Cursor actual = db.rawQuery(query, null)) {
         assertArrayEquals(expected.getColumnNames(), actual.getColumnNames());
         while (expected.moveToNext()) {
@@ -83,7 +85,7 @@ public class ParserShotInsertInstrumentedTest {
       db.execSQL("CREATE TRIGGER refuse_second BEFORE INSERT ON shots WHEN NEW.id=51 " +
           "BEGIN SELECT RAISE(ABORT,'test import failure'); END");
       try {
-        TopoDroidApp.mData.insertImportShots(17L, 50L, shots);
+        TopoDroidApp.mData.insertImportShots(sid, 50L, shots);
         fail("Expected the import failure");
       } catch (SQLiteConstraintException expected) {
         assertTrue(expected.getMessage().contains("test import failure"));

@@ -1,0 +1,359 @@
+package com.topodroid.store;
+
+import android.content.ContentValues;
+import android.database.Cursor;
+import io.requery.android.database.sqlite.SQLiteDatabase;
+import java.io.Closeable;
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+/** The folder and project database are authoritative. The catalog supplies work-folder lookups. */
+public final class ProjectRegistry implements Closeable {
+  static final String[] CHILD_TABLES = {"shots","fixeds","stations","plots","photos","sensors","audios","originals"};
+  final File root;
+  final String appVersion;
+  private final SQLiteDatabase catalog;
+  private final Map<Long,ProjectStore> open = new LinkedHashMap<>(4,0.75f,true);
+  private final Map<Long,Integer> users = new HashMap<>();
+  private final Set<Long> pendingCheckpoints = new HashSet<>();
+  private final Set<Long> closeWhenIdle = new HashSet<>();
+  private long selected = -1;
+  private final Map<Long,File> creating = new HashMap<>();
+  private final Set<Long> createdDirectories = new HashSet<>();
+  final Map<String,String> legacySources = new LinkedHashMap<>(); // project UUID hex -> original identity
+  private final List<String> problems = new ArrayList<>();
+  private final Set<String> failedLegacyNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+
+  public ProjectRegistry(File root, String appVersion) {
+    this.root = root;
+    this.appVersion = appVersion;
+    if (!root.isDirectory() && !root.mkdirs()) throw new IllegalStateException("Cannot create work folder " + root);
+    catalog = SQLiteDatabase.openDatabase(new File(root,"catalog.sqlite").getPath(), null,
+        SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.CREATE_IF_NECESSARY, ProjectStore.PRESERVE_FILE);
+    try {
+      catalog.execSQL("CREATE TABLE IF NOT EXISTS project (sid INTEGER PRIMARY KEY, folder TEXT NOT NULL UNIQUE, uuid BLOB NOT NULL UNIQUE) STRICT");
+      catalog.execSQL("CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT) STRICT");
+      scan();
+    } catch (RuntimeException e) { close(); throw e; }
+  }
+
+  public SQLiteDatabase catalog() { return catalog; }
+  public static File workFolder() { return new File(com.topodroid.TDX.TDPath.getPathBase()); }
+  public List<String> problems() { return new ArrayList<>(problems); }
+  void failedLegacy(String name) { failedLegacyNames.add(name); }
+  void convertedLegacy(String name) { failedLegacyNames.remove(name); }
+  public boolean reserved(String name) {
+    if (name == null || name.isEmpty()) return false;
+    try { return failedLegacyNames.contains(name) || file(root,name).exists(); }
+    catch (IllegalArgumentException e) { return true; }
+  }
+
+  public static File file(File root, String name) {
+    if (name == null || name.isEmpty() || ".".equals(name) || "..".equals(name)
+        || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('\0') >= 0)
+      throw new IllegalArgumentException("Invalid survey folder: " + name);
+    File dir = new File(root, name);
+    try {
+      if (!dir.getCanonicalFile().getParentFile().equals(root.getCanonicalFile()))
+        throw new IllegalArgumentException("Survey folder outside work folder: " + name);
+    } catch (IOException e) { throw new IllegalStateException("Cannot locate survey folder " + name, e); }
+    return new File(dir, ProjectStore.FILE_NAME);
+  }
+
+  public synchronized long id(String name) {
+    if (name == null) return -1;
+    try (Cursor c = catalog.rawQuery("SELECT sid FROM project WHERE folder=? COLLATE NOCASE",new String[]{name})) {
+      return c.moveToFirst() ? c.getLong(0) : -1;
+    }
+  }
+
+  public synchronized String folder(long sid) {
+    try (Cursor c = catalog.rawQuery("SELECT folder FROM project WHERE sid=?",new String[]{Long.toString(sid)})) {
+      return c.moveToFirst() ? c.getString(0) : null;
+    }
+  }
+
+  public synchronized List<String> names() {
+    List<String> names = new ArrayList<>();
+    try (Cursor c = catalog.rawQuery("SELECT folder FROM project ORDER BY folder",null)) {
+      while (c.moveToNext()) names.add(c.getString(0));
+    }
+    return names;
+  }
+
+  private long nextId() {
+    try (Cursor c = catalog.rawQuery("SELECT coalesce(max(sid),0)+1 FROM project",null)) {
+      c.moveToFirst();
+      long sid = c.getLong(0);
+      for (long pending : creating.keySet()) if (pending >= sid) sid = pending+1;
+      return sid;
+    }
+  }
+
+  private void scan() {
+    File[] dirs = root.listFiles(File::isDirectory);
+    if (dirs == null) throw new IllegalStateException("Cannot scan " + root);
+    Arrays.sort(dirs);
+    for (String name : names()) {
+      if (!file(root,name).isFile()) catalog.delete("project","folder=?",new String[]{name});
+    }
+    for (File dir : dirs) {
+      if (!new File(dir,ProjectStore.FILE_NAME).isFile()) continue;
+      try { register(dir.getName()); }
+      catch (RuntimeException e) {
+        catalog.delete("project","folder=?",new String[]{dir.getName()});
+        problems.add(dir.getName() + ": " + e.getMessage());
+      }
+    }
+  }
+
+  synchronized long register(String name) {
+    try (ProjectStore store = ProjectStore.open(file(root,name))) {
+      SQLiteDatabase db = store.db();
+      byte[] uuid;
+      String uuidHex, source, storedName;
+      long storedId;
+      try (Cursor c = db.rawQuery("SELECT id,name,value,hex(value),"
+          + "(SELECT value FROM meta WHERE key='legacy_source') FROM surveys,meta WHERE key='project_uuid'",null)) {
+        if (!c.moveToFirst()) throw new IllegalStateException("Missing survey or project identity");
+        storedId = c.getLong(0);
+        storedName = c.getString(1);
+        uuid = c.getBlob(2);
+        uuidHex = c.getString(3);
+        source = c.getString(4);
+        if (uuid == null || uuid.length != 16 || storedId <= 0 || c.moveToNext())
+          throw new IllegalStateException("Invalid project identity");
+      }
+      long sid = storedId;
+      try (Cursor c = catalog.rawQuery("SELECT folder,sid FROM project WHERE hex(uuid)=?",new String[]{uuidHex})) {
+        if (c.moveToFirst()) {
+          if (!name.equals(c.getString(0))) throw new IllegalStateException("Project UUID already registered in " + c.getString(0));
+          sid = c.getLong(1);
+        }
+      }
+      String occupant = folder(sid);
+      if (occupant != null && !name.equals(occupant)) sid = nextId();
+      if (storedId != sid || !name.equals(storedName)) {
+        db.beginTransaction();
+        try {
+          db.execSQL("UPDATE surveys SET id=?,name=?",new Object[]{sid,name});
+          if (storedId != sid) {
+            for (String table : CHILD_TABLES) db.execSQL("UPDATE " + table + " SET surveyId=?",new Object[]{sid});
+            Map<String,String> keys = new HashMap<>();
+            try (Cursor c = db.rawQuery("SELECT DISTINCT key FROM configs",null)) {
+              while (c.moveToNext()) {
+                String key = c.getString(0);
+                if (ProjectConfig.owner(key) == storedId) keys.put(key,ProjectConfig.rekey(key,storedId,sid));
+              }
+            }
+            for (Map.Entry<String,String> key : keys.entrySet())
+              db.execSQL("UPDATE configs SET key=? WHERE key=?",new Object[]{key.getValue(),key.getKey()});
+          }
+          db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+      }
+      ContentValues values = new ContentValues();
+      values.put("sid",sid);
+      values.put("folder",name);
+      values.put("uuid",uuid);
+      catalog.beginTransaction();
+      try {
+        catalog.delete("project","folder=?",new String[]{name});
+        catalog.insertOrThrow("project",null,values);
+        catalog.setTransactionSuccessful();
+      } finally { catalog.endTransaction(); }
+      if (source != null) legacySources.put(uuidHex,source);
+      return sid;
+    }
+  }
+
+  public synchronized SQLiteDatabase db(long sid) {
+    ProjectStore store = open.get(sid);
+    if (store == null) {
+      String name = folder(sid);
+      if (name == null) return null;
+      store = ProjectStore.open(file(root,name));
+      open.put(sid,store);
+    }
+    return store.db();
+  }
+
+  /** Hold a project while a caller uses its handle, including nested transactions. */
+  public static final class Connection implements Closeable {
+    public static final Connection EMPTY = new Connection(null,0,null);
+    public final SQLiteDatabase database;
+    private ProjectRegistry owner;
+    private final long sid;
+    private Connection(ProjectRegistry owner,long sid,SQLiteDatabase database) {
+      this.owner=owner; this.sid=sid; this.database=database;
+    }
+    @Override public synchronized void close() {
+      ProjectRegistry registry = owner;
+      owner = null;
+      if (registry != null) registry.release(sid);
+    }
+  }
+
+  public synchronized Connection borrow(long sid) {
+    SQLiteDatabase database = sid == 0 ? catalog : db(sid);
+    if (database == null) return Connection.EMPTY;
+    Integer count = users.get(sid);
+    users.put(sid,count == null ? 1 : count+1);
+    return new Connection(this,sid,database);
+  }
+
+  private synchronized void release(long sid) {
+    int count = users.get(sid);
+    if (count == 1) {
+      users.remove(sid);
+      if (closeWhenIdle.remove(sid)) closeProject(sid);
+      else if (pendingCheckpoints.remove(sid)) open.get(sid).checkpoint();
+    } else users.put(sid,count-1);
+    trim();
+  }
+
+  public synchronized void select(long sid) {
+    long previous = selected;
+    selected = sid;
+    closeWhenIdle.remove(sid);
+    if (previous != sid && previous > 0) {
+      if (users.containsKey(previous)) closeWhenIdle.add(previous);
+      else closeProject(previous);
+    }
+    trim();
+  }
+
+  private void trim() {
+    if (open.size() <= 3) return;
+    for (long id : new ArrayList<>(open.keySet())) {
+      if (id != selected && !creating.containsKey(id) && !users.containsKey(id)) closeProject(id);
+      if (open.size() <= 3) return;
+    }
+  }
+
+  public synchronized long create(String name, int dataMode) {
+    long existing = id(name);
+    if (existing > 0) { db(existing); return existing; }
+    long sid = beginNew(name,dataMode);
+    try { return finishNew(sid); }
+    finally { abandonNew(sid); }
+  }
+
+  /** An archive import can populate this sid through DataHelper before the final file is visible. */
+  public synchronized long beginNew(String name, int dataMode) {
+    File file = file(root,name);
+    File dir = file.getParentFile();
+    if (creating.containsValue(file) || id(name) > 0 || file.exists())
+      throw new IllegalStateException("A project already occupies " + dir);
+    boolean madeDir = dir.mkdir();
+    if (!madeDir && !dir.isDirectory()) throw new IllegalStateException("Cannot create survey folder " + dir);
+    File stage = new File(dir,ProjectStore.FILE_NAME+".new");
+    long sid = nextId();
+    ProjectStore store = null;
+    try {
+      if (stage.exists() && !SQLiteDatabase.deleteDatabase(stage)) throw new IOException("Cannot remove interrupted creation");
+      store = ProjectStore.create(stage,appVersion,null);
+      store.db().execSQL("INSERT INTO surveys (id,name,day,comment,datamode) VALUES (?,?,'','',?)",
+          new Object[]{sid,name,dataMode});
+      creating.put(sid,file);
+      if (madeDir) createdDirectories.add(sid);
+      open.put(sid,store);
+      return sid;
+    } catch (IOException | RuntimeException e) {
+      if (store != null) store.close();
+      if (stage.exists()) SQLiteDatabase.deleteDatabase(stage);
+      if (madeDir) dir.delete();
+      throw new IllegalStateException("Cannot create survey " + name,e);
+    }
+  }
+
+  public synchronized long finishNew(long sid) {
+    File file = creating.get(sid);
+    if (file == null) throw new IllegalStateException("No survey is being created");
+    closeProject(sid);
+    File stage = new File(file.getParentFile(),ProjectStore.FILE_NAME+".new");
+    if (file.exists() || !stage.renameTo(file)) throw new IllegalStateException("Cannot install " + file);
+    try {
+      long registered = register(file.getParentFile().getName());
+      creating.remove(sid);
+      createdDirectories.remove(sid);
+      return registered;
+    } catch (RuntimeException e) {
+      SQLiteDatabase.deleteDatabase(file);
+      throw e;
+    }
+  }
+
+  public synchronized void abandonNew(long sid) {
+    File file = creating.get(sid);
+    if (file == null) return;
+    closeProject(sid);
+    File stage = new File(file.getParentFile(),ProjectStore.FILE_NAME+".new");
+    if (stage.exists()) SQLiteDatabase.deleteDatabase(stage);
+    creating.remove(sid);
+    if (createdDirectories.remove(sid)) file.getParentFile().delete(); // Only an empty directory can be removed.
+  }
+
+  public synchronized void closeProject(long sid) {
+    if (users.containsKey(sid)) throw new IllegalStateException("Survey is still in use");
+    ProjectStore store = open.remove(sid);
+    pendingCheckpoints.remove(sid);
+    closeWhenIdle.remove(sid);
+    if (store != null) store.close();
+  }
+
+  public synchronized boolean rename(long sid, String name) {
+    String old = folder(sid);
+    if (old == null || id(name) > 0) return false;
+    File from = file(root,old).getParentFile(), to = file(root,name).getParentFile();
+    closeProject(sid);
+    if (to.exists() || !from.renameTo(to)) return false;
+    // The folder is authoritative. A scan repairs either interrupted database update.
+    catalog.execSQL("UPDATE project SET folder=? WHERE sid=?",new Object[]{name,sid});
+    db(sid).execSQL("UPDATE surveys SET name=? WHERE id=?",new Object[]{name,sid});
+    return true;
+  }
+
+  public synchronized void delete(long sid) {
+    String name = folder(sid);
+    if (name == null) return;
+    closeProject(sid);
+    File file = file(root,name);
+    if (file.exists()) {
+      SQLiteDatabase.deleteDatabase(file);
+      if (file.exists()) throw new IllegalStateException("Cannot delete " + file);
+    }
+    catalog.delete("project","sid=?",new String[]{Long.toString(sid)});
+  }
+
+  public synchronized void checkpoint() {
+    for (Map.Entry<Long,ProjectStore> entry : open.entrySet()) {
+      if (users.containsKey(entry.getKey())) pendingCheckpoints.add(entry.getKey());
+      else entry.getValue().checkpoint();
+    }
+  }
+
+  @Override public synchronized void close() {
+    if (!users.isEmpty()) throw new IllegalStateException("Work folder is still in use");
+    RuntimeException failure = null;
+    for (ProjectStore store : open.values()) {
+      try { store.close(); }
+      catch (RuntimeException e) {
+        if (failure == null) failure = e; else failure.addSuppressed(e);
+      }
+    }
+    open.clear();
+    pendingCheckpoints.clear();
+    catalog.close();
+    if (failure != null) throw failure;
+  }
+}
