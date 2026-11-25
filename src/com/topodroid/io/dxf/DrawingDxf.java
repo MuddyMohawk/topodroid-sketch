@@ -1188,7 +1188,8 @@ public class DrawingDxf
     try {
       // TDLog.Log( TDLog.LOG_IO, "tdr to dxf. scrapfile " + scrapfile );
       // TDLog.v( "tdr to dxf. scrapfile " + scrapfile );
-      FileInputStream fis = TDFile.getFileInputStream( TDPath.getTdrFile( scrapfile ) );
+      java.io.InputStream fis = com.topodroid.TDX.ProjectDrawings.open( TDPath.getTdrFile( scrapfile ) );
+      if (fis == null) return handle;
       BufferedInputStream b_fis = new BufferedInputStream( fis );
       DataInputStream dis = new DataInputStream( b_fis );
       int version = DrawingIO.skipTdrHeader( dis );

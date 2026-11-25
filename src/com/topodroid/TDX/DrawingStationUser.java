@@ -197,7 +197,9 @@ public class DrawingStationUser extends DrawingPath
       int scrap = ( version >= 401160 )? dis.readInt() : 0;
       String name = dis.readUTF();
       // TDLog.Log( TDLog.LOG_PLOT, "S " + name + " " + x + " " + y );
-      return new DrawingStationUser( name, x, y, scale, scrap );
+      DrawingStationUser station = new DrawingStationUser( name, x, y, scale, scrap );
+      station.mLevel = level;
+      return station;
     } catch ( IOException e ) {
       TDLog.e( "ERROR-dis station " + e.getMessage() );
     }

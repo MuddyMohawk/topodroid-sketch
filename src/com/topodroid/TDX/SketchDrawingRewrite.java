@@ -6,7 +6,7 @@ import java.util.regex.*;
 
 /** Lossless TDR edit: parse record boundaries, patch only names/options/section coordinates.
  * Never instantiate drawing objects or reserialize symbols with today's defaults. */
-final class SketchDrawingRewrite {
+public final class SketchDrawingRewrite {
   private final byte[] source;
   private final ByteArrayInputStream bytes;
   private final DataInputStream in;
@@ -93,21 +93,90 @@ final class SketchDrawingRewrite {
       else if (curve != 0) throw new IOException("Invalid curve flag");
     }
   }
-  interface RecordVisitor {
+  public interface RecordVisitor {
     void record(char kind, int scrap, int start, int end, int mediaIdOffset) throws IOException;
   }
 
   /** Walk the original bytes without constructing drawing objects or applying any edits. */
-  static int scan(byte[] source, RecordVisitor visitor) throws IOException {
+  public static int scan(byte[] source, RecordVisitor visitor) throws IOException {
     SketchDrawingRewrite parser = new SketchDrawingRewrite(source, Collections.emptyMap(), 0, 0);
     parser.readRecords(visitor);
     return parser.version;
   }
 
+  /** Validate one standalone item and locate its media id, if present. */
+  public static int scanItem(int version, byte[] record) throws IOException {
+    SketchDrawingRewrite parser = new SketchDrawingRewrite(record, Collections.emptyMap(), 0, 0);
+    parser.version = version;
+    parser.checkVersion();
+    int media = parser.readItem(parser.in.readUnsignedByte());
+    if (parser.bytes.available() != 0) throw new IOException("Trailing bytes in drawing item");
+    return media;
+  }
+
+  static byte[] rewriteItem(int version, byte[] record, Map<String,String> names, float dx, float dy) throws IOException {
+    SketchDrawingRewrite parser = new SketchDrawingRewrite(record, names, dx, dy);
+    parser.version = version;
+    parser.checkVersion();
+    parser.readItem(parser.in.readUnsignedByte());
+    if (parser.bytes.available() != 0) throw new IOException("Trailing bytes in drawing item");
+    return parser.patchedBytes();
+  }
+
+  private void checkVersion() throws IOException {
+    if (version < 207038 || version > 604028) throw new IOException("Unsupported drawing version: " + version);
+  }
+
+  private int readItem(int kind) throws IOException {
+    int mediaIdOffset = -1;
+    switch (kind) {
+      case 'P': {
+        int coordinates = position(); skip(8); String symbol = string(false);
+        if (version >= 401147) string(false);
+        skip(8); levelScrap(); if (version >= 303066) string(false);
+        options(section(symbol));
+        if (section(symbol) && (dx != 0 || dy != 0)) {
+          DataInputStream coords = new DataInputStream(new ByteArrayInputStream(source, coordinates, 8));
+          float x = coords.readFloat()+dx, y = coords.readFloat()+dy;
+          if (Float.isNaN(x) || Float.isInfinite(x) || Float.isNaN(y) || Float.isInfinite(y)) throw new IOException("Invalid section coordinate");
+          number(coordinates,x); number(coordinates+4,y);
+          minX = Math.min(minX,x); minY = Math.min(minY,y); maxX = Math.max(maxX,x); maxY = Math.max(maxY,y);
+        }
+        break;
+      }
+      case 'L': {
+        String symbol = string(false); if (version >= 401147) string(false);
+        skip(6); if (version >= 602055) skip(4); levelScrap();
+        options(section(symbol)); vertices(section(symbol)); break;
+      }
+      case 'A':
+        string(false); if (version >= 401147) string(false); string(false);
+        skip(9); levelScrap(); if (version >= 604028) string(false); vertices(false); break;
+      case 'T': case 'Y': case 'Z':
+        skip(8); if (version > 207043) skip(4); skip(4);
+        if (kind == 'T') { if (version > 401090) skip(4); if (version > 401160) skip(4); }
+        else { if (version >= 401090) skip(4); if (kind == 'Y' ? version >= 401160 : version > 401160) skip(4); }
+        string(false); string(false);
+        if (kind != 'T') {
+          mediaIdOffset = position();
+          skip(4);
+        }
+        if (kind == 'Y' && version >= 602067) {
+          string(false); int picture = in.readInt();
+          if (picture == 1) skip(12); else if (picture != 0) throw new IOException("Invalid picture flag");
+        }
+        break;
+      case 'J': skip(12); levelScrap(); break;
+      case 'U': skip(12); levelScrap(); string(false); break;
+      default: throw new IOException("Unsupported drawing item: " + kind);
+    }
+    return mediaIdOffset;
+  }
+
   private void readRecords(RecordVisitor visitor) throws IOException {
     if (in.readUnsignedByte() != 'V') throw new IOException("Missing drawing version");
     version = in.readInt();
-    if (version < 207038 || version > 604028) throw new IOException("Unsupported drawing version: " + version);
+    checkVersion();
     boolean header = false, end = false;
     int scrap = 0;
     while (!end && bytes.available() > 0) {
@@ -122,44 +191,8 @@ final class SketchDrawingRewrite {
           bounds = position(); minX = in.readFloat(); minY = in.readFloat(); maxX = in.readFloat(); maxY = in.readFloat();
           int north = in.readInt(); if (north == 1) skip(16); else if (north != 0) throw new IOException("Invalid bounds"); break;
         case 'N': scrap = in.readInt(); break;
-        case 'P': {
-          int coordinates = position(); skip(8); String symbol = string(false);
-          if (version >= 401147) string(false);
-          skip(8); levelScrap(); if (version >= 303066) string(false);
-          options(section(symbol));
-          if (section(symbol) && (dx != 0 || dy != 0)) {
-            DataInputStream coords = new DataInputStream(new ByteArrayInputStream(source, coordinates, 8));
-            float x = coords.readFloat()+dx, y = coords.readFloat()+dy;
-            if (Float.isNaN(x) || Float.isInfinite(x) || Float.isNaN(y) || Float.isInfinite(y)) throw new IOException("Invalid section coordinate");
-            number(coordinates,x); number(coordinates+4,y);
-            minX = Math.min(minX,x); minY = Math.min(minY,y); maxX = Math.max(maxX,x); maxY = Math.max(maxY,y);
-          }
-          break;
-        }
-        case 'L': {
-          String symbol = string(false); if (version >= 401147) string(false);
-          skip(6); if (version >= 602055) skip(4); levelScrap();
-          options(section(symbol)); vertices(section(symbol)); break;
-        }
-        case 'A':
-          string(false); if (version >= 401147) string(false); string(false);
-          skip(9); levelScrap(); if (version >= 604028) string(false); vertices(false); break;
-        case 'T': case 'Y': case 'Z':
-          skip(8); if (version > 207043) skip(4); skip(4);
-          if (kind == 'T') { if (version > 401090) skip(4); if (version > 401160) skip(4); }
-          else { if (version >= 401090) skip(4); if (kind == 'Y' ? version >= 401160 : version > 401160) skip(4); }
-          string(false); string(false);
-          if (kind != 'T') {
-            mediaIdOffset = position();
-            skip(4);
-          }
-          if (kind == 'Y' && version >= 602067) {
-            string(false); int picture = in.readInt();
-            if (picture == 1) skip(12); else if (picture != 0) throw new IOException("Invalid picture flag");
-          }
-          break;
-        case 'J': skip(12); levelScrap(); break;
-        case 'U': skip(12); levelScrap(); string(false); break;
+        case 'P': case 'T': case 'Y': case 'Z': case 'L': case 'A': case 'J': case 'U':
+          mediaIdOffset = readItem(kind); break;
         case 'X':
           skip(8); string(false); levelScrap(); if (in.readInt() != -1) skip(8); break;
         case 'F': break;
@@ -183,6 +216,11 @@ final class SketchDrawingRewrite {
     if (bounds >= 0 && (dx != 0 || dy != 0)) {
       number(bounds,minX); number(bounds+4,minY); number(bounds+8,maxX); number(bounds+12,maxY);
     }
+    return patchedBytes();
+  }
+
+  private byte[] patchedBytes() throws IOException {
+    if (patches.isEmpty()) return source;
     ByteArrayOutputStream out = new ByteArrayOutputStream(source.length);
     int offset = 0;
     for (Map.Entry<Integer,Patch> entry : patches.entrySet()) {

@@ -1,0 +1,100 @@
+package com.topodroid.store;
+
+import android.database.Cursor;
+import io.requery.android.database.sqlite.SQLiteDatabase;
+import java.io.File;
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** Switch an existing project only after every plot has been imported and verified. */
+public final class SketchCutover {
+  private SketchCutover() { }
+
+  public interface Recovery { void settle() throws IOException; }
+  public interface Progress { void imported(String plot, int completed, int total) throws IOException; }
+
+  public static boolean usesRows(SQLiteDatabase db) {
+    try (Cursor c = db.rawQuery("SELECT value FROM meta WHERE key='sketch_authority'", null)) {
+      if (!c.moveToFirst()) return false;
+      String value = c.getString(0);
+      if ("rows".equals(value)) return true;
+      if ("files".equals(value)) return false;
+      throw new StoreException("Unknown sketch authority: " + value);
+    }
+  }
+
+  private static Map<Long,String> plots(SQLiteDatabase db) throws IOException {
+    Map<Long,String> plots = new LinkedHashMap<>();
+    try (Cursor c = db.rawQuery("SELECT id,name FROM plots ORDER BY id", null)) {
+      while (c.moveToNext()) {
+        if (c.isNull(0) || c.isNull(1) || plots.put(c.getLong(0), c.getString(1)) != null)
+          throw new IOException("Cannot identify a unique plot for sketch import");
+      }
+    }
+    return plots;
+  }
+
+  private static File drawing(File root, String survey, String plot) throws IOException {
+    File file = new File(root, survey + "-" + plot + ".tdr");
+    if (!root.equals(file.getCanonicalFile().getParentFile())) throw new IOException("Invalid drawing path for " + plot);
+    return file;
+  }
+
+  /** Check sizes only, once per survey open. File contents are never consumed after the switch. */
+  public static String changedFileWarning(ProjectStore store, File directory) {
+    String file = store.read(db -> {
+      try (Cursor c = db.rawQuery("SELECT i.source,i.source_size,p.name FROM sketch_import i"
+          + " JOIN plots p ON p.id=i.plot_id WHERE EXISTS (SELECT 1 FROM meta WHERE key='sketch_cutover_from_files')"
+          + " AND NOT EXISTS (SELECT 1 FROM meta WHERE key='sketch_file_warning')", null)) {
+        while (c.moveToNext()) {
+          String name = c.isNull(1) ? directory.getParentFile().getName()+"-"+c.getString(2)+".tdr" : c.getString(0);
+          if (!new File(name).getName().equals(name)) continue;
+          File frozen = new File(directory,name);
+          if (c.isNull(1) ? frozen.exists() : !frozen.isFile() || frozen.length()!=c.getLong(1)) return name;
+        }
+      }
+      return null;
+    });
+    if (file == null) return null;
+    return store.write(tx -> {
+      android.content.ContentValues values = new android.content.ContentValues();
+      values.put("key","sketch_file_warning"); values.put("value","shown");
+      long id = tx.db().insertWithOnConflict("meta", null, values, SQLiteDatabase.CONFLICT_IGNORE);
+      return id == -1 ? null : file;
+    });
+  }
+
+  public static void run(ProjectStore store, File directory, String survey, Recovery recovery, Progress progress)
+      throws IOException {
+    synchronized (store) {
+      if (usesRows(store.db())) return;
+      recovery.settle();
+      Map<Long,String> plots = plots(store.db());
+      File root = directory.getCanonicalFile();
+      // Find an unreadable or malformed plot before committing any new imports.
+      for (String plot : plots.values()) {
+        try {
+          byte[] bytes = SketchImport.readFile(drawing(root, survey, plot));
+          if (bytes != null) TdrCodec.split(bytes);
+        } catch (IOException e) { throw new IOException("Cannot read sketch " + plot + ": " + e.getMessage(), e); }
+      }
+      int completed = 0;
+      for (Map.Entry<Long,String> plot : plots.entrySet()) {
+        SketchImport.importPlot(store, plot.getKey(), drawing(root, survey, plot.getValue()));
+        completed++;
+        if (progress != null) progress.imported(plot.getValue(), completed, plots.size());
+      }
+      // Recheck earlier sources too. A changed file must block the final authority switch.
+      for (Map.Entry<Long,String> plot : plots.entrySet())
+        SketchImport.importPlot(store, plot.getKey(), drawing(root, survey, plot.getValue()));
+      store.write(tx -> {
+        if (!plots.equals(plots(tx.db()))) throw new IOException("Plot list changed during sketch import");
+        tx.db().execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES ('sketch_cutover_from_files',1)");
+        tx.db().delete("configs", "key='sketch_commit:' || (SELECT id FROM surveys LIMIT 1)", null);
+        tx.db().execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES ('sketch_authority','rows')");
+        return null;
+      });
+    }
+  }
+}

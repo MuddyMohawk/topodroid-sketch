@@ -6,7 +6,7 @@ import io.requery.android.database.sqlite.SQLiteDatabase;
 
 /** Each numbered change runs in its own transaction. */
 public final class Migrations {
-  public static final int VERSION = 2;
+  public static final int VERSION = 3;
 
   private Migrations() { }
 
@@ -20,7 +20,8 @@ public final class Migrations {
         if (version > VERSION) throw new IllegalStateException("Project schema " + version + " requires a newer app");
         if (version < VERSION) {
           if (version == 0) createVersionOne(db);
-          else createVersionTwo(db);
+          else if (version == 1) createVersionTwo(db);
+          else createVersionThree(db);
           db.setVersion(++version);
         }
         db.setTransactionSuccessful();
@@ -28,6 +29,20 @@ public final class Migrations {
         db.endTransaction();
       }
     }
+  }
+
+  private static void createVersionThree(SQLiteDatabase db) {
+    db.execSQL("CREATE TABLE sketch_item (id INTEGER PRIMARY KEY, uuid BLOB NOT NULL UNIQUE,"
+        + "lamport INTEGER NOT NULL, writer INTEGER NOT NULL REFERENCES replica(idx), vv BLOB,"
+        + "deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1)), local_seq INTEGER NOT NULL,"
+        + "plot_id INTEGER NOT NULL, scrap INTEGER NOT NULL, kind INTEGER NOT NULL, ord TEXT NOT NULL,"
+        + "codec INTEGER NOT NULL, symbol TEXT, data BLOB NOT NULL,"
+        + "link_photo_id INTEGER, link_audio_id INTEGER, link_plot_id INTEGER, link_station_id INTEGER) STRICT");
+    db.execSQL("CREATE INDEX sketch_item_by_plot ON sketch_item(plot_id,scrap,ord)");
+    SyncTables.createGuards(db, "sketch_item");
+    SyncTables.createRevisionTriggers(db, "sketch_item");
+    db.execSQL("CREATE TABLE sketch_import (plot_id INTEGER PRIMARY KEY, source TEXT NOT NULL,"
+        + "source_sha256 BLOB, source_size INTEGER, source_codec INTEGER, item_count INTEGER NOT NULL) STRICT");
   }
 
   private static void createVersionTwo(SQLiteDatabase db) {

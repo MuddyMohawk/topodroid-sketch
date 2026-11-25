@@ -46,6 +46,34 @@ public class SurveyTransferInstrumentedTest {
     }
   }
 
+  @Test public void splitRetriesDrawingRowsAndLeavesLegacyFilesInPlace() throws Exception {
+    DataHelper data = TopoDroidApp.mData;
+    long oldSid = data.setSurvey("Source",0), newSid = data.setSurvey("Target",0);
+    File root = ProjectRegistry.workFolder();
+    byte[] drawing = SketchManagementFixtures.drawing("Source-mainp",(int)com.topodroid.types.PlotType.PLOT_PLAN,"Source-mainp",0,0,"B");
+    File frozen = SketchManagementService.drawingFile("Source","mainp");
+    ProjectDumpFixtures.write(frozen,drawing);
+    long plot = data.insertPlot(oldSid,7,"mainp",com.topodroid.types.PlotType.PLOT_PLAN,0,"B","",0,0,1,0,0,"","",0);
+    try (ProjectStore source = ProjectStore.open(ProjectRegistry.file(root,"Source"));
+         ProjectStore target = ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
+      com.topodroid.store.SketchImport.importPlot(source,plot,frozen);
+      source.db().execSQL("INSERT INTO shots (surveyId,id,fStation,tStation) VALUES (?,40,'A','B')",new Object[]{oldSid});
+      source.db().execSQL("CREATE TRIGGER fail_split BEFORE DELETE ON shots BEGIN SELECT RAISE(ABORT,'injected failure'); END");
+      assertFalse(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
+      String live = "SELECT count(*) FROM sketch_item WHERE deleted=0";
+      long count = scalar(source.db(),live);
+      assertTrue(count>0);
+      assertEquals(count,scalar(target.db(),live));
+      source.db().execSQL("DROP TRIGGER fail_split");
+      assertTrue(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
+      assertEquals(0,scalar(source.db(),live));
+      assertEquals(count,scalar(target.db(),live));
+      assertEquals(count,scalar(source.db(),"SELECT count(*) FROM sketch_item WHERE deleted=1"));
+      assertArrayEquals(drawing,LegacySketchJournalFixture.read(frozen));
+      assertFalse(SketchManagementService.drawingFile("Target","mainp").exists());
+    }
+  }
+
   @Test public void splitMovesStationAndShotAttachmentsWithTheirFiles() throws Exception {
     DataHelper data=TopoDroidApp.mData;
     long a=data.setSurvey("Source",0), b=data.setSurvey("Target",0);
@@ -62,7 +90,7 @@ public class SurveyTransferInstrumentedTest {
       assertEquals(0,scalar(source.db(),"SELECT count(*) FROM shots"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM shots JOIN photos ON shots.id=photos.shotId"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations WHERE name='B'"));
-      assertArrayEquals(bytes,SketchFileJournal.read(new File(root,"Target/photo/7.jpg")));
+      assertArrayEquals(bytes,LegacySketchJournalFixture.read(new File(root,"Target/photo/7.jpg")));
       assertFalse(photo.exists());
     }
   }

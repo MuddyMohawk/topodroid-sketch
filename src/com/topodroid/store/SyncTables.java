@@ -5,10 +5,12 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Production starts with no stamped tables. A migration installs guards when a table adopts the header. */
+/** Registry of project tables that use the sync header and stamped writes. */
 final class SyncTables {
   private static final Pattern IDENTIFIER = Pattern.compile("[a-zA-Z_][a-zA-Z_0-9]*");
   private final Set<String> names = new HashSet<>();
+
+  SyncTables() { register("sketch_item"); }
 
   static String identifier(String value) {
     if (value == null || !IDENTIFIER.matcher(value).matches()) throw new IllegalArgumentException("Invalid SQL identifier");

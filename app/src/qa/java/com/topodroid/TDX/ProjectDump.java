@@ -26,7 +26,10 @@ final class ProjectDump {
   private File directory;
 
   static String dump(long sid) throws IOException {
-    return dump(sid, new TdrFileItemSource());
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
+      return dump(sid, com.topodroid.store.SketchCutover.usesRows(project.database)
+          ? new RowItemSource(project.database) : new TdrFileItemSource());
+    }
   }
 
   static String dump(long sid, SketchItemSource sketches) throws IOException {
@@ -251,7 +254,7 @@ final class ProjectDump {
       counts.put(item.scrap,position);
       line("ITEM" + label + " scrap=" + item.scrap + " n=" + position + " kind=" + kind
           + " sha256=" + hex(sha().digest(bytes)) + " len=" + bytes.length + link);
-      if (kind == 'P') reference(label, drawing.version, item);
+      if (kind == 'P') reference(label, item.codec == 0 ? drawing.version : item.codec, item);
     }
   }
 

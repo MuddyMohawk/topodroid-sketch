@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="sketch_conversion">Importing survey sketches&#8230;</string>
+  <string name="sketch_conversion_plot">Importing sketch %1$d of %2$d (%3$s)</string>
+  <string name="sketch_frozen_file_changed">The sketch file %1$s changed after import. This project uses the drawing saved in its database.</string>
+</resources>

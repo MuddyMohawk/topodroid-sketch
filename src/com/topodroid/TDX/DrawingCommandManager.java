@@ -12,6 +12,9 @@
 package com.topodroid.TDX;
 
 import com.topodroid.util.TDLog;
+import com.topodroid.store.ProjectStore;
+import com.topodroid.store.SketchPersistence;
+import com.topodroid.util.TDVersion;
 import com.topodroid.util.TDMath;
 import com.topodroid.util.TDUtil;
 import com.topodroid.ui.TDGreenDot;
@@ -2821,6 +2824,79 @@ public class DrawingCommandManager
     RectF bbox = getBoundingBox( ); // global bbox
     DrawingIO.exportDataStream( type, dos, info, fullname, proj_dir, oblique, bbox, mNorthLine, mScraps, mStations /* , mFixeds */ );
                                 // mCurrentStack, mUserStations, mStations 
+  }
+
+  private SketchPersistence sketchRows;
+
+  private com.topodroid.store.SketchSaveQueue.Session saveSession;
+
+  void openSketch(ProjectStore store, long plot, String survey) {
+    closeSketch();
+    store.sketchSaves().flush();
+    loadSketchRows(store,plot,survey);
+    saveSession = store.sketchSaves().open(plot, () -> saveSketchRows(store));
+  }
+
+  void sketchChanged() { if (saveSession != null) saveSession.changed(); }
+  void flushSketch() { if (saveSession != null) saveSession.flush(); }
+  void closeSketch() {
+    if (saveSession != null) { saveSession.close(); saveSession = null; }
+  }
+
+  void loadSketchRows(ProjectStore store, long plot, String survey) {
+    List<DrawingPath> paths = new ArrayList<>();
+    SymbolsPalette palette = BrushManager.preparePalette();
+    SketchPersistence loaded = SketchPersistence.load(store, plot, TDVersion.compatCode(), (id, item) -> {
+      DrawingPath path = DrawingIO.decodeItem(item, 0, 0, survey);
+      if (path.mScrap != item.scrap) throw new java.io.IOException("Drawing scrap differs from saved item");
+      path.setItemId(id);
+      paths.add(path);
+      if (item.symbol != null) {
+        if (item.kind == 'L') palette.addLineFilename(item.symbol);
+        else if (item.kind == 'A') palette.addAreaFilename(item.symbol);
+        else palette.addPointFilename(item.symbol);
+      }
+      return DrawingIO.encodeItem(path, -1);
+    });
+    for (DrawingPath path : paths) {
+      if (path instanceof DrawingStationUser) addUserStation((DrawingStationUser)path);
+      else {
+        addCommand(path);
+        if (path instanceof DrawingPhotoPath) {
+          DrawingPicturePath picture = ((DrawingPhotoPath)path).getPicture();
+          if (picture != null) addCommand(picture);
+        }
+      }
+    }
+    BrushManager.makeEnabledListFromPalette(palette,false);
+    sketchRows = loaded;
+  }
+
+  List<SketchPersistence.Capture> captureSketch() throws java.io.IOException {
+    List<SketchPersistence.Capture> result = new ArrayList<>();
+    synchronized (mScraps) {
+      for (Scrap scrap : mScraps) {
+        synchronized (TDPath.mCommandsLock) {
+          for (ICanvasCommand cmd : scrap.mCurrentStack) {
+            if (cmd.commandType() != 0) continue;
+            DrawingPath path = (DrawingPath)cmd;
+            // A picture is part of its owning photo's Y record.
+            if (path.mType == DrawingPath.DRAWING_PATH_STATION || path instanceof DrawingPicturePath) continue;
+            result.add(new SketchPersistence.Capture(path, scrap.mScrapIdx, DrawingIO.encodeItem(path, -1)));
+          }
+        }
+        synchronized (TDPath.mStationsLock) {
+          for (DrawingStationUser station : scrap.mUserStations)
+            result.add(new SketchPersistence.Capture(station, scrap.mScrapIdx, DrawingIO.encodeItem(station, -1)));
+        }
+      }
+    }
+    return result;
+  }
+
+  void saveSketchRows(ProjectStore store) throws java.io.IOException {
+    if (sketchRows == null) throw new java.io.IOException("Sketch has no loaded baseline");
+    sketchRows.reconcile(store, captureSketch());
   }
 
   void exportAsTCsx( PrintWriter pw, String survey, String cave, String branch, /* String session, */

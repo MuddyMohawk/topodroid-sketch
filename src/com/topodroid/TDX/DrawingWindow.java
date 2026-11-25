@@ -13,6 +13,7 @@ package com.topodroid.TDX;
 
 import com.topodroid.util.TDMath;
 import com.topodroid.util.TDLog;
+import com.topodroid.util.TDVersion;
 import com.topodroid.util.TDFile;
 import com.topodroid.util.TDsafUri;
 import com.topodroid.util.TDTag;
@@ -921,7 +922,6 @@ public class DrawingWindow extends ItemDrawer
   private Button     mMenuImage;
   private boolean onMenu;
 
-  private int mNrSaveTh2Task = 0; // current number of save tasks
 
   private void setButton1( int k, BitmapDrawable bm ) { if ( k < mNrButton1 ) TDandroid.setButtonBackground( mButton1[ k ], bm ); }
   private void setButton2( int k, BitmapDrawable bm ) { if ( k < mNrButton2 ) TDandroid.setButtonBackground( mButton2[ k ], bm ); }
@@ -1012,22 +1012,11 @@ public class DrawingWindow extends ItemDrawer
     mManagingSketches = true;
     mDrawingSurface.setDrawing(false);
     mApp_mData.updatePlot(mPid,mSid,mOffset.x,mOffset.y,mZoom);
-    PlotSaveData plan = makePlotSaveData(1,PlotSave.SAVE,TDPath.NR_BACKUP);
-    PlotSaveData profile = makePlotSaveData(2,PlotSave.SAVE,TDPath.NR_BACKUP);
-    final SavePlotFileTask[] flush = new SavePlotFileTask[2];
-    if (TDInstance.isSurveyMutable) {
-      PlotSaveData[] views = {plan,profile};
-      for (int i=0;i<views.length;i++) {
-        PlotSaveData view=views[i];
-        flush[i]=new SavePlotFileTask(mApp,this,null,this,null,view.num,view.cm,view.plot,view.filename,
-          view.type,view.azimuth,view.clino,PlotSave.SAVE,TDPath.NR_BACKUP,false).forManagement();
-      }
-    }
-    // AsyncTask's serial executor is also used by existing drawing saves. This is a barrier
-    // after their writes; callbacks cannot enqueue another save while management is active.
     android.os.AsyncTask.SERIAL_EXECUTOR.execute(() -> {
       boolean success=true;
-      try { for (SavePlotFileTask task : flush) if (task != null) success &= task.doInBackground(); }
+      try (com.topodroid.store.ProjectRegistry.Connection project = mApp_mData.db(mSid)) {
+        project.store.sketchSaves().flush();
+      }
       catch (RuntimeException e) { TDLog.e("Management save: " + e.getMessage()); success=false; }
       final boolean saved=success;
       runOnUiThread(() -> {
@@ -1046,7 +1035,7 @@ public class DrawingWindow extends ItemDrawer
   private void returnFromSketchManager(int result, Intent intent) {
     try {
       SketchManagementService service=new SketchManagementService(mApp_mData,mSid);
-      service.recover();
+      service.ensureReady();
       long id=result==RESULT_OK && intent!=null ? intent.getLongExtra(SketchManagerActivity.CURRENT,mPid1) : mPid1;
       SketchSummary sketch=service.find(id);
       if (sketch.deleted) { finish(); return; }
@@ -1133,16 +1122,19 @@ public class DrawingWindow extends ItemDrawer
   private final Runnable saveRunnable = new Runnable() {
     @Override 
     public void run() {
-      startSaveTdrTask( mType, PlotSave.MODIFIED, TDSetting.mBackupNumber, 1 );
-      mModified = false;
+      if (!flushSketch(mType, PlotSave.MODIFIED) && mModified)
+        saveHandler.postDelayed(this, TDSetting.mBackupInterval * 1000L);
     }
   };
 
   /** mark the plot "modified"
    */
-  private void modified()
+  void modified()
   {
     if ( mTh2Edit ) return; // TH2EDIT
+    if (mManagingSketches || !TDInstance.isSurveyMutable) return;
+    DrawingCommandManager manager = mDrawingSurface.getManager(mType);
+    if (manager != null) manager.sketchChanged();
     if ( ! mModified ) {
       mModified = true;
       saveHandler.postDelayed( saveRunnable, TDSetting.mBackupInterval * 1000L ); // Backup Interval is in seconds
@@ -1745,7 +1737,7 @@ public class DrawingWindow extends ItemDrawer
   private void exitSectionSketch()
   {
     String scrap_name = mFullName3;
-    startSaveTdrTask( mType, PlotSave.SAVE, TDSetting.mBackupNumber+2, TDPath.NR_BACKUP );
+    if (!flushSketch(mType, PlotSave.SAVE)) return;
     if ( ! ( TDSetting.WITH_IMMUTABLE && ! TDInstance.isSurveyMutable ) ) {
       queuePendingSectionOverlayRefresh( scrap_name );
     } else {
@@ -1756,7 +1748,7 @@ public class DrawingWindow extends ItemDrawer
     mSectionPt = null;
   }
 
-  // @note doSaveTdr( ) is already called by onPause
+  // @note flushOnPause() is already called by onPause
   @Override
   public void onBackPressed () // askClose
   {
@@ -1789,31 +1781,13 @@ public class DrawingWindow extends ItemDrawer
   void switchExistingPlot( String plot_name, long plot_type ) // context of current SID
   {
     // mLastLinePath = null;
-    doSaveTdr( );
+    flushOnPause();
   }
 
-  /** start the task to save the TDR file
-   * @note called by doPause 
-   */
-  private void doSaveTdr( )
+  private void flushOnPause()
   {
-    if ( mDrawingSurface != null ) {
-      // TDLog.v( "do save TDR type " + mType );
-      // Modified = true; // force saving: Modified is checked before spawning the saving task
-      startSaveTdrTask( mType, PlotSave.SAVE, TDSetting.mBackupNumber+2, TDPath.NR_BACKUP );
-
-      // if ( not_all_symbols ) AlertMissingSymbols();
-      // if ( mAllSymbols ) {
-      //   // TDToast.make( R.string.sketch_saving );
-      //   startSaveTdrTask( mType, PlotSave.SAVE, TDSetting.mBackupNumber+2, TDPath.NR_BACKUP );
-      // } else { // mAllSymbols is false: FIXME what to do ?
-      //  TDToast.makeLong( "NOT SAVING " + mFullName1 + " " + mFullName2 );
-      // }
-    }
-    resetModified();
+    flushSketch(mType, PlotSave.SAVE);
   }
-
-  // static private Handler saveHandler = null;
 
   /** get the plot origin station
    * @return the name of the plot origin station 
@@ -1822,137 +1796,38 @@ public class DrawingWindow extends ItemDrawer
 
   /** @return the plot save data for the specified plot type
    * @param tt        plot type
-   * @param save_mode plot save mode
-   * @param rotate    number of backup rotates
    * @note called by SavePlotFileTask
    */
-  PlotSaveData makePlotSaveData( int tt, int save_mode, int rotate )
+  PlotSaveData makePlotSaveData( int tt )
   {
     if ( tt == 1 && mPlot1 != null )
-      return new PlotSaveData( mNum, mPlot1, mDrawingSurface.getManager( mPlot1.type ), mName1, mFullName1, 0, save_mode, rotate );
+      return new PlotSaveData( mNum, mPlot1, mDrawingSurface.getManager( mPlot1.type ), mName1, mFullName1 );
     if ( tt == 2 && mPlot2 != null )
-      return new PlotSaveData( mNum, mPlot2, mDrawingSurface.getManager( mPlot2.type ), mName2, mFullName2, (int)mPlot2.azimuth, save_mode, rotate );
+      return new PlotSaveData( mNum, mPlot2, mDrawingSurface.getManager( mPlot2.type ), mName2, mFullName2 );
     if ( tt == 3 && mPlot3 != null )
-      return new PlotSaveData( mNum, mPlot3, mDrawingSurface.getManager( mPlot3.type ), mName3, mFullName3, 0, save_mode, rotate );
+      return new PlotSaveData( mNum, mPlot3, mDrawingSurface.getManager( mPlot3.type ), mName3, mFullName3 );
     return null;
   }
 
-  /** prepare struct and forwards to doStartSaveTdrTask
-   * @param type      plot type (-1 to save both plan and profile)
-   * @param save_mode plot save mode (see PlotSave) - called only with TOGGLE, SAVE, MODIFIED
-   * @param maxTasks  max number of tasks (?)
-   * @param rotate    backup_rotate
-   * @note called by doSaveTdr and doSaveTh2
-   */
-  private void startSaveTdrTask( final long type, int save_mode, int maxTasks, int rotate )
-  {
-    if (mManagingSketches) return;
-    if ( TDSetting.WITH_IMMUTABLE ) {
-      // if ( ! mApp_mData.isSurveyMutable( TDInstance.sid, "startSaveTdrTask" ) ) 
-      if ( ! TDInstance.isSurveyMutable ) { 
-        // TDToast.makeWarn("IMMUTABLE SURVEY plot not saved");
-        TDLog.v("IMMUTABLE SURVEY plot not saved");
-        return;
-      }
+  /** Flush the active project before switching views or exporting a drawing. */
+  private boolean flushSketch(long type, int mode) {
+    if (mManagingSketches || mTh2Edit || !TDInstance.isSurveyMutable || mDrawingSurface == null) return true;
+    try (com.topodroid.store.ProjectRegistry.Connection project = mApp_mData.db(mSid)) {
+      if (project.store == null) return false;
+      project.store.sketchSaves().flush();
+    } catch (com.topodroid.store.StoreException error) {
+      TDToast.makeBad(error.getMessage());
+      return false;
     }
-    if ( ( save_mode == PlotSave.TOGGLE || save_mode == PlotSave.MODIFIED ) && ! mModified ) {
-      // TDLog.v("SAVE TDR: save_mode toggle or modified, but not modified ");
-      return;
-    }
-    // TDLog.v( "start save TDR task - save_mode " + save_mode + " modified " + mModified );
-    PlotSaveData psd1 = null;
-    PlotSaveData psd2 = null;
-    if ( type == -1 ) {
-      psd2 = makePlotSaveData( 2, save_mode, rotate );
-      psd1 = makePlotSaveData( 1, save_mode, rotate );
-    } else if ( PlotType.isProfile( type ) ) {
-      psd1 = makePlotSaveData( 2, save_mode, rotate );
-    } else if ( type == PlotType.PLOT_PLAN ) {
-      psd1 = makePlotSaveData( 1, save_mode, rotate );
-    } else {
-      psd1 = makePlotSaveData( 3, save_mode, rotate );
-    }
-    doStartSaveTdrTask( psd1, psd2, save_mode, maxTasks, rotate );
-  }
-
-  /** start the TDR saving task
-   * @param psd1      plan plot save data
-   * @param psd2      profile plot save data
-   * @param save_mode plot save mode (see PlotSave) - called only with TOGGLE, SAVE, MODIFIED
-   * @param maxTasks  max number of tasks (?)
-   * @param rotate    backup_rotate
-   */
-  private void doStartSaveTdrTask( final PlotSaveData psd1, final PlotSaveData psd2, int save_mode, int maxTasks, int rotate )
-  {
-    if (mManagingSketches) return;
-    if ( psd1 == null ) return;
-    int r = ( rotate == 0 )? 0 : psd1.rotate;
-    Handler saveHandler = null;
-
-    switch ( save_mode ) {
-      case PlotSave.EXPORT:
-        // TDLog.v( "EXPORT plot ... " + maxTasks );
-        saveHandler = new Handler(){
-          @Override
-          public void handleMessage(Message msg) {
-            // TopoDroidApp.mShotWindow.enableSketchButton( true );
-            TopoDroidApp.mEnableZip = true;
-            TDLog.v( "EXPORT plot ... handle message " );
-          }
-        };
-        break;
-      case PlotSave.SAVE:
-        // TDLog.v( "SAVE plot ... " + maxTasks );
-        saveHandler = new Handler(){
-          @Override
-          public void handleMessage(Message msg) {
-            // TopoDroidApp.mShotWindow.enableSketchButton( true );
-            TopoDroidApp.mEnableZip = true;
-            flushPendingSectionOverlayRefresh( msg.what == 661 );
-          }
-        };
-        break;
-      case PlotSave.TOGGLE:
-      case PlotSave.MODIFIED:
-        // TDLog.v( "BACKUP plot ... " + maxTasks + " nr tasks " + mNrSaveTh2Task + " modified " + mModified );
-        if ( ! mModified ) return;
-        if ( mNrSaveTh2Task > maxTasks ) return;
-        saveHandler = new Handler() {
-          @Override
-          public void handleMessage(Message msg) {
-            -- mNrSaveTh2Task;
-            if ( mModified ) {
-              doStartSaveTdrTask( psd1, psd2, PlotSave.HANDLER, TDSetting.mBackupNumber, 0 ); 
-            } else {
-              // TopoDroidApp.mShotWindow.enableSketchButton( true );
-              TopoDroidApp.mEnableZip = true;
-            }
-          }
-        };
-        ++ mNrSaveTh2Task;
-
-        // TopoDroidApp.mShotWindow.enableSketchButton( false );
-        TopoDroidApp.mEnableZip = false;
+    if (mode == PlotSave.TOGGLE) return true;
+    if (mode == PlotSave.SAVE) saveHandler.post(() -> flushPendingSectionOverlayRefresh(true));
+    if ((mModified || mode == PlotSave.SAVE) && TDLevel.overExpert && TDSetting.mAutoExportPlotFormat >= 0) {
+      PlotSaveData view = makePlotSaveData(PlotType.isPlan(type) ? 1 : PlotType.isProfile(type) ? 2 : 3);
+      if (view != null) new SavePlotFileTask(mApp,mActivity,null,this,null,view.num,view.cm,view.plot,
+          view.filename,view.type,view.azimuth,view.clino,PlotSave.SAVE,false).execute();
     }
     resetModified();
-    // TDUtil.slowDown( 10 );
-
-    // TDLog.v( "saving plot(s) ... ");
-    if ( psd2 != null ) {
-      // TDLog.Log( TDLog.LOG_IO, "save plot [2] " + psd2.fname );
-      try { 
-        (new SavePlotFileTask( mApp, mActivity, null, this, null, psd2.num, /* psd2.util, */ psd2.cm, psd2.plot, psd2.filename, psd2.type, psd2.azimuth, psd2.clino, psd2.suffix, r, mTh2Edit )).execute(); // TH2EDIT
-      } catch ( RejectedExecutionException e ) { 
-        TDLog.e("rejected exec save plot " + psd2.filename );
-      }
-    }
-    try { 
-      // TDLog.Log( TDLog.LOG_IO, "save plot [1] " + psd1.fname );
-      (new SavePlotFileTask( mApp, mActivity, null, this, saveHandler, psd1.num, /* psd1.util, */ psd1.cm, psd1.plot, psd1.filename, psd1.type, psd1.azimuth, psd1.clino, psd1.suffix, r, mTh2Edit )).execute(); // TH2EDIT
-    } catch ( RejectedExecutionException e ) { 
-      TDLog.e("rejected exec save plot " + psd1.filename );
-      -- mNrSaveTh2Task;
-    }
+    return true;
   }
 
   // ---------------------------------------------------------------------------------------
@@ -3134,13 +3009,13 @@ public class DrawingWindow extends ItemDrawer
         long restoredPlan=savedInstanceState!=null ? savedInstanceState.getLong("sketch.plan",-1) : extras.getLong(SketchManagerActivity.CURRENT,-1);
         if (restoredPlan>=0 && PlotType.isSketch2D(extras.getLong(TDTag.TOPODROID_PLOT_TYPE))) {
           try {
-            SketchManagementService service=new SketchManagementService(mApp_mData,mSid); service.recover();
+            SketchManagementService service=new SketchManagementService(mApp_mData,mSid); service.ensureReady();
             SketchSummary restored=service.find(restoredPlan);
             extras.putString(TDTag.TOPODROID_PLOT_NAME,restored.plan.name);
             extras.putString(TDTag.TOPODROID_PLOT_NAME2,restored.profile.name);
             extras.putString(TDTag.TOPODROID_PLOT_FROM,restored.origin());
             if (restored.deleted) mManagingSketches=true;
-          } catch (java.io.IOException e) { mManagingSketches=true; TDToast.makeBad(e.getMessage()); }
+          } catch (java.io.IOException | com.topodroid.store.StoreException e) { mManagingSketches=true; TDToast.makeBad(e.getMessage()); }
         }
         mName1 = extras.getString( TDTag.TOPODROID_PLOT_NAME );
         mName2 = extras.getString( TDTag.TOPODROID_PLOT_NAME2 );
@@ -3984,13 +3859,13 @@ public class DrawingWindow extends ItemDrawer
     // TDLog.v( "PLOT switch name " + name + " info " + p1.name + " " + p1.id + " pid " + mPid1 + " " + mPid2 );
     if ( mPid1 == p1.id ) {
       if ( tt != mType ) { // switch plot type
-        startSaveTdrTask( mType, PlotSave.TOGGLE, TDSetting.mBackupNumber+2, TDPath.NR_BACKUP ); 
+        if (!flushSketch(mType, PlotSave.TOGGLE)) return;
         // mDrawingSurface.clearDrawing();
         switchPlotType();
       }
       return;
     }
-    startSaveTdrTask( mType, PlotSave.SAVE, TDSetting.mBackupNumber+2, TDPath.NR_BACKUP );
+    if (!flushSketch(mType, PlotSave.SAVE)) return;
     // if necessary save default export
     //
     mZoom     = TopoDroidApp.mScaleFactor;    // canvas zoom
@@ -4230,6 +4105,10 @@ public class DrawingWindow extends ItemDrawer
   protected synchronized void onDestroy()
   {
     mSPenGestureHelper.cancel();
+    if (mDrawingSurface != null) {
+      try { mDrawingSurface.closeSketches(); }
+      catch (com.topodroid.store.StoreException e) { TDLog.e("Closing drawing: " + e.getMessage()); }
+    }
     super.onDestroy();
     // TDLog.v( "Drawing activity onDestroy");
     if ( mDataDownloader != null ) {
@@ -4309,7 +4188,7 @@ public class DrawingWindow extends ItemDrawer
          mApp_mData.setValue( "DISTOX_PLOT_MODE", DisplayMode.toString( DrawingCommandManager.getDisplayMode() ) );
        }
     } ).start();
-    doSaveTdr( ); // do not alert-dialog on mAllSymbols
+    flushOnPause(); // do not alert-dialog on mAllSymbols
   }
 
   // private void doStop()
@@ -4361,8 +4240,8 @@ public class DrawingWindow extends ItemDrawer
       return;
     }
     if (!mTh2Edit) {
-      try { new SketchManagementService(mApp_mData,mSid).recover(); }
-      catch (java.io.IOException e) { mManagingSketches=true; TDToast.makeBad(e.getMessage()); finish(); return; }
+      try { new SketchManagementService(mApp_mData,mSid).ensureReady(); }
+      catch (java.io.IOException | com.topodroid.store.StoreException e) { mManagingSketches=true; TDToast.makeBad(e.getMessage()); finish(); return; }
     }
     // assert( mLastLinePath == null); // not needed - guaranteed by callers
     mIntersectionT = tt;
@@ -4383,7 +4262,12 @@ public class DrawingWindow extends ItemDrawer
     // TDLog.TimeEnd( "before load" );
 
     if ( do_load ) {
-      if ( ! loadFiles( mType, list ) ) {
+      boolean loaded;
+      try { loaded = loadFiles(mType,list); }
+      catch (com.topodroid.store.StoreException e) {
+        mManagingSketches=true; TDToast.makeBad(e.getMessage()); finish(); return;
+      }
+      if (!loaded) {
         TDToast.makeBad( R.string.plot_not_found );
         if  ( tt >= 0 ) { // if failed to load x-section file
           popInfo();
@@ -4480,14 +4364,6 @@ public class DrawingWindow extends ItemDrawer
   private boolean loadFiles( long type, List< DBlock > list )
   {
     // TDLog.v( "load files - type " + type );
-    // assert( mLastLinePath == null ); // guaranteed when called
-    // String filename1  = null;
-    String filename1b = null;
-    // String filename2  = null;
-    String filename2b = null;
-    // String filename3  = null;
-    String filename3b = null;
-
     if ( PlotType.isSketch2D( type ) ) {
       // TDLog.v( "load files type " + type + " " + mName1 + " " + mName2 );
       mPlot1 = mApp_mData.getPlotInfo( mSid, mName1 );
@@ -4499,9 +4375,7 @@ public class DrawingWindow extends ItemDrawer
       // TDLog.v( "Plot2 type " + mPlot2.type + " azimuth " + mPlot2.azimuth );
       mPid = mPid1;
       // filename1  = TDPath.getTh2FileWithExt( mFullName1 );
-      filename1b = TDPath.getTdrFileWithExt( mFullName1 );
       // filename2  = TDPath.getTh2FileWithExt( mFullName2 );
-      filename2b = TDPath.getTdrFileWithExt( mFullName2 );
       // TDLog.v( "PLOT load files " + filename1b + " " + filename2b );
     } else {
       mPlot3 = mApp_mData.getPlotInfo( mSid, mName3 );
@@ -4509,7 +4383,6 @@ public class DrawingWindow extends ItemDrawer
       mPid3  = mPlot3.id;
       // TDLog.v( "load files type " + type + " " + mName3 + " pid " + mPid3 );
       // filename3  = TDPath.getTh2FileWithExt( mFullName3 );
-      filename3b = TDPath.getTdrFileWithExt( mFullName3 );
       // TDLog.Log( TDLog.LOG_PLOT, "load file " + filename3b );
     }
 
@@ -4540,19 +4413,9 @@ public class DrawingWindow extends ItemDrawer
         // finish();
       }
 
-      if ( ! mDrawingSurface.resetManager( DrawingSurface.DRAWING_PLAN, mFullName1, false ) ) {
-        // TDLog.v( "modeload data stream 1 " + mName1 + " " + mFullName1);
-        // mAllSymbols =
-        mDrawingSurface.modeloadDataStream( filename1b, mFullName1, false /*, FIXME-MISSING missingSymbols */ );
-        // DrawingSurface.addManagerToCache( mFullName1 );
-      }
-      if ( ! mDrawingSurface.resetManager( DrawingSurface.DRAWING_PROFILE, mFullName2, PlotType.isExtended(mPlot2.type) ) ) {
-        // TDLog.v( "modeload data stream 2");
-        // mAllSymbols = mAllSymbols &&
-        mDrawingSurface.modeloadDataStream( filename2b, mFullName2, false /*, FIXME-MISSING missingSymbols */ );
-        // DrawingSurface.addManagerToCache( mFullName2 );
-      }
-      
+      mDrawingSurface.openSketch(mSid,mPlot1,DrawingSurface.DRAWING_PLAN);
+      mDrawingSurface.openSketch(mSid,mPlot2,DrawingSurface.DRAWING_PROFILE);
+
       String parent = ( TDInstance.xsections? null : mName);
       List< PlotInfo > xsection_plan = mApp_mData.selectAllPlotSectionsWithType( TDInstance.sid, 0, PlotType.PLOT_X_SECTION,  parent );
       List< PlotInfo > xsection_ext  = mApp_mData.selectAllPlotSectionsWithType( TDInstance.sid, 0, PlotType.PLOT_XH_SECTION, parent );
@@ -4579,9 +4442,7 @@ public class DrawingWindow extends ItemDrawer
     } else { // X_SECTION
       resetReference( mPlot3, true );
       mTo = ( PlotType.isLegSection( type ) )? mPlot3.view : "";
-      mDrawingSurface.resetManager( DrawingSurface.DRAWING_SECTION, null, false );
-      // mAllSymbols =
-      mDrawingSurface.modeloadDataStream( filename3b, null, false /*, FIXME-MISSING missingSymbols */ );
+      mDrawingSurface.openSketch(mSid,mPlot3,DrawingSurface.DRAWING_SECTION);
       mDrawingSurface.addScaleRef( DrawingSurface.DRAWING_SECTION, (int)type, 0 );
     }
 
@@ -4966,7 +4827,7 @@ public class DrawingWindow extends ItemDrawer
     String scrap_name = TDInstance.survey + "-" + xs_id;
     mDrawingSurface.deleteSectionLine( line, scrap_name );
     // TDPath.deletePlotFileWithBackups( TDPath.getTh2File( scrap_name + ".th2" ) );
-    TDPath.deletePlotFileWithBackups( TDPath.getTdrFile( scrap_name + ".tdr" ) );
+
     String jpg_path = TDPath.getJpgFile( xs_id + ".jpg" );
     if ( TDFile.hasTopoDroidFile( jpg_path ) ) {
       // TODO delete record from photos table: WHAT IS THE ID ?
@@ -7237,7 +7098,7 @@ public class DrawingWindow extends ItemDrawer
     st.resetXSection();
     mApp_mData.deletePlotByName( xs_id, TDInstance.sid );
     // drop the files
-    TDFile.deleteFile( TDPath.getSurveyPlotTdrFile( TDInstance.survey, xs_id ) );
+
     // TDFile.deleteFile( TDPath.getSurveyPlotTh2File( TDInstance.survey, xs_id ) );
     // TODO delete backup files
 
@@ -8441,7 +8302,7 @@ public class DrawingWindow extends ItemDrawer
     {
       // TDLog.v( "switch plot type ");
       // mLastLinePath = null; // necessary
-      if ( mModified ) doSaveTdr( ); // this sets Modified = false after spawning the saving task
+      if ( mModified ) flushOnPause(); // this sets Modified = false after spawning the saving task
       updateReference();
       if ( mType == PlotType.PLOT_PLAN ) {
         setPlotType2( COMPUTE_NO, PARAMS_YES );
@@ -9010,7 +8871,7 @@ public class DrawingWindow extends ItemDrawer
         // TDLog.v("Button PLAV/EXTENDED");
         if ( PlotType.isSketch2D( mType ) ) { 
           // TDLog.v( "saving TOGGLE ...");
-          startSaveTdrTask( mType, PlotSave.TOGGLE, TDSetting.mBackupNumber+2, TDPath.NR_BACKUP ); 
+          if (!flushSketch(mType, PlotSave.TOGGLE)) return;
           // mDrawingSurface.clearDrawing();
           switchPlotType();
         } else if ( PlotType.isAnySection( mType ) ) {
@@ -9711,9 +9572,9 @@ public class DrawingWindow extends ItemDrawer
       // if ( ! TDSetting.mExportUri ) uri = null; // FIXME_URI
       if ( mTh2Edit ) { // TH2EDIT 
         // set type by the scrap projection 
-        (new SavePlotFileTask( mApp, mActivity, uri, this, th2Handler, null, manager, null, name, type, 0, 0, PlotSave.EXPORT, 0, true )).execute();
+        (new SavePlotFileTask( mApp, mActivity, uri, this, th2Handler, null, manager, null, name, type, 0, 0, PlotSave.EXPORT, true )).execute();
       } else {
-        (new SavePlotFileTask( mApp, mActivity, uri, this, th2Handler, mNum, manager, info, name, type, azimuth, oblique, PlotSave.EXPORT, 0, false )).execute();
+        (new SavePlotFileTask( mApp, mActivity, uri, this, th2Handler, mNum, manager, info, name, type, azimuth, oblique, PlotSave.EXPORT, false )).execute();
       }
     } catch ( RejectedExecutionException e ) {
       TDLog.e("Sketch saving exec rejected");
@@ -10434,8 +10295,8 @@ public class DrawingWindow extends ItemDrawer
         if ( ! PlotType.isAnySection( type ) ) { // FIXME x-sections are saved PNG for CSX
           if ( mPlot1 != null ) {
             String origin = mPlot1.start;
-	    PlotSaveData psd1 = makePlotSaveData( 1, PlotSave.EXPORT, 0 );
-	    PlotSaveData psd2 = makePlotSaveData( 2, PlotSave.EXPORT, 0 );
+	    PlotSaveData psd1 = makePlotSaveData( 1 );
+	    PlotSaveData psd2 = makePlotSaveData( 2 );
             doSaveCsx( uri, origin, psd1, psd2, true );
 	  }
           break;
@@ -10493,42 +10354,16 @@ public class DrawingWindow extends ItemDrawer
     float x = mOffset.x;
     float y = mOffset.y;
     float z = mZoom;
-    String tdr  = TDPath.getTdrFile( filename );
-    // TDLog.Log( TDLog.LOG_IO, "reload file " + filename + " path " + tdr );
-    // TDLog.v("PLOT recover " + type + " <" + filename + "> TRD " + tdr );
-    if ( type == PlotType.PLOT_PLAN ) {
-      if ( mPlot1 != null ) {
-        mDrawingSurface.resetManager( DrawingSurface.DRAWING_PLAN, null, false );
-        mDrawingSurface.modeloadDataStream( tdr, mFullName1, true /*, null */ ); // no missing symbols, true = linkSections
-        // DrawingSurface.addManagerToCache( mFullName1 );
-        setPlotType1( COMPUTE_YES, PARAMS_YES );
-      } else {
-        TDLog.e("null Plot 1");
-      }
-    } else if ( PlotType.isProfile( type ) ) {
-      if ( mPlot2 != null ) {
-        mDrawingSurface.resetManager( DrawingSurface.DRAWING_PROFILE, null, PlotType.isExtended(type) );
-        mDrawingSurface.modeloadDataStream( tdr, mFullName2, true /*, null */ ); // true = linkSections
-        // DrawingSurface.addManagerToCache( mFullName2 );
-        // now switch to extended view FIXME-VIEW
-        setPlotType2( COMPUTE_YES, PARAMS_YES );
-      } else {
-        TDLog.e("null Plot 2");
-      }
-    } else {
-      // TDLog.v("doRecover section" );
-      if ( mPlot3 != null ) {
-        mDrawingSurface.resetManager( DrawingSurface.DRAWING_SECTION, null, false );
-        mDrawingSurface.modeloadDataStream( tdr, null, false /*, null */ ); // sections are not cached
-        setPlotType3( true ); // true reset display-params
-        // FIXME MOVED_BACK_IN DrawingUtil.addGrid( -10, 10, -10, 10, 0.0f, 0.0f, mDrawingSurface );
-        List<DBlock> list = getXSectionShots( mType, mFrom, mTo );
-        refreshSectionNumbers( list );
-        makeSectionReferences( list );
-      } else {
-        TDLog.e("null Plot 3");
-      }
-    }
+    PlotInfo plot = PlotType.isPlan(type) ? mPlot1 : PlotType.isProfile(type) ? mPlot2 : mPlot3;
+    if (plot == null || !TDInstance.isSurveyMutable) return;
+    try (com.topodroid.store.ProjectRegistry.Connection project = mApp_mData.db(mSid)) {
+      java.io.File backup = new java.io.File(TDPath.getTdrFile(filename));
+      String base = ProjectDrawings.backupBase(project.store,plot.id,TDInstance.survey+"-"+plot.name);
+      if (!filename.matches(java.util.regex.Pattern.quote(base)+ "\\.tdr\\.bck[0-9]*")
+          || !backup.isFile()) throw new java.io.IOException("Invalid drawing backup");
+      ProjectDrawings.restoreBackup(project.store,plot.id,backup);
+      doStart(true,-1,null);
+    } catch (java.io.IOException | RuntimeException e) { TDToast.makeBad(e.getMessage()); return; }
     mOffset.x = x;
     mOffset.y = y;
     mZoom     = z;
@@ -11693,20 +11528,31 @@ public class DrawingWindow extends ItemDrawer
   {
     if ( mSplitPaths != null && mSplitPaths.size() > 0 ) {
       // TDLog.v("merge split paths " + mSplitPaths.size() + " removed " + mSplitRemove );
-      boolean copy = true;
-      int scrap_nr = mDrawingSurface.currentScrapNumber();
-      if ( ! mSplitRemove ) { // avoid double items
-        DrawingPath path = mSplitPaths.get(0);
-        if ( path.mScrap == scrap_nr ) copy = false;
-      }
-      if ( copy ) {
-        for ( DrawingPath path : mSplitPaths ) {
-          // avoid double copy of paths
-          path.mScrap = scrap_nr;
-          mDrawingSurface.addDrawingPath( path ); // INSERT PATH
+      int scrap = mDrawingSurface.scrapIndex();
+      if (!mSplitRemove && mSplitPaths.get(0).mScrap == scrap) return;
+      ArrayList<DrawingPath> pasted = new ArrayList<>();
+      try {
+        for (DrawingPath source : mSplitPaths) {
+          if (source instanceof DrawingPicturePath) continue;
+          DrawingPath path = source;
+          if (!mSplitRemove) {
+            byte[] bytes = DrawingIO.encodeItem(source,scrap);
+            path = DrawingIO.decodeItem(new com.topodroid.store.TdrCodec.Item(TDVersion.compatCode(),scrap,bytes),0,0,TDInstance.survey);
+          }
+          pasted.add(path);
+          if (path instanceof DrawingPhotoPath) {
+            DrawingPicturePath picture = ((DrawingPhotoPath)path).getPicture();
+            if (picture != null) pasted.add(picture);
+          }
         }
-        if ( clear ) mSplitPaths = null;
+      } catch (java.io.IOException e) { TDToast.makeBad(e.getMessage()); return; }
+      for (DrawingPath path : pasted) {
+        path.mScrap = scrap;
+        mDrawingSurface.addDrawingPath(path);
       }
+      if (clear) mSplitPaths = null;
+      else if (mSplitRemove) mSplitRemove = false;
+      modified();
     } 
   }
 
@@ -11738,7 +11584,7 @@ public class DrawingWindow extends ItemDrawer
     ydelta *= DrawingUtil.SCALE_FIX;
     String fullName = TDInstance.survey + "-" + plt.name;
     String tdr = TDPath.getTdrFileWithExt( fullName );
-    boolean ret = mDrawingSurface.addLoadDataStream( tdr, xdelta, ydelta, /* null, */ null ); // do not save plot name in paths
+    if (mDrawingSurface.addLoadDataStream(tdr,xdelta,ydelta,null)) modified();
   }
 
   /** split the current plot: selected items are moved or copied to a new plot
@@ -11752,24 +11598,33 @@ public class DrawingWindow extends ItemDrawer
       TDToast.makeWarn( R.string.split_nothing );
       return;
     }
-    List< DrawingPath > paths = mDrawingSurface.splitPaths( mSplitBorder, mSplitRemove );
-    if ( TDUtil.isEmpty(paths) ) { // nothing to split
-      TDToast.makeWarn( R.string.split_nothing );
-      return;
-    }
-    // mLastLinePath = null;
-    boolean extended = (mPlot2.type == PlotType.PLOT_EXTENDED);
-    int azimuth = (int)mPlot2.azimuth; 
-    int oblique = (int)mPlot2.clino;
-    long pid = mApp.insert2dPlot( TDInstance.sid, mSplitName, mSplitStationName, extended, azimuth, oblique );
-    String name = mSplitName + ( ( mType == PlotType.PLOT_PLAN )? "p" : "s" );
-    String fullname = TDInstance.survey + "-" + name;
-    // TDLog.v("Split Plot " + paths.size() + " paths to <" + name + ">" );
-    PlotInfo info = mApp_mData.getPlotInfo( TDInstance.sid, name );
-    (new SavePlotFileTask( mActivity, null, this, null, mNum, paths, info, fullname, mType, azimuth, oblique ) ).execute(); // no mApp
-    // TODO
-    // [1] create the database record
-    // [2] save the Tdr for the new plot and remove the items from the commandManager
+    List<DrawingPath> paths = mDrawingSurface.splitPaths(mSplitBorder,false);
+    if (TDUtil.isEmpty(paths)) { TDToast.makeWarn(R.string.split_nothing); return; }
+    try (com.topodroid.store.ProjectRegistry.Connection project = mApp_mData.db(mSid)) {
+      DrawingCommandManager manager = mDrawingSurface.getManager(mType);
+      manager.sketchChanged();
+      manager.flushSketch();
+      java.util.List<com.topodroid.store.TdrCodec.Item> items = new java.util.ArrayList<>();
+      java.util.List<Long> ids = new java.util.ArrayList<>();
+      for (DrawingPath path : paths) {
+        if (path instanceof DrawingPicturePath) continue;
+        if (path.itemId() <= 0) throw new java.io.IOException("Selected stroke has no saved identity");
+        items.add(new com.topodroid.store.TdrCodec.Item(TDVersion.compatCode(),0,DrawingIO.encodeItem(path,0)));
+        ids.add(path.itemId());
+      }
+      if (items.isEmpty()) { TDToast.makeWarn(R.string.split_nothing); return; }
+      project.store.write(tx -> {
+        long plan = mApp.insert2dPlot(mSid,mSplitName,mSplitStationName,PlotType.isExtended(mPlot2.type),
+            (int)mPlot2.azimuth,(int)mPlot2.clino);
+        if (plan < 0) throw new java.io.IOException("Could not create split sketch");
+        PlotInfo target = mApp_mData.getPlotInfo(mSid,mSplitName + (PlotType.isPlan(mType) ? "p" : "s"));
+        if (target == null) throw new java.io.IOException("Could not find split sketch");
+        ProjectDrawings.replace(tx,target.id,items);
+        if (mSplitRemove) for (long id : ids) tx.remove("sketch_item",id);
+        return null;
+      });
+      if (mSplitRemove) doStart(true,-1,null);
+    } catch (java.io.IOException | RuntimeException e) { TDToast.makeBad(e.getMessage()); }
   }
 
   /** split the current scrap: selected items are moved or copied to a new scrap
@@ -11787,6 +11642,7 @@ public class DrawingWindow extends ItemDrawer
       TDToast.makeWarn( R.string.split_nothing );
       return;
     } 
+    if (mSplitRemove) modified();
     if ( mSplitPaths == null ) {
       mSplitPaths = paths;
     } else {

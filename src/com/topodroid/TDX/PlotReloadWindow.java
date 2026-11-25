@@ -183,18 +183,17 @@ public class PlotReloadWindow extends ItemDrawer
     mBackups = new ArrayList< PlotBackup >();
     mPos = 0;
 
-    String tdr = TDPath.getTdrFileWithExt( filename );   
-    String file_tdr = filename + ".tdr"; // 20230118 local var
-
-    long millis = System.currentTimeMillis();
-    String age = TDFile.getTopoDroidFileAgeLength( tdr, millis );
-    if ( age != null ) {
-      String name = age + " ()";
-      mBackups.add( new PlotBackup( tdr, name, file_tdr ) );
+    String survey = TDInstance.survey;
+    if (survey == null || !filename.startsWith(survey+"-")) return;
+    PlotInfo plot = TopoDroidApp.mData.getPlotInfo(TDInstance.sid,filename.substring(survey.length()+1));
+    if (plot == null) return;
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(TDInstance.sid)) {
+      filename = ProjectDrawings.backupBase(project.store,plot.id,filename);
     }
-    tdr = tdr + TDPath.BCK_SUFFIX;
-    file_tdr = file_tdr + TDPath.BCK_SUFFIX;
-    age = TDFile.getTopoDroidFileAgeLength( tdr, millis );
+    String file_tdr = filename + ".tdr" + TDPath.BCK_SUFFIX;
+    String tdr = TDPath.getTdrFile(file_tdr);
+    long millis = System.currentTimeMillis();
+    String age = TDFile.getTopoDroidFileAgeLength(tdr,millis);
     if ( age != null ) {
       String name = age + " (" + TDPath.BCK_SUFFIX + ")";
       mBackups.add( new PlotBackup( tdr, name, file_tdr ) );
@@ -738,6 +737,7 @@ public class PlotReloadWindow extends ItemDrawer
   {
     Intent intent = new Intent();
     intent.putExtra( TDTag.TOPODROID_PLOT_TYPE, mType );
+    if (mPos < 0 || mPos >= mBackups.size()) { finish(); return; }
     intent.putExtra( TDTag.TOPODROID_PLOT_FILENAME, mBackups.get(mPos).filename );
     setResult( RESULT_OK, intent );
     finish();

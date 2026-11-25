@@ -68,7 +68,8 @@ public class ImportPocketTopoTask extends ImportTask
       // TDLog.Log( TDLog.LOG_PTOPO, "SID " + sid + " inserted shots. return " + id );
 
       if ( parser.mStartFrom != null ) {
-        mApp.get().insert2dPlot( sid, "1", parser.mStartFrom, true, 0, 0 ); // true = plan-extended plot, 0 = proj_dir
+        if (mApp.get().insert2dPlot(sid,"1",parser.mStartFrom,true,0,0) < 0) throw new IOException("Could not create imported sketches");
+        com.topodroid.TDX.ProjectDrawings.importPair(sid,"1",parser.plan,parser.profile);
       }
 
       // DBlock blk = mApp.get().mData.selectShot( 1, sid );
@@ -102,8 +103,9 @@ public class ImportPocketTopoTask extends ImportTask
       // }
       
       fis.close(); 
-    } catch ( IOException e ) {
+    } catch ( IOException | com.topodroid.store.StoreException e ) {
       TDLog.e( "IO error " + e.getMessage() );
+      return -1L;
     } catch ( ParserException e ) {
       // TDToast.makeBad( R.string.file_parse_fail );
       TDLog.e( "Parser error " + e.getMessage() );

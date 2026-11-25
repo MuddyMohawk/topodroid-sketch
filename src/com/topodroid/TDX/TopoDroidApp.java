@@ -1799,34 +1799,14 @@ public class TopoDroidApp extends Application
     if ( mData == null ) return false;
     if ( mData.renameSurvey( sid, name ) ) {  
       TDPath.setSurveyPaths(name);
-      { // rename plot/sketch files: th3
-        List< PlotInfo > plots = mData.selectAllPlots( sid );
-        for ( PlotInfo p : plots ) {
-          // Tdr
-          String scrap_name = name + "-" + p.name;
-          DrawingIO.changeTdrFile( TDPath.getSurveyPlotTdrFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotTdrFile( name, p.name ), scrap_name );
-          // TDFile.renameFile( TDPath.getSurveyPlotTdrFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotTdrFile( name, p.name ) );
-
-          // Tdr backups
-          DrawingIO.changeTdrFile( TDPath.getSurveyPlotTdrBackupFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotTdrBackupFile( name, p.name ), scrap_name );
-          // TDFile.renameFile( TDPath.getSurveyPlotTdrBackupFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotTdrBackupFile( name, p.name ) );
-          for ( int bck_nr = 0; bck_nr < 5; ++ bck_nr ) {
-            DrawingIO.changeTdrFile( TDPath.getSurveyPlotTdrBackupFile( TDInstance.survey, p.name, bck_nr ), TDPath.getSurveyPlotTdrBackupFile( name, p.name, bck_nr ), scrap_name );
-            // TDFile.renameFile( TDPath.getSurveyPlotTdrBackupFile( TDInstance.survey, p.name, bck_nr ), TDPath.getSurveyPlotTdrBackupFile( name, p.name, bck_nr ) );
-          }
-
-          // rename exported plots: th2 dxf png svg csx
-          // TDFile.renameFile( TDPath.getSurveyPlotTh2File( TDInstance.survey, p.name ), TDPath.getSurveyPlotTh2File( name, p.name ) );
-          // TDFile.renameFile( TDPath.getSurveyPlotDxfFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotDxfFile( name, p.name ) );
-          // TDFile.renameFile( TDPath.getSurveyPlotShzFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotShzFile( name, p.name ) );
-          // TDFile.renameFile( TDPath.getSurveyPlotSvgFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotSvgFile( name, p.name ) );
-          // // TDFile.renameFile( TDPath.getSurveyPlotHtmFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotHtmFile( name, p.name ) );
-          // TDFile.renameFile( TDPath.getSurveyPlotTnlFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotTnlFile( name, p.name ) );
-          // TDFile.renameFile( TDPath.getSurveyPlotPngFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotPngFile( name, p.name ) );
-          // TDFile.renameFile( TDPath.getSurveyPlotCsxFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotCsxFile( name, p.name ) );
-          // TDFile.renameFile( TDPath.getSurveyPlotXviFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotXviFile( name, p.name ) );
-          // TDFile.renameFile( TDPath.getSurveyPlotC3dFile( TDInstance.survey, p.name ), TDPath.getSurveyPlotC3dFile( name, p.name ) );
-        }
+      try (com.topodroid.store.ProjectRegistry.Connection project = mData.db(sid)) {
+        List<PlotInfo> plots = mData.selectAllPlots(sid);
+        java.util.Map<String,String> names = new java.util.HashMap<>();
+        for (PlotInfo plot : plots) names.put(TDInstance.survey+"-"+plot.name,name+"-"+plot.name);
+        project.store.write(tx -> {
+          for (PlotInfo plot : plots) ProjectDrawings.patch(tx,plot.id,names,0,0);
+          return null;
+        });
       }
       /* FIXME_SKETCH_3D *
       { // rename sketch files: th3

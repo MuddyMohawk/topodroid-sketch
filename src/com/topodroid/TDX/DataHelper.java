@@ -96,7 +96,7 @@ public class DataHelper extends DataSetObservable
 
   private ProjectRegistry registry;
   private List<String> conversionProblems = java.util.Collections.emptyList();
-  private ProjectRegistry.Connection db(long sid) {
+  ProjectRegistry.Connection db(long sid) {
     return registry == null || sid <= 0 ? ProjectRegistry.Connection.EMPTY : registry.borrow(sid);
   }
 
@@ -256,11 +256,6 @@ public class DataHelper extends DataSetObservable
     try {
       conversionProblems = LegacyConversion.run(next,context.getCacheDir(),progress);
       registry = next;
-      for (String name : next.names()) {
-        long sid = next.id(name);
-        try { new SketchManagementService(this,sid).recoverInstalled(name); }
-        catch (IOException e) { conversionProblems.add(name + ": " + e.getMessage()); }
-      }
       return created;
     } catch (RuntimeException e) { registry = null; next.close(); throw e; }
   }
@@ -2528,7 +2523,7 @@ public class DataHelper extends DataSetObservable
   {
     if (!isSurveyMutable(old_sid) || !isSurveyMutable(sid)) return;
     try (ProjectRegistry.Connection source = db(old_sid); ProjectRegistry.Connection target = db(sid)) {
-      SurveyTransfer.move(source.database,target.database,old_sid,sid,old_id,true);
+      SurveyTransfer.move(source.store,target.store,old_sid,sid,old_id,true);
     }
   }
 
@@ -2759,8 +2754,8 @@ public class DataHelper extends DataSetObservable
       StringWriter sw = new StringWriter();
       PrintWriter  pw = new PrintWriter( sw );
       pw.format( Locale.US,
-                 "UPDATE plots set xoffset=%.2f, yoffset=%.2f, zoom=%.2f WHERE surveyId=%d AND id=%d",
-                 xoffset, yoffset, zoom, sid, pid );
+                 "UPDATE plots set xoffset=%.2f, yoffset=%.2f, zoom=%.2f WHERE surveyId=%d AND id=%d AND (xoffset IS NOT %.2f OR yoffset IS NOT %.2f OR zoom IS NOT %.2f)",
+                 xoffset, yoffset, zoom, sid, pid, xoffset, yoffset, zoom );
       doExecSQL( sid, sw, "plt updt" );
 
       // FIXME with the update statement I get a crash on immediate switching Plan/Profile on load
@@ -2918,14 +2913,13 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       if ( database == null ) return;
       if ( ! isSurveyMutable( sid, "dropPlot" ) ) return;
-      try {
-        database.beginTransaction();
-        database.delete( PLOT_TABLE, WHERE_SID_ID, new String[]{ Long.toString(sid), Long.toString(pid) } );
-        database.delete( CONFIG_TABLE, "key=?", new String[] { SectionReferenceRepository.key( sid, pid ) } );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch (SQLiteException e) { logError("plt drop", e);
-      } finally { database.endTransaction(); }
+      connection.store.write(tx -> {
+        ProjectDrawings.removeItems(tx,pid);
+        tx.db().delete("sketch_import","plot_id=?",new String[]{Long.toString(pid)});
+        database.delete(PLOT_TABLE,WHERE_SID_ID,new String[]{Long.toString(sid),Long.toString(pid)});
+        database.delete(CONFIG_TABLE,"key=?",new String[]{SectionReferenceRepository.key(sid,pid)});
+        return null;
+      });
     }
   }
 
@@ -2948,21 +2942,8 @@ public class DataHelper extends DataSetObservable
    */
   void deletePlotByName( String name, long sid )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // if ( database == null ) return;
-      if ( ! isSurveyMutable( sid, "deletePlotByName" ) ) return;
-      try {
-        database.beginTransaction();
-        PlotInfo section = getPlotInfo( sid, name );
-        if ( section != null ) database.delete( CONFIG_TABLE, "key=?",
-          new String[] { SectionReferenceRepository.key( sid, section.id ) } );
-        database.delete( PLOT_TABLE, WHERE_SID_NAME, new String[]{ Long.toString(sid), name } );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch (SQLiteException e) { logError("plt dropN", e);
-      } finally { database.endTransaction(); }
-    }
+    PlotInfo section = getPlotInfo(sid,name);
+    if (section != null) dropPlot(section.id,sid);
   }
   
   void undeletePlot( long pid, long sid )
@@ -2980,14 +2961,8 @@ public class DataHelper extends DataSetObservable
     try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
       if (database == null || !isSurveyMutable(sid)) throw new java.io.IOException("Survey is read-only or unavailable");
-      try {
-        database.beginTransaction();
-        try {
-          T result = work.run();
-          database.setTransactionSuccessful();
-          return result;
-        } finally { database.endTransaction(); }
-      } catch (SQLiteException e) { throw new java.io.IOException("Unable to save sketch metadata", e); }
+      try { return connection.store.write(tx -> work.run()); }
+      catch (com.topodroid.store.StoreException e) { throw new IOException(e.getMessage(), e); }
     }
   }
 
@@ -3025,18 +3000,7 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  boolean isCurrentSketchSave(SketchSaveIdentity saved) {
-    try (ProjectRegistry.Connection connection = db(saved.survey)) {
-      SQLiteDatabase database = connection.database;
-      if (database == null) return false;
-      try (Cursor cursor = database.query(PLOT_TABLE, new String[] {"name","status"},
-          "surveyId=? AND id=?", new String[] {Long.toString(saved.survey),Long.toString(saved.id)}, null, null, null)) {
-        if (!cursor.moveToFirst()) return false;
-        PlotInfo current=new PlotInfo(); current.surveyId=saved.survey; current.id=saved.id; current.name=cursor.getString(0);
-        return saved.matches(current,cursor.getInt(1));
-      }
-    }
-  }
+
   
 
   // ----------------------------------------------------------------------
@@ -6388,7 +6352,7 @@ public class DataHelper extends DataSetObservable
   {
     if (!isSurveyMutable(old_sid) || !isSurveyMutable(new_sid)) return false;
     try (ProjectRegistry.Connection source = db(old_sid); ProjectRegistry.Connection target = db(new_sid)) {
-      return SurveyTransfer.move(source.database,target.database,old_sid,new_sid,old_id,false);
+      return SurveyTransfer.move(source.store,target.store,old_sid,new_sid,old_id,false);
     }
   }
 
@@ -6648,6 +6612,21 @@ public class DataHelper extends DataSetObservable
    * @param datamode survey data-mode
    * @return positive ID on success, 0 or -1 failure
    */
+  boolean needsSketchConversion(long sid) {
+    try (ProjectRegistry.Connection project = db(sid)) {
+      return project.store != null && !com.topodroid.store.SketchCutover.usesRows(project.database);
+    }
+  }
+
+  void prepareSketches(long sid,String name,com.topodroid.store.SketchCutover.Progress progress) throws IOException {
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.store == null) throw new IOException("Survey is unavailable");
+      java.io.File directory = new java.io.File(TDPath.getSurveyDir(name),"tdr");
+      com.topodroid.store.SketchCutover.run(project.store,directory,name,
+          () -> new SketchManagementService(this,sid).recoverInstalled(name),progress);
+    }
+  }
+
   long setSurvey( String name, int datamode )
   {
     if (registry == null || TDString.isNullOrEmpty(name)) return 0;
@@ -6655,12 +6634,19 @@ public class DataHelper extends DataSetObservable
       if (registry.id(name) < 0 && registry.reserved(name))
         throw new IllegalStateException("Cannot open " + name + ". Review the work folder conversion report.");
       long sid = registry.create(name,datamode);
+      prepareSketches(sid,name,null);
+      try (ProjectRegistry.Connection project = db(sid)) {
+        String changed = com.topodroid.store.SketchCutover.changedFileWarning(project.store,
+            new java.io.File(TDPath.getSurveyDir(name),"tdr"));
+        if (changed != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+            TDToast.makeWarn(TDInstance.context.getString(R.string.sketch_frozen_file_changed,changed)));
+      }
       registry.select(sid);
       return sid;
     }
-    catch (RuntimeException e) {
+    catch (IOException | RuntimeException e) {
       TDLog.e("Cannot open survey " + name + ": " + e.getMessage());
-      TDToast.makeBad(e.getMessage());
+      new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> TDToast.makeBad(e.getMessage()));
       return -1;
     }
   }
@@ -7334,7 +7320,13 @@ public class DataHelper extends DataSetObservable
     * @param db_version  current database version
     * @return survey ID on success, negative on failure
     */
-   synchronized long loadFromFile( String filename, int db_version )
+   interface ImportDrawings { void run(long sid, com.topodroid.store.ProjectStore store) throws IOException; }
+
+   synchronized long loadFromFile(String filename, int db_version) {
+     return loadFromFile(filename,db_version,null);
+   }
+
+   synchronized long loadFromFile( String filename, int db_version, ImportDrawings drawings )
    {
      boolean success = false; // whether the load is successful
      long sid = -1;
@@ -7677,8 +7669,14 @@ public class DataHelper extends DataSetObservable
      // TDLog.v( "DB success: " + success + " SID " + sid );
 
      if (sid > 0) {
-       try { if (success) return registry.finishNew(sid); }
-       catch (RuntimeException e) { TDLog.e("Cannot install imported survey: " + e.getMessage()); }
+       try {
+         if (success) {
+           if (drawings != null) {
+             try (ProjectRegistry.Connection project = db(sid)) { drawings.run(sid,project.store); }
+           }
+           return registry.finishNew(sid);
+         }
+       } catch (IOException | RuntimeException e) { TDLog.e("Cannot install imported survey: " + e.getMessage()); }
        finally { registry.abandonNew(sid); }
      }
      return ( sid > 0 ) ? -sid : -1L;

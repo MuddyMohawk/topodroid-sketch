@@ -34,6 +34,7 @@ public class ProjectRevisionInstrumentedTest {
     File project = ProjectRegistry.file(ProjectRegistry.workFolder(),"Kitchen");
     DataHelper data = TopoDroidApp.mData;
     try (ProjectStore store = ProjectStore.open(project)) {
+      long initialSequence = scalar(store,"SELECT value FROM meta WHERE key='local_seq'");
       long before = store.revision();
       long shot = data.insertDistoXShot(sid,-1,1,2,3,0,1,0,"",5);
       assertTrue(shot > 0 && store.revision() > before);
@@ -43,7 +44,7 @@ public class ProjectRevisionInstrumentedTest {
       raisesRevision(store, () -> data.updatePlot(plot,sid,1,2,0.75));
       long photo = scalar(store,"SELECT id FROM photos LIMIT 1");
       raisesRevision(store, () -> data.deletePhotoRecord(sid,photo));
-      assertEquals(0,scalar(store,"SELECT value FROM meta WHERE key='local_seq'"));
+      assertEquals(initialSequence,scalar(store,"SELECT value FROM meta WHERE key='local_seq'"));
     }
   }
 }

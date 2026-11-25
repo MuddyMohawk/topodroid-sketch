@@ -182,33 +182,27 @@ public class PhotoListDialog extends MyDialog
   public void dropPhoto( PhotoInfo photo )
   {
     long photo_id = photo.getId();
-    mApp_mData.deletePhotoRecord( photo.getSurveyId(), photo_id );
+    try (com.topodroid.store.ProjectRegistry.Connection project = mApp_mData.db(photo.getSurveyId())) {
+      project.store.sketchSaves().flush();
+      project.store.write(tx -> {
+        if (photo.getRefType() == MediaInfo.TYPE_PLOT) {
+          try (android.database.Cursor c = tx.db().rawQuery("SELECT id,codec,scrap,data FROM sketch_item"
+              + " WHERE plot_id=? AND kind=89 AND deleted=0",new String[]{Long.toString(photo.getItemId())})) {
+            while (c.moveToNext()) {
+              com.topodroid.store.TdrCodec.Item item = new com.topodroid.store.TdrCodec.Item(c.getInt(1),c.getInt(2),c.getBlob(3));
+              if (java.nio.ByteBuffer.wrap(item.data).getInt(item.mediaIdOffset) == photo_id) tx.remove("sketch_item",c.getLong(0));
+            }
+          }
+        }
+        mApp_mData.deletePhotoRecord(photo.getSurveyId(),photo_id);
+        return null;
+      });
+    }
     String jpg_path = TDPath.getSurveyJpgFile( TDInstance.survey, Long.toString( photo.id ) );
     TDFile.deleteFile( jpg_path );
     String png_path = jpg_path.replace(".jpg", ".png" );
     if ( TDFile.hasTopoDroidFile( png_path ) ) {
       TDFile.deleteFile( png_path );
-    }
-    if ( photo.getRefType() == MediaInfo.TYPE_PLOT ) {
-      // get the plot tdr file
-      new AsyncTask<PhotoInfo,Void,Boolean>() {
-        @Override protected Boolean doInBackground(PhotoInfo... args)
-        {
-          ShotWindow.mWaitPlot = true;
-          PhotoInfo photo = args[0];
-          long photo_id = photo.getId();
-          long pid = photo.getItemId(); // plot ID
-          String plot_name = mApp_mData.getPlotName( TDInstance.sid, pid );
-          String plot_file = TDPath.getSurveyPlotTdrFile( TDInstance.survey, plot_name ); // full path
-          boolean ret = DrawingIO.changeTdrFileDropMedia( plot_file, MediaInfo.MEDIA_PHOTO, photo_id ); 
-          ShotWindow.mWaitPlot = false;
-          return ret;
-        }
-        
-        @Override protected void onPostExecute( Boolean result )
-        { // TODO
-        }
-      }.execute( photo );
     }
     // mPhotos.remove( photo );
     updateDisplay( ); // FIXME

@@ -2,6 +2,7 @@ package com.topodroid.TDX;
 
 import android.content.ContentValues;
 import android.database.Cursor;
+import com.topodroid.store.ProjectStore;
 import com.topodroid.util.TDLog;
 import io.requery.android.database.sqlite.SQLiteDatabase;
 import java.io.File;
@@ -21,6 +22,7 @@ import org.json.JSONObject;
 /** Splits and moves commit the destination before removing any source rows or files. */
 final class SurveyTransfer {
   private final SQLiteDatabase source, target;
+  private final ProjectStore fromStore, toStore;
   private final long oldSid, sid, first;
   private final boolean split;
   private final Map<String,List<Long>> copied = new HashMap<>();
@@ -31,13 +33,13 @@ final class SurveyTransfer {
   private long offset, last;
   private boolean retry;
 
-  private SurveyTransfer(SQLiteDatabase source, SQLiteDatabase target,long oldSid,long sid,long first,boolean split) {
-    this.source=source; this.target=target; this.oldSid=oldSid; this.sid=sid; this.first=first; this.split=split;
-    fromDir = new File(source.getPath()).getParentFile();
-    toDir = new File(target.getPath()).getParentFile();
+  private SurveyTransfer(ProjectStore source, ProjectStore target,long oldSid,long sid,long first,boolean split) {
+    this.fromStore=source; this.toStore=target; this.source=source.db(); this.target=target.db(); this.oldSid=oldSid; this.sid=sid; this.first=first; this.split=split;
+    fromDir = new File(this.source.getPath()).getParentFile();
+    toDir = new File(this.target.getPath()).getParentFile();
   }
 
-  static synchronized boolean move(SQLiteDatabase source,SQLiteDatabase target,long oldSid,long sid,long first,boolean split) {
+  static synchronized boolean move(ProjectStore source,ProjectStore target,long oldSid,long sid,long first,boolean split) {
     if (source == null || target == null || oldSid == sid) return false;
     try { new SurveyTransfer(source,target,oldSid,sid,first,split).run(); return true; }
     catch (IOException | JSONException | RuntimeException e) {
@@ -54,6 +56,12 @@ final class SurveyTransfer {
   private void run() throws IOException, JSONException {
     String sourceUuid = scalar(source,"SELECT hex(value) FROM meta WHERE key='project_uuid'");
     String receipt = "pending_transfer:" + sourceUuid + ":" + first + ":" + split;
+    fromStore.sketchSaves().flush();
+    toStore.sketchSaves().flush();
+    if (split) {
+      TopoDroidApp.mData.prepareSketches(oldSid,fromDir.getName(),null);
+      TopoDroidApp.mData.prepareSketches(sid,toDir.getName(),null);
+    }
     source.beginTransaction();
     try {
       target.beginTransaction();
@@ -67,7 +75,7 @@ final class SurveyTransfer {
           JSONArray pending = previous.getJSONArray("files");
           for (int i=0;i<pending.length();++i) {
             JSONArray pair = pending.getJSONArray(i);
-            addFile(pair.getString(0),pair.getString(1),pair.getString(2));
+            if (!"tdr".equals(pair.getString(0))) addFile(pair.getString(0),pair.getString(1),pair.getString(2));
           }
         } else {
           long next = Long.parseLong(scalar(target,"SELECT coalesce(max(id),0)+1 FROM shots"));
@@ -77,6 +85,7 @@ final class SurveyTransfer {
         copyRows("shots");
         copyRows("originals");
         if (split) { copyRows("stations"); copyRows("fixeds"); copyRows("plots"); }
+        if (split) copyDrawings();
         copyRows("photos"); copyRows("audios"); copyRows("sensors");
         for (Map.Entry<File,File> file : files.entrySet()) copyFile(file.getKey(),file.getValue());
         if (!retry) {
@@ -90,6 +99,13 @@ final class SurveyTransfer {
         }
         target.setTransactionSuccessful();
       } finally { target.endTransaction(); }
+      if (!plots.isEmpty()) fromStore.write(tx -> {
+        for (long plot : plots) {
+          ProjectDrawings.removeItems(tx,plot);
+          tx.db().delete("sketch_import","plot_id=?",new String[]{Long.toString(plot)});
+        }
+        return null;
+      });
       for (Map.Entry<String,List<Long>> t : copied.entrySet()) {
         for (long row : t.getValue()) {
           if (source.delete(t.getKey(),"rowid=?",new String[]{Long.toString(row)}) != 1)
@@ -103,6 +119,46 @@ final class SurveyTransfer {
         throw new IOException("Could not remove copied file " + file.getKey());
     }
     target.delete("meta","key=?",new String[]{receipt});
+  }
+
+  /** Check the installed destination rows before the source transaction is allowed to remove anything. */
+  private void copyDrawings() {
+    Map<String,String> names = new HashMap<>();
+    for (long plot : plots) {
+      String name = scalar(source,"SELECT name FROM plots WHERE id=?",Long.toString(plot));
+      names.put(fromDir.getName()+"-"+name,toDir.getName()+"-"+name);
+    }
+    toStore.write(tx -> {
+      for (long plot : plots) {
+        String[] args = {Long.toString(plot)};
+        String query = "SELECT scrap,ord,codec,kind,symbol,data FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid";
+        try (Cursor original = source.rawQuery(query,args)) {
+          if (!retry) {
+            while (original.moveToNext()) {
+              ContentValues row = values(original);
+              row.put("plot_id",plot);
+              row.put("data",SketchDrawingRewrite.rewriteItem(original.getInt(2),original.getBlob(5),names,0,0));
+              tx.insert("sketch_item",row);
+            }
+            try (Cursor c = source.rawQuery("SELECT * FROM sketch_import WHERE plot_id=?",args)) {
+              if (c.moveToFirst()) target.insertOrThrow("sketch_import",null,values(c));
+            }
+            original.moveToPosition(-1);
+          }
+          try (Cursor installed = target.rawQuery(query,args)) {
+            while (original.moveToNext()) {
+              if (!installed.moveToNext() || original.getInt(0)!=installed.getInt(0)
+                  || !original.getString(1).equals(installed.getString(1)) || original.getInt(2)!=installed.getInt(2)
+                  || original.getInt(3)!=installed.getInt(3) || !java.util.Objects.equals(original.getString(4),installed.getString(4))
+                  || !java.util.Arrays.equals(SketchDrawingRewrite.rewriteItem(original.getInt(2),original.getBlob(5),names,0,0),installed.getBlob(5)))
+                throw new IOException("Destination drawing differs from the source");
+            }
+            if (installed.moveToNext()) throw new IOException("Unexpected destination strokes");
+          }
+        }
+      }
+      return null;
+    });
   }
 
   private static ContentValues values(Cursor c) {
@@ -145,11 +201,6 @@ final class SurveyTransfer {
       case "plots":
         if (!stations.contains(row.getAsString("start"))) return false;
         plots.add(row.getAsLong("id"));
-        String plot = row.getAsString("name");
-        String oldName=fromDir.getName()+"-"+plot+".tdr", newName=toDir.getName()+"-"+plot+".tdr";
-        addFile("tdr",oldName,newName);
-        addFile("tdr",oldName+".bck",newName+".bck");
-        for (int i=0;i<5;++i) addFile("tdr",oldName+".bck"+i,newName+".bck"+i);
         return true;
       default:
         int type = row.getAsInteger("reftype");

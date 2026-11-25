@@ -1718,7 +1718,7 @@ public class ShotWindow extends Activity
   public synchronized void onResume() 
   {
     super.onResume();
-    try { new SketchManagementService(mApp_mData,TDInstance.sid).recover(); }
+    try { new SketchManagementService(mApp_mData,TDInstance.sid).ensureReady(); }
     catch (java.io.IOException e) { TDToast.makeBad(e.getMessage()); finish(); return; }
     ActionKeyBindingManager.registerHost( this );
     TDLog.v( "Shot Activity on Resume SID " + TDInstance.sid );
@@ -1915,7 +1915,7 @@ public class ShotWindow extends Activity
         } else {
           try {
             SketchManagementService service = new SketchManagementService(mApp_mData, TDInstance.sid);
-            service.recover();
+            service.ensureReady();
             long[] recent = service.recent();
             SketchSummary sketch = service.find(recent[0]);
             if (sketch.deleted) openSketchManager();
@@ -3405,7 +3405,7 @@ public class ShotWindow extends Activity
   {
     try {
       SketchManagementService service = new SketchManagementService(mApp_mData,TDInstance.sid);
-      service.recover();
+      service.ensureReady();
       for (SketchSummary sketch : service.list()) if (sketch.name.equals(name) && sketch.available() && !sketch.deleted) {
         long view = type == PlotType.PLOT_PLAN ? type : sketch.profile.type;
         startDrawingWindow(sketch.origin(),sketch.plan.name,sketch.plan.id,sketch.profile.name,sketch.profile.id,view,station,sketch.plan.isLandscape());

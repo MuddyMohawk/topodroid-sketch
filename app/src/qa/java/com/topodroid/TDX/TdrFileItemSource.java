@@ -10,7 +10,7 @@ final class TdrFileItemSource implements SketchItemSource {
   public Drawing read(String survey, String plot) throws IOException {
     File file = SketchManagementService.drawingFile(survey, plot);
     if (!file.exists()) return null;
-    byte[] bytes = SketchFileJournal.read(file);
+    byte[] bytes = LegacySketchJournalFixture.read(file);
     List<Item> items = new ArrayList<>();
     int version = SketchDrawingRewrite.scan(bytes, (kind, scrap, start, end, mediaId) -> {
       if ("PTYZLAJU".indexOf(kind) >= 0) {

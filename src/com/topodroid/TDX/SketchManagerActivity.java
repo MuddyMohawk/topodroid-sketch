@@ -65,7 +65,7 @@ public class SketchManagerActivity extends Activity {
       }
     }
     render();
-    run(() -> { service.recover(); return null; }, ignored -> {
+    run(() -> { service.ensureReady(); return null; }, ignored -> {
       render();
       if (draft != null) showSheet();
       else if (saved == null && getIntent().getBooleanExtra(EDIT,false)) edit(getIntent().getLongExtra(CURRENT,-1));

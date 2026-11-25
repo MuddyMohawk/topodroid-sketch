@@ -63,25 +63,25 @@ public class SketchManagementTest {
   }
   @Test public void interruptedReplacementRollsBackOnReopen() throws Exception {
     File root=temporary.newFolder(); File old=new File(root,"old.tdr"),target=new File(root,"new.tdr"),dir=new File(root,"journal");
-    SketchFileJournal.write(old,new byte[]{1,2,3}); SketchFileJournal journal=new SketchFileJournal(dir);
+    LegacySketchJournalFixture.write(old,new byte[]{1,2,3}); LegacySketchJournalFixture journal = new LegacySketchJournalFixture(dir);
     journal.stage(old,target,new byte[]{4,5}); journal.seal();
     try { journal.apply(index -> { throw new IOException("interrupted"); }); fail(); } catch(IOException expected) { }
     new SketchFileJournal(dir).recover(null);
-    assertArrayEquals(new byte[]{1,2,3},SketchFileJournal.read(old)); assertFalse(target.exists()); assertFalse(dir.exists());
+    assertArrayEquals(new byte[]{1,2,3},LegacySketchJournalFixture.read(old)); assertFalse(target.exists()); assertFalse(dir.exists());
   }
   @Test public void committedReplacementSurvivesRecoveryCleanup() throws Exception {
     File root=temporary.newFolder(); File old=new File(root,"old.tdr"),target=new File(root,"new.tdr"),dir=new File(root,"journal");
-    SketchFileJournal.write(old,new byte[]{1}); SketchFileJournal journal=new SketchFileJournal(dir);
+    LegacySketchJournalFixture.write(old,new byte[]{1}); LegacySketchJournalFixture journal = new LegacySketchJournalFixture(dir);
     journal.stage(old,target,new byte[]{2}); journal.seal(); journal.apply(null);
     new SketchFileJournal(dir).recover(journal.token);
-    assertArrayEquals(new byte[]{2},SketchFileJournal.read(target)); assertFalse(old.exists()); assertFalse(dir.exists());
+    assertArrayEquals(new byte[]{2},LegacySketchJournalFixture.read(target)); assertFalse(old.exists()); assertFalse(dir.exists());
   }
   @Test public void destinationCollisionNeverChangesOriginals() throws Exception {
     File root=temporary.newFolder(),old=new File(root,"old.tdr"),target=new File(root,"new.tdr"),dir=new File(root,"journal");
-    SketchFileJournal.write(old,new byte[]{1}); SketchFileJournal.write(target,new byte[]{2});
-    SketchFileJournal journal=new SketchFileJournal(dir);
+    LegacySketchJournalFixture.write(old,new byte[]{1}); LegacySketchJournalFixture.write(target,new byte[]{2});
+    LegacySketchJournalFixture journal = new LegacySketchJournalFixture(dir);
     try { journal.stage(old,target,new byte[]{3}); fail(); } catch(IOException expected) { }
-    journal.recover(null);
-    assertArrayEquals(new byte[]{1},SketchFileJournal.read(old)); assertArrayEquals(new byte[]{2},SketchFileJournal.read(target));
+    new SketchFileJournal(dir).recover(null);
+    assertArrayEquals(new byte[]{1},LegacySketchJournalFixture.read(old)); assertArrayEquals(new byte[]{2},LegacySketchJournalFixture.read(target));
   }
 }

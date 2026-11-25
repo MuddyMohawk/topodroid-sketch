@@ -234,6 +234,26 @@ public class DrawingSurface extends SurfaceView // TH2EDIT was package
     }
   }
 
+  private final java.util.Set<DrawingCommandManager> editingManagers = new java.util.HashSet<>();
+
+  void closeSketches() {
+    for (DrawingCommandManager manager : editingManagers) manager.closeSketch();
+    editingManagers.clear();
+  }
+
+  void openSketch(long sid, PlotInfo plot, int mode) {
+    DrawingCommandManager previous = mode == DRAWING_PLAN ? mCommandManager1 :
+        mode == DRAWING_PROFILE ? mCommandManager2 : mCommandManager3;
+    if (previous != null) { previous.closeSketch(); editingManagers.remove(previous); }
+    String survey = TopoDroidApp.mData.getSurveyFromId(sid);
+    resetManager(mode,survey + "-" + plot.name,com.topodroid.types.PlotType.isExtended(plot.type),false);
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
+      commandManager.openSketch(project.store,plot.id,survey);
+      editingManagers.add(commandManager);
+    }
+    requestSceneRender();
+  }
+
   /** reset a manager
    * @param mode        command-manager mode (plot type)
    * @param fullname    ...
@@ -242,13 +262,18 @@ public class DrawingSurface extends SurfaceView // TH2EDIT was package
    */
   boolean resetManager( int mode, String fullname, boolean is_extended )
   {
+    return resetManager(mode,fullname,is_extended,true);
+  }
+
+  private boolean resetManager(int mode, String fullname, boolean is_extended, boolean reuse)
+  {
     boolean ret = false;
     DrawingCommandManager manager = null;
 
     // TDLog.v( "cache size " + mCache.size() );
 
     if ( mode == DRAWING_PLAN ) {
-      if ( TDSetting.mPlotCache && fullname != null ) manager = mCache.get( fullname );
+      if ( reuse && TDSetting.mPlotCache && fullname != null ) manager = mCache.get( fullname );
       // TDLog.Log( TDLog.LOG_IO, "check out PLAN from cache " + fullname + " found: " + (manager!=null) );
       if ( manager == null ) {
         mCommandManager1 = new DrawingCommandManager( DRAWING_PLAN, fullname );
@@ -259,7 +284,7 @@ public class DrawingSurface extends SurfaceView // TH2EDIT was package
       }
       commandManager = mCommandManager1;
     } else if ( mode == DRAWING_PROFILE ) {
-      if ( TDSetting.mPlotCache && fullname != null ) manager = mCache.get( fullname );
+      if ( reuse && TDSetting.mPlotCache && fullname != null ) manager = mCache.get( fullname );
       // TDLog.Log( TDLog.LOG_IO, "check out PROFILE from cache " + fullname + " found: " + (manager!=null) );
       if ( manager == null ) {
         mCommandManager2 = new DrawingCommandManager( DRAWING_PROFILE, fullname );
@@ -271,9 +296,10 @@ public class DrawingSurface extends SurfaceView // TH2EDIT was package
       }
       commandManager = mCommandManager2;
     } else {
-      if ( mCommandManager3 == null ) {
+      if ( !reuse || mCommandManager3 == null ) {
         mCommandManager3 = new DrawingCommandManager( mode, fullname );
       } else {
+        mCommandManager3.closeSketch();
         mCommandManager3.clearDrawing();
       }
       commandManager = mCommandManager3;
@@ -1741,7 +1767,7 @@ public class DrawingSurface extends SurfaceView // TH2EDIT was package
   {
     boolean ret = false;
     SymbolsPalette localPalette = BrushManager.preparePalette();
-    if ( (TDFile.getTopoDroidFile(tdr)).exists() ) {
+    {
       // TDLog.v( "add file " + tdr + " loading ... " + plotname );
       ret = DrawingIO.doLoadDataStream( this, tdr, xdelta, ydelta, /* missingSymbols, */ localPalette, null, false, plotname );
     }
@@ -1759,48 +1785,7 @@ public class DrawingSurface extends SurfaceView // TH2EDIT was package
     return ret;
   }
 
-  /** load a sketch from file
-   * @param tdr1           tdr file pathname
-   * @param fullname       sketch fullname (= survey-plot)
-   * @param link_sections  whether to link xsections to station names
-   * @note called only by DrawingWindow
-   */
-  boolean modeloadDataStream( String tdr1, String fullname, boolean link_sections /*, SymbolsPalette missingSymbols */ )
-  {
-    boolean ret = false;
-    SymbolsPalette localPalette = BrushManager.preparePalette();
-    // FIXME-MISSING if ( missingSymbols != null ) missingSymbols.resetSymbolLists();
-    if ( tdr1 != null ) {
-      if ( (TDFile.getTopoDroidFile( tdr1 )).exists() ) {
-        // TDLog.v( "file " + tdr1 + " exists: loading ... " + fullname );
-        ret = DrawingIO.doLoadDataStream( this, tdr1, 0, 0, /* missingSymbols, */ localPalette, null, false, null ); // no plot_name
-        if ( ret ) {
-          BrushManager.makeEnabledListFromPalette( localPalette, false ); // ENABLED_LIST false: do not reset symbols "enabled"
-          if ( link_sections ) {
-            if ( fullname.startsWith( TDInstance.survey ) ) {
-              int len = TDInstance.survey.length() + 1;
-              if ( len < fullname.length() ) {
-                linkSections( fullname.substring( len ) );
-              }
-            } else {
-              linkSections( fullname );
-            }
-          }
-          if ( fullname != null ) addManagerToCache( fullname );
-        } else {
-          TDLog.e( "file " + tdr1 + " failed to load" );
-          BrushManager.makeEnabledListFromConfig();
-          ItemDrawer.resetRecentSymbols();
-        }
-      } else {
-        // TDLog.v( "file " + tdr1 + " does not exist:  make enabled list from config");
-        BrushManager.makeEnabledListFromConfig();
-        ItemDrawer.resetRecentSymbols();
-      }
-    }
-    requestSceneRender();
-    return ret;
-  }
+
 
   /** load a sketch from file input stream
    * @param fis            file input stream

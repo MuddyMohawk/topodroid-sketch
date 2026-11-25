@@ -378,12 +378,11 @@ public class MainWindow extends Activity
   //
   private void startSurvey( String value, int mustOpen ) // , long old_sid, long old_id )
   {
-    if (mApp.setSurveyFromName(value,-1,true,true) <= 0) return;
-    Intent surveyIntent = new Intent( Intent.ACTION_VIEW ).setClass( this, SurveyWindow.class );
-    surveyIntent.putExtra( TDTag.TOPODROID_SURVEY, mustOpen );
-    // surveyIntent.putExtra( TDTag.TOPODROID_OLDSID, old_sid );
-    // surveyIntent.putExtra( TDTag.TOPODROID_OLDID,  old_id );
-    mActivity.startActivity( surveyIntent );
+    openAfterSketchConversion(value, () -> {
+      Intent intent = new Intent(Intent.ACTION_VIEW).setClass(this,SurveyWindow.class);
+      intent.putExtra(TDTag.TOPODROID_SURVEY,mustOpen);
+      startActivity(intent);
+    });
   }
 
   void startSplitSurvey( long old_sid, long old_id )
@@ -430,10 +429,32 @@ public class MainWindow extends Activity
    */
   void doOpenSurvey( String name )
   {
-    if (mApp.setSurveyFromName(name,-1,true,true) <= 0) return;
-    Intent intent = new Intent( this, ShotWindow.class );
-    intent.setAction( Intent.ACTION_VIEW ); // SDK-35
-    startActivity( intent );
+    openAfterSketchConversion(name, () -> startActivity(new Intent(Intent.ACTION_VIEW).setClass(this,ShotWindow.class)));
+  }
+
+  private void openAfterSketchConversion(String name,Runnable open) {
+    DataHelper data = TopoDroidApp.mData;
+    long sid = data.getSurveyId(name);
+    Runnable select = () -> { if (mApp.setSurveyFromName(name,-1,true,true) > 0) open.run(); };
+    if (!data.needsSketchConversion(sid)) { select.run(); return; }
+    android.app.ProgressDialog progress = android.app.ProgressDialog.show(this,null,getString(R.string.sketch_conversion),true,false);
+    new Thread(() -> {
+      try {
+        data.prepareSketches(sid,name,(plot,i,count) -> runOnUiThread(() ->
+            progress.setMessage(getString(R.string.sketch_conversion_plot,i,count,plot))));
+        runOnUiThread(() -> {
+          if (isDestroyed()) return;
+          progress.dismiss();
+          if (!isFinishing()) select.run();
+        });
+      } catch (java.io.IOException | RuntimeException error) {
+        runOnUiThread(() -> {
+          if (isDestroyed()) return;
+          progress.dismiss();
+          if (!isFinishing()) TopoDroidAlertDialog.makeAlert(this,getResources(),error.getMessage());
+        });
+      }
+    },"Sketch conversion").start();
   }
 
   /** react to a user tap on an entry in the survey list
@@ -475,10 +496,7 @@ public class MainWindow extends Activity
    */
   public void startShowWindow( CharSequence item )
   {
-    mApp.setSurveyFromName( item.toString(), -1, true, true ); 
-    Intent intent = new Intent( this, ShotWindow.class );
-    intent.setAction( Intent.ACTION_VIEW ); // SDK-35
-    startActivity( intent );
+    doOpenSurvey(item.toString());
   }
 
   /** default window title: current work directory

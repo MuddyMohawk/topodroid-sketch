@@ -41,7 +41,7 @@ import android.graphics.RectF;
  */
 
 public class DrawingPath extends RectF
-                         implements ICanvasCommand
+                         implements ICanvasCommand, com.topodroid.store.SketchPersistence.Identity
 {
   public static final int DRAWING_PATH_FIXED   = 0; // leg
   public static final int DRAWING_PATH_SPLAY   = 1; // splay
@@ -89,6 +89,9 @@ public class DrawingPath extends RectF
   String mPlotName;      // full plotname, ie, survey-plot (only for Overview window)
   public int mLevel;     // canvas levels flag (public for export classes)
   public int mScrap;     // plot scrap (public for export classes)
+  private volatile long mItemId; // Newly drawn, split or cloned objects start at zero.
+  @Override public long itemId() { return mItemId; }
+  @Override public void setItemId(long id) { mItemId = id; }
 
   public float cx, cy; // midpoint scene coords
   float deltaX, deltaY, len2; // used for Cave3D export

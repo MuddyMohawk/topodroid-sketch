@@ -59,6 +59,36 @@ final class ProjectDumpFixtures {
     return activate(name);
   }
 
+  /** Recreate the previous build's file-backed state for migration and byte-oracle tests. */
+  long importFileProject(String name) throws IOException {
+    ByteArrayOutputStream metadata = new ByteArrayOutputStream();
+    try (ZipInputStream in = new ZipInputStream(asset("fixtures/" + name + ".zip"));
+         ZipOutputStream out = new ZipOutputStream(metadata)) {
+      ZipEntry entry;
+      while ((entry = in.getNextEntry()) != null) {
+        if (entry.getName().endsWith(".tdr")) {
+          File file = new File(new File(TDPath.getSurveyDir(name),"tdr"),entry.getName());
+          if (!QaFixtureRule.owns(file)) throw new IOException("Expected QA drawing");
+          ByteArrayOutputStream drawing = new ByteArrayOutputStream();
+          copy(in,drawing);
+          write(file,drawing.toByteArray());
+        } else {
+          out.putNextEntry(new ZipEntry(entry.getName()));
+          copy(in,out);
+          out.closeEntry();
+        }
+      }
+    }
+    byte[] zip = metadata.toByteArray();
+    assertTrue(Archiver.getOkManifest(app,new ByteArrayInputStream(zip)) >= 0);
+    assertTrue(Archiver.unArchive(app,new ByteArrayInputStream(zip)) >= 0);
+    long sid = activate(name);
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
+      project.database.delete("meta","key='sketch_authority'",null);
+    }
+    return sid;
+  }
+
   long activate(String name) {
     long sid = TopoDroidApp.mData.setSurvey(name,0);
     TDInstance.sid = sid;

@@ -12,7 +12,6 @@
 package com.topodroid.TDX;
 
 import com.topodroid.util.TDLog;
-import com.topodroid.util.TDFile;
 import com.topodroid.util.TDsafUri;
 import com.topodroid.util.TDString;
 import com.topodroid.num.TDNum;
@@ -26,9 +25,7 @@ import java.io.File;
 // import java.io.FileWriter;
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.io.DataOutputStream;
 
-import java.util.List;
 
 import android.content.Intent;
 import android.content.Context;
@@ -52,29 +49,18 @@ class SavePlotFileTask extends AsyncTask<Intent,Void,Boolean>
   private final TDNum mNum;
   // private final DrawingUtil mUtil;
   private final DrawingCommandManager mManager;
-  private List< DrawingPath > mPaths;
   private String mFullName; // file fullname, or shp basepath
   private int mType;        // plot type
   private PlotInfo mInfo;   // plot info (can be null for th2 export/overview)
   private int mProjDir; // projection azimuth
   private int mOblique; // oblique projection angle
   private int mSuffix;  // plot save mode
-  private int mRotate;  // nr. backups to rotate
   private String origin = null;
   private PlotSaveData psd1 = null;
   private PlotSaveData psd2 = null;
   private Uri mUri;
   private boolean mTh2Edit = false; // TH2EDIT
   private boolean mTherionExported = false;
-  private SketchSaveIdentity mIdentity;
-  private boolean mManagementFlush;
-
-  SavePlotFileTask forManagement() { mManagementFlush = true; return this; }
-  private void captureIdentity(PlotInfo info) {
-    if (info != null) mIdentity=new SketchSaveIdentity(info);
-  }
-
-
   /**
    * @param context  context
    * @param uri      output URI
@@ -86,13 +72,12 @@ class SavePlotFileTask extends AsyncTask<Intent,Void,Boolean>
    * @param fullname plot fullname
    * @param type     plot type
    * @param proj_dir projection direction (only for projected profile)
-   * @param suffix   plot save-mode: EXPORT (th2), SAVE (tdr), OVERVIEW (overview export th2)
-   * @param rotate   whether to rotate the backups (only for TDR)
+   * @param suffix   plot save-mode: EXPORT (th2), SAVE (automatic export), OVERVIEW (overview export th2)
    */
   SavePlotFileTask( TopoDroidApp app, Context context, Uri uri, DrawingWindow parent, Handler handler,
 		    TDNum num,
 		    DrawingCommandManager manager, PlotInfo info,
-                    String fullname, long type, int proj_dir, int oblique, int suffix, int rotate, boolean th2_edit )
+                    String fullname, long type, int proj_dir, int oblique, int suffix, boolean th2_edit )
   {
      mUri      = uri;
      mFormat   = context.getResources().getString(R.string.saved_file_2);
@@ -102,56 +87,20 @@ class SavePlotFileTask extends AsyncTask<Intent,Void,Boolean>
      mNum      = num;
      mManager  = manager;
      mInfo     = info;
-     captureIdentity(info);
-     mPaths    = null;
      mFullName = fullname;
      mType     = (int)type;
      mProjDir  = proj_dir;
      mOblique  = oblique;
      mSuffix   = suffix;    // plot save mode
-     mRotate   = rotate;
      mTh2Edit  = th2_edit;
-     if ( mRotate > TDPath.NR_BACKUP ) mRotate = TDPath.NR_BACKUP;
      // TDLog.v( "save plot file task [1] " + mFullName + " type " + mType + " suffix " + suffix );
 
      if ( TDLevel.overExpert && mSuffix == PlotSave.SAVE && TDSetting.mAutoExportPlotFormat == TDConst.SURVEY_FORMAT_CSX ) { // auto-export format cSurvey
        // TDLog.v( "auto export CSX");
        origin = parent.getOrigin();
-       psd1 = parent.makePlotSaveData( 1, suffix, rotate );
-       psd2 = parent.makePlotSaveData( 2, suffix, rotate );
+       psd1 = parent.makePlotSaveData( 1 );
+       psd2 = parent.makePlotSaveData( 2 );
      }
-  }
-
-  /**
-   * @param info      split-plot info
-   * @param fullname  split-plot full name (survey_name + plot_name)
-   * @param type      split-plot tyoe
-   * @param azimuth   azimuth (only for projected profile)
-   * @note called to split a plot
-   */
-  SavePlotFileTask( Context context, Uri uri, DrawingWindow parent, Handler handler,
-		    TDNum num,
-		    List< DrawingPath > paths, PlotInfo info,
-                    String fullname, long type, int proj_dir, int oblique )
-  {
-     mUri      = uri;
-     mFormat   = context.getResources().getString(R.string.saved_file_2);
-     mParent   = new WeakReference<DrawingWindow>( parent );
-     // mApp      = (TopoDroidApp)(parent.getApplication()); // mApp null is OK
-     mHandler  = handler;
-     mNum      = num;
-     mManager  = null;
-     mPaths    = paths;
-     mInfo     = info;
-     captureIdentity(info);
-     mFullName = fullname;
-     mType     = (int)type;
-     mProjDir  = proj_dir;
-     mOblique  = oblique;
-     mSuffix   = PlotSave.CREATE;
-     mRotate   = 0;
-     mTh2Edit  = false;
-     // TDLog.v( "save plot file task [2] " + mFullName + " type " + mType + " suffix CREATE");
   }
 
   @Override
@@ -160,10 +109,9 @@ class SavePlotFileTask extends AsyncTask<Intent,Void,Boolean>
     // boolean do_binary = (TDSetting.mBinaryTh2 && mSuffix != PlotSave.EXPORT ); // TDR BINARY
 
     // TDLog.v( "save plot file task bkgr start");
-    // synchronized( TDPath.mTdrLock ) // FIXME-THREAD_SAFE
     // TDLog.v( "save scrap files " + mFullName + " suffix " + mSuffix );
 
-    if ( mManager == null && mPaths == null ) return false;
+    if (mManager == null) return false;
     if ( mSuffix == PlotSave.EXPORT ) {
       // TDLog.v( "save plot Therion file EXPORT " + mFullName );
       // File file2 = TDFile.getFile( TDPath.getTh2FileWithExt( mFullName ) );
@@ -214,13 +162,13 @@ class SavePlotFileTask extends AsyncTask<Intent,Void,Boolean>
       }
       return true;
 
-    } else { // ( mSuffix == PlotSave.SAVE || mSuffix == PlotSave.CREATE )
+    } else { // Periodic or close-time automatic export.
 
       // boolean ret1 = true; // false = png failed
       // boolean ret2 = true; // false = binary cancelled
       // TDLog.v( "save plot SAVE (no action) " + mFullName );
       // // TDLog.v( "save plot Therion file SAVE " + mFullName );
-      if ( !mManagementFlush && TDLevel.overExpert && TDSetting.mAutoExportPlotFormat >= 0 && mManager != null ) {
+      if ( TDLevel.overExpert && TDSetting.mAutoExportPlotFormat >= 0 && mManager != null ) {
         // APP_OUT_DIR
         switch ( TDSetting.mAutoExportPlotFormat ) { // auto-export format
           case TDConst.SURVEY_FORMAT_TH2:
@@ -290,71 +238,7 @@ class SavePlotFileTask extends AsyncTask<Intent,Void,Boolean>
             break;
         }
       }
-      // TDLog.v( "save plot SAVE");
-      assert( mInfo != null );
-      String filename = TDPath.getTdrFileWithExt( mFullName ) + TDPath.BCK_SUFFIX;
-
-      // moved below
-      // // TDLog.v( "rotate backups " + filename + " rotate " + mRotate );
-      // if ( mRotate > 0 ) {
-      //   TDPath.rotateBackups( filename, mRotate ); // does not do anything if mRotate <= 0
-      // }
-
-      long now  = System.currentTimeMillis();
-      TDFile.clearExternalTempDir( 600000 ); // clean the cache ten minutes before now
-
-      // TDLog.Log( TDLog.LOG_PLOT, "saving binary " + mFullName );
-      // TDLog.v( "saving binary " + mFullName + " file " + file1.getPath() );
-      String tempname1 = "sketch-" + java.util.UUID.randomUUID().toString();
-      // File file1 = TDFile.getExternalTempFile( Integer.toString(mSuffix) + Long.toString(now) );
-      try { 
-        // File file1 = TDFile.getExternalTempFile( tempname1 );
-        // FileOutputStream fos = new FileOutputStream( file1 );
-        // BufferedOutputStream bos = new BufferedOutputStream( fos );
-        // DataOutputStream dos = new DataOutputStream( bos );
-        DataOutputStream dos = TDFile.getExternalTempFileOutputStream( tempname1 );
-        if ( mSuffix == PlotSave.CREATE ) {
-          // TDLog.v("Save Plot CREATE temp file, paths " + mPaths.size() );
-          DrawingIO.exportDataStreamFile( mPaths, mType, mInfo, dos, mFullName, mProjDir, mOblique, 0 ); // set path scrap to 0
-        } else {
-          DrawingIO.exportDataStreamFile( mManager, mType, mInfo, dos, mFullName, mProjDir, mOblique );
-        }
-        dos.close();
-        if (mManagementFlush) SketchDrawingRewrite.rewrite(
-          SketchFileJournal.read(TDFile.getExternalTempFile(tempname1)),java.util.Collections.emptyMap(),0,0);
-      } catch ( IOException e ) {
-        TDLog.e("Sketch save failed: " + e.getMessage());
-        TDFile.getExternalTempFile(tempname1).delete();
-        return false;
-      }
-
-      if ( isCancelled() ) {
-        TDLog.e( "binary save cancelled " + mFullName );
-        // if ( ! file1.delete() ) TDLog.e("File delete error"); // no need to delete cache file
-        return false;
-      } else {
-        // TDLog.v( "save binary completed. file " + mFullName );
-        // TDLog.v( "rotate backups " + filename + " rotate " + mRotate );
-        synchronized( TDPath.mTdrLock ) { // FIXME-THREAD_SAFE
-          if (mIdentity != null && (TopoDroidApp.mData == null ||
-              !TopoDroidApp.mData.isCurrentSketchSave(mIdentity))) {
-            TDFile.getExternalTempFile(tempname1).delete();
-            return false;
-          }
-          // The legacy rename helper treats a missing source as success.
-          if (!TDFile.getExternalTempFile(tempname1).isFile()) return false;
-          if (mRotate > 0) TDPath.rotateBackups(filename,mRotate);
-          String filename1 = TDPath.getTdrFileWithExt(mFullName);
-          File original = TDFile.getTopoDroidFile(filename1);
-          boolean hadOriginal = original.exists();
-          if (hadOriginal && !TDFile.renameTopoDroidFile(filename1,filename1+TDPath.BCK_SUFFIX)) return false;
-          if (!TDFile.renameExternalTempFile(tempname1,filename1)) {
-            if (hadOriginal) TDFile.renameTopoDroidFile(filename1+TDPath.BCK_SUFFIX,filename1);
-            return false;
-          }
-        }
-        return true;
-      }
+      return true;
       // TDLog.v( "save plot file task bkgr done");
     }
   }

@@ -5,6 +5,8 @@ import io.requery.android.database.sqlite.SQLiteDatabase;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.topodroid.TDX.qa.TestTier;
 import com.topodroid.qa.TestFeatures;
+import com.topodroid.store.ProjectStore;
+import com.topodroid.store.SketchImport;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +29,7 @@ public class ProjectDumpInstrumentedTest {
   @Before public void initialize() { fixtures = new ProjectDumpFixtures(); }
 
   @Test public void versionOneProjectMigratesWithGoldenIntact() throws Exception {
-    fixtures.importAsset("Kitchen"); // Supplies the drawing, media and note files for the fixture.
+    fixtures.importFileProject("Kitchen"); // Supplies the drawing, media and note files for the fixture.
     File project = new File(TDPath.getSurveyDir("Kitchen"), "project.sqlite");
     TopoDroidApp.mData.closeDatabase();
     assertTrue(QaFixtureRule.owns(project));
@@ -43,7 +45,7 @@ public class ProjectDumpInstrumentedTest {
       projectId = c.getBlob(0);
     }
     try (com.topodroid.store.ProjectStore migrated = com.topodroid.store.ProjectStore.open(project)) {
-      assertEquals(2, migrated.db().getVersion());
+      assertEquals(com.topodroid.store.Migrations.VERSION, migrated.db().getVersion());
       assertEquals(0, migrated.revision());
       try (Cursor c = migrated.db().rawQuery("SELECT uuid,name,(SELECT value FROM meta WHERE key='project_uuid'),"
           + "(SELECT value FROM meta WHERE key='lamport'),(SELECT value FROM meta WHERE key='local_seq')"
@@ -77,6 +79,127 @@ public class ProjectDumpInstrumentedTest {
     return first;
   }
 
+  @Test public void versionTwoProjectMigratesWithoutImportingDrawings() throws Exception {
+    fixtures.importFileProject("Kitchen");
+    File project = new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME);
+    TopoDroidApp.mData.closeDatabase();
+    assertTrue(QaFixtureRule.owns(project));
+    try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v2.sqlite");
+         OutputStream out = new FileOutputStream(project)) {
+      ProjectDumpFixtures.copy(in, out);
+    }
+    try (SQLiteDatabase old = ProjectStore.openReader(project)) { assertEquals(2, old.getVersion()); }
+    try (ProjectStore store = ProjectStore.open(project);
+         Cursor c = store.db().rawQuery("SELECT (SELECT count(*) FROM sketch_item),"
+             + "(SELECT count(*) FROM sketch_import),(SELECT count(*) FROM meta WHERE key='sketch_authority')", null)) {
+      assertEquals(3, store.db().getVersion());
+      assertTrue(c.moveToFirst());
+      assertEquals(0, c.getInt(0)); assertEquals(0, c.getInt(1)); assertEquals(0, c.getInt(2));
+    }
+    assertTrue(SQLiteDatabase.deleteDatabase(new File(project.getParentFile().getParentFile(), "catalog.sqlite")));
+    fixtures.open();
+    assertEquals(golden("Kitchen"), ProjectDump.dump(TopoDroidApp.mData.getSurveyIdFromName("Kitchen")));
+  }
+
+  private void compareImportedSketches(long sid, String survey, String goldenName) throws Exception {
+    assertEquals(golden(goldenName), ProjectDump.dump(sid));
+    File project = new File(TDPath.getSurveyDir(survey), ProjectStore.FILE_NAME);
+    assertTrue(QaFixtureRule.owns(project));
+    try (ProjectStore store = ProjectStore.open(project)) {
+      for (PlotInfo plot : TopoDroidApp.mData.selectAllPlots(sid)) {
+        File drawing = SketchManagementService.drawingFile(survey, plot.name);
+        SketchImport.importPlot(store, plot.id, drawing);
+        long revision = store.revision();
+        SketchImport.importPlot(store, plot.id, drawing);
+        assertEquals("Retrying " + plot.name, revision, store.revision());
+      }
+      assertEquals(golden(goldenName), ProjectDump.dump(sid, new RowItemSource(store.db())));
+      com.topodroid.store.SketchCutover.run(store,new File(project.getParentFile(),"tdr"),survey,() -> {},null);
+      long before = store.revision();
+      long seq = localSequence(store);
+      for (PlotInfo plot : TopoDroidApp.mData.selectAllPlots(sid)) {
+        int mode = com.topodroid.types.PlotType.isPlan(plot.type) ? DrawingSurface.DRAWING_PLAN :
+            com.topodroid.types.PlotType.isProfile(plot.type) ? DrawingSurface.DRAWING_PROFILE : DrawingSurface.DRAWING_SECTION;
+        DrawingCommandManager manager = new DrawingCommandManager(mode,survey+"-"+plot.name);
+        manager.openSketch(store,plot.id,survey);
+        SketchSerializationInstrumentedTest.render(manager);
+        manager.saveSketchRows(store);
+        manager.closeSketch();
+      }
+      assertEquals(before,store.revision());
+      assertEquals(seq,localSequence(store));
+      assertEquals(golden(goldenName), ProjectDump.dump(sid));
+    }
+  }
+
+  private static long localSequence(ProjectStore store) {
+    try (Cursor c = store.db().rawQuery("SELECT value FROM meta WHERE key='local_seq'",null)) {
+      assertTrue(c.moveToFirst());
+      return c.getLong(0);
+    }
+  }
+
+  @Test public void emptyHistoricalDrawingKeepsItsCodecAndChangedSourceIsRefused() throws Exception {
+    long sid = fixtures.importFileProject("Kitchen");
+    PlotInfo plot = TopoDroidApp.mData.getPlotInfo(sid, "mainp");
+    File file = SketchManagementService.drawingFile("Kitchen", plot.name);
+    com.topodroid.store.TdrCodec.Drawing drawing = com.topodroid.store.TdrCodec.split(LegacySketchJournalFixture.read(file));
+    drawing.items.clear();
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    com.topodroid.store.TdrCodec.write(bytes, drawing, 604027, null);
+    try (ProjectStore store = ProjectStore.open(new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME))) {
+      SketchImport.importPlot(store, plot.id, file.getName(), bytes.toByteArray());
+      SketchItemSource.Drawing restored = new RowItemSource(store.db()).read("Kitchen", plot.name);
+      assertEquals(604027, restored.version);
+      assertTrue(restored.items.isEmpty());
+      long revision = store.revision();
+      try {
+        SketchImport.importPlot(store, plot.id, file);
+        fail("Changed drawing was accepted");
+      } catch (com.topodroid.store.StoreException expected) {
+        assertTrue(expected.getCause().getMessage().contains(file.getName()));
+      }
+      assertEquals(revision, store.revision());
+      assertEquals(604027, new RowItemSource(store.db()).read("Kitchen", plot.name).version);
+    }
+  }
+
+  @Test public void importedRowsMatchFileAndGoldenForArchiveAndLegacyProjects() throws Exception {
+    for (String survey : Arrays.asList("Kitchen", "Demo"))
+      compareImportedSketches(fixtures.importFileProject(survey), survey, survey);
+    File legacy = fixtures.switchFolder("legacy");
+    ProjectDumpFixtures.unpack(legacy, ProjectDumpFixtures.asset("fixtures/legacy-workdir-v60.zip"));
+    fixtures.open();
+    for (String survey : Arrays.asList("Kitchen", "Demo"))
+      compareImportedSketches(TopoDroidApp.mData.getSurveyIdFromName(survey), survey, "legacy-" + survey);
+  }
+
+  @Test public void failedReceiptRollsBackAllPlotItemsAndTheirCounters() throws Exception {
+    long sid = fixtures.importFileProject("Kitchen");
+    PlotInfo plot = TopoDroidApp.mData.getPlotInfo(sid, "mainp");
+    File file = SketchManagementService.drawingFile("Kitchen", plot.name);
+    try (ProjectStore store = ProjectStore.open(new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME))) {
+      long revision = store.revision();
+      store.db().execSQL("CREATE TEMP TRIGGER reject_receipt BEFORE INSERT ON sketch_import"
+          + " BEGIN SELECT RAISE(ABORT,'injected receipt failure'); END");
+      try {
+        SketchImport.importPlot(store, plot.id, file);
+        fail("Injected receipt failure was ignored");
+      } catch (com.topodroid.store.StoreException expected) {
+        assertTrue(expected.getMessage(), expected.getMessage().contains("injected receipt failure"));
+      }
+      assertEquals(revision, store.revision());
+      try (Cursor c = store.db().rawQuery("SELECT (SELECT count(*) FROM sketch_item),"
+          + "(SELECT count(*) FROM sketch_import),(SELECT value FROM meta WHERE key='local_seq')", null)) {
+        assertTrue(c.moveToFirst());
+        assertEquals(0, c.getLong(0)); assertEquals(0, c.getLong(1)); assertEquals(0, c.getLong(2));
+      }
+      store.db().execSQL("DROP TRIGGER reject_receipt");
+      SketchImport.importPlot(store, plot.id, file);
+      assertTrue(store.revision() > revision);
+    }
+  }
+
   private static String golden(String name) throws IOException {
     try (InputStream input = ProjectDumpFixtures.asset("goldens/project-dump/" + name + ".txt")) {
       ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -92,7 +215,7 @@ public class ProjectDumpInstrumentedTest {
     assertEquals(golden("Demo"),dumpTwice(demo));
     assertEquals(golden("Kitchen"),dumpTwice(kitchen));
     File note = new File(TDPath.getSurveyNoteFile("Kitchen"));
-    assertEquals(ProjectDumpFixtures.NOTE,new String(SketchFileJournal.read(note),StandardCharsets.UTF_8));
+    assertEquals(ProjectDumpFixtures.NOTE,new String(LegacySketchJournalFixture.read(note),StandardCharsets.UTF_8));
   }
 
   @Test public void legacyFolderMatchesBothGoldensAtStoredPrecision() throws Exception {
@@ -114,34 +237,41 @@ public class ProjectDumpInstrumentedTest {
     File legacy = new File(root,"distox14.sqlite");
     File prepared = new File(root,"fixture-preparation.sqlite");
     assertTrue(legacy.renameTo(prepared));
-    byte[] before = {1,2,3}, after = {4,5,6};
-    List<File> originals = new ArrayList<>(), targets = new ArrayList<>(), journals = new ArrayList<>();
+    File demo = new File(root,"Demo/tdr/Demo-Demop.tdr");
+    File kitchen = new File(root,"Kitchen/tdr/Kitchen-mainp.tdr");
+    byte[] correctDemo = LegacySketchJournalFixture.read(demo);
+    byte[] correctKitchen = LegacySketchJournalFixture.read(kitchen);
+    List<File> journals = new ArrayList<>();
     try (SQLiteDatabase db = SQLiteDatabase.openDatabase(prepared.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
       for (String name : Arrays.asList("Demo","Kitchen")) {
         long sid;
         try (Cursor c = db.rawQuery("SELECT id FROM surveys WHERE name=?",new String[]{name})) { assertTrue(c.moveToFirst()); sid=c.getLong(0); }
         File survey = new File(root,name);
-        File journalDir=new File(survey,".sketch-edit-"+sid), from=new File(survey,"tdr/before.tdr"), to=new File(survey,"tdr/after.tdr");
-        ProjectDumpFixtures.write(from,before);
-        SketchFileJournal journal=new SketchFileJournal(journalDir);
-        journal.stage(from,to,after);
+        File journalDir = new File(survey,".sketch-edit-"+sid);
+        boolean committed = name.equals("Demo");
+        File drawing = committed ? demo : kitchen;
+        if (committed) ProjectDumpFixtures.write(drawing,correctKitchen);
+        LegacySketchJournalFixture journal = new LegacySketchJournalFixture(journalDir);
+        journal.stage(drawing,drawing,correctDemo);
         journal.seal();
         journal.apply(null);
         String key=SketchManagementService.commitKey(sid);
         db.delete("configs","key=?",new String[]{key});
         db.execSQL("INSERT INTO configs (key,value) VALUES (?,?)",new Object[]{key,name.equals("Demo") ? journal.token : "older-token"});
-        originals.add(from); targets.add(to); journals.add(journalDir);
+        journals.add(journalDir);
       }
     }
     assertTrue(prepared.renameTo(legacy));
-    byte[] frozen=SketchFileJournal.read(legacy);
+    byte[] frozen=LegacySketchJournalFixture.read(legacy);
     fixtures.open();
     assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
-    assertArrayEquals(frozen,SketchFileJournal.read(legacy));
-    assertFalse(originals.get(0).exists());
-    assertArrayEquals(after,SketchFileJournal.read(targets.get(0)));
-    assertArrayEquals(before,SketchFileJournal.read(originals.get(1)));
-    assertFalse(targets.get(1).exists());
+    assertArrayEquals(frozen,LegacySketchJournalFixture.read(legacy));
+    for (String name : Arrays.asList("Demo","Kitchen")) {
+      assertTrue(fixtures.activate(name) > 0);
+      assertEquals(golden("legacy-"+name),ProjectDump.dump(TopoDroidApp.mData.getSurveyId(name)));
+    }
+    assertArrayEquals(correctDemo,LegacySketchJournalFixture.read(demo));
+    assertArrayEquals(correctKitchen,LegacySketchJournalFixture.read(kitchen));
     for (File journal : journals) assertFalse(journal.exists());
   }
 
@@ -156,18 +286,31 @@ public class ProjectDumpInstrumentedTest {
   @Test public void appRenameKeepsDrawingsNoteAndViewerInTheRenamedProject() throws Exception {
     File root=fixtures.switchFolder("native-rename");
     fixtures.open();
-    long sid=fixtures.importAsset("Kitchen");
+    long sid=fixtures.importFileProject("Kitchen");
     File previous=new File(root,"Kitchen"), renamed=new File(root,"Renamed");
     File[] drawings=new File(previous,"tdr").listFiles((dir,file) -> file.startsWith("Kitchen-") && file.endsWith(".tdr"));
     assertNotNull(drawings);
     assertTrue(drawings.length > 0);
-    byte[] note=SketchFileJournal.read(new File(previous,"note/Kitchen.txt"));
+    assertEquals(sid,fixtures.activate("Kitchen"));
+    Map<String,byte[]> originals = new HashMap<>();
+    for (File drawing : drawings) originals.put(drawing.getName(),LegacySketchJournalFixture.read(drawing));
+    byte[] note=LegacySketchJournalFixture.read(new File(previous,"note/Kitchen.txt"));
     assertTrue(fixtures.app.renameCurrentSurvey(sid,"Renamed"));
     assertFalse(previous.exists());
     assertEquals(sid,TopoDroidApp.mData.getSurveyId("Renamed"));
-    assertArrayEquals(note,SketchFileJournal.read(new File(renamed,"note/Renamed.txt")));
+    assertArrayEquals(note,LegacySketchJournalFixture.read(new File(renamed,"note/Renamed.txt")));
     for (File drawing : drawings) {
-      assertTrue(drawing.getName(),new File(renamed,"tdr/Renamed-"+drawing.getName().substring("Kitchen-".length())).isFile());
+      assertArrayEquals(originals.get(drawing.getName()),LegacySketchJournalFixture.read(new File(new File(renamed,"tdr"),drawing.getName())));
+      String newName = "Renamed-"+drawing.getName().substring("Kitchen-".length());
+      File path = new File(new File(renamed,"tdr"),newName);
+      assertFalse(path.exists());
+      try (InputStream rows = ProjectDrawings.open(path.getPath())) {
+        assertNotNull(newName,rows);
+        ByteArrayOutputStream exported = new ByteArrayOutputStream();
+        ProjectDumpFixtures.copy(rows,exported);
+        assertEquals(com.topodroid.store.TdrCodec.split(originals.get(drawing.getName())).items.size(),
+            com.topodroid.store.TdrCodec.split(exported.toByteArray()).items.size());
+      }
     }
     try (com.topodroid.c3db.DataHelper viewer = new com.topodroid.c3db.DataHelper(new File(renamed,"project.sqlite"))) {
       assertEquals(sid,viewer.getSurveyInfo("Renamed").id);
@@ -223,7 +366,7 @@ public class ProjectDumpInstrumentedTest {
   @Test @TestTier(TestTier.Tier.DIAGNOSTIC)
   public void measureFixtureSketchLoadAndSave() throws Exception {
     for (String name : Arrays.asList("Demo","Kitchen")) {
-      long sid = fixtures.importAsset(name);
+      long sid = fixtures.importFileProject(name);
       for (PlotInfo plot : TopoDroidApp.mData.selectAllPlots(sid)) {
         File file = SketchManagementService.drawingFile(name,plot.name);
         if (!file.exists()) continue;
@@ -243,10 +386,10 @@ public class ProjectDumpInstrumentedTest {
         assertTrue(DrawingIO.doLoadDataStream(view[0],file.getPath(),0,0,new SymbolsPalette(),null,false,plot.name));
         long loaded = System.nanoTime();
         DrawingCommandManager manager = view[0].getManager(plot.type);
-        SavePlotFileTask save = new SavePlotFileTask(fixtures.app,fixtures.app,null,null,null,null,manager,plot,
-            fullName,plot.type,(int)plot.azimuth,0,PlotSave.HANDLER,1,false);
         long saveStart = System.nanoTime();
-        assertTrue(save.doInBackground());
+        ByteArrayOutputStream exported = new ByteArrayOutputStream();
+        manager.exportDataStream((int)plot.type,new DataOutputStream(exported),plot,fullName,(int)plot.azimuth,0);
+        assertEquals(count,com.topodroid.store.TdrCodec.split(exported.toByteArray()).items.size());
         long saved = System.nanoTime();
         assertEquals(count,new TdrFileItemSource().read(name,plot.name).items.size());
         android.os.Bundle result = new android.os.Bundle();
@@ -255,6 +398,120 @@ public class ProjectDumpInstrumentedTest {
         InstrumentationRegistry.getInstrumentation().sendStatus(0,result);
       }
     }
+    measureLargestRowFixture();
+  }
+
+  private void measureLargestRowFixture() throws Exception {
+    fixtures.switchFolder("row-benchmark");
+    fixtures.open();
+    long sid = fixtures.importAsset("Demo");
+    File directory = new File(TDPath.getSurveyDir("Demo"));
+    assertTrue(QaFixtureRule.owns(directory));
+    File project = new File(directory, ProjectStore.FILE_NAME);
+    PlotInfo plot = TopoDroidApp.mData.getPlotInfo(sid, "Demop");
+    try (ProjectStore store = ProjectStore.open(project)) {
+      com.topodroid.store.SketchCutover.run(store, new File(directory, "tdr"), "Demo", () -> {}, null);
+    }
+    long start = System.nanoTime();
+    try (ProjectStore store = ProjectStore.open(project)) {
+      long opened = System.nanoTime();
+      DrawingCommandManager manager = new DrawingCommandManager(DrawingSurface.DRAWING_PLAN, "Demo-Demop");
+      manager.loadSketchRows(store, plot.id, "Demo");
+      long loaded = System.nanoTime();
+      long revision = store.revision();
+      StringBuilder samples = new StringBuilder();
+      for (int i = 0; i < 5; i++) {
+        long before = System.nanoTime();
+        int count = manager.captureSketch().size();
+        long elapsed = System.nanoTime() - before;
+        assertEquals(417, count);
+        if (i != 0) samples.append(',');
+        samples.append(String.format(Locale.US, "%.3f", elapsed / 1e6));
+      }
+      manager.saveSketchRows(store);
+      assertEquals(revision, store.revision());
+      android.os.Bundle result = new android.os.Bundle();
+      result.putString("stream", String.format(Locale.US,
+          "PROJECT_ROW_TIMING Demo-Demop items=417 open_ms=%.3f load_ms=%.3f capture_ms=%s\n",
+          (opened-start)/1e6, (loaded-opened)/1e6, samples));
+      InstrumentationRegistry.getInstrumentation().sendStatus(0, result);
+      measureSnapshot(store,directory);
+      measureDurability(store,manager,plot.id);
+    }
+    measureKitchenRows();
+  }
+
+  private void measureKitchenRows() throws Exception {
+    long sid = fixtures.importAsset("Kitchen");
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
+      for (PlotInfo plot : TopoDroidApp.mData.selectAllPlots(sid)) {
+        if (!ProjectDrawings.hasDrawing(project.store,plot.id)) continue;
+        int mode = com.topodroid.types.PlotType.isPlan(plot.type) ? DrawingSurface.DRAWING_PLAN :
+            com.topodroid.types.PlotType.isProfile(plot.type) ? DrawingSurface.DRAWING_PROFILE : DrawingSurface.DRAWING_SECTION;
+        long start = System.nanoTime();
+        DrawingCommandManager manager = new DrawingCommandManager(mode,"Kitchen-"+plot.name);
+        manager.loadSketchRows(project.store,plot.id,"Kitchen");
+        long elapsed = System.nanoTime() - start;
+        android.os.Bundle result = new android.os.Bundle();
+        result.putString("stream",String.format(Locale.US,"PROJECT_ROW_LOAD Kitchen-%s load_ms=%.3f\n",plot.name,elapsed/1e6));
+        InstrumentationRegistry.getInstrumentation().sendStatus(0,result);
+      }
+    }
+  }
+
+  private static void measureDurability(ProjectStore store,DrawingCommandManager manager,long plot) throws Exception {
+    java.util.List<DrawingLinePath> strokes = new ArrayList<>();
+    java.util.List<Long> edits = new ArrayList<>();
+    java.util.List<Long> durable = new ArrayList<>();
+    com.topodroid.store.SketchSaveQueue.Session session = store.sketchSaves().open(plot,() -> {
+      manager.saveSketchRows(store);
+      long now = System.nanoTime();
+      synchronized (strokes) {
+        for (int i = durable.size(); i < strokes.size() && strokes.get(i).itemId() != 0; i++) durable.add(now);
+      }
+    });
+    long start = System.nanoTime();
+    do {
+      DrawingLinePath stroke = new DrawingLinePath(BrushManager.getLineWallIndex(),0);
+      int y = strokes.size();
+      stroke.addStartPoint(0,y); stroke.addPoint(20,y);
+      synchronized (strokes) {
+        strokes.add(stroke); edits.add(System.nanoTime());
+        manager.addCommand(stroke); session.changed();
+      }
+      android.os.SystemClock.sleep(80);
+    } while (System.nanoTime()-start < 10_000_000_000L);
+    session.flush();
+    assertEquals(strokes.size(),durable.size());
+    long max = 0;
+    StringBuilder delays = new StringBuilder();
+    for (int i=0; i<edits.size(); i++) {
+      long delay = durable.get(i)-edits.get(i);
+      max = Math.max(max,delay);
+      delays.append(i==0?"":",").append(delay/1_000_000);
+    }
+    android.os.Bundle result = new android.os.Bundle();
+    result.putString("stream","SKETCH_DURABILITY strokes="+durable.size()+" max_ms="+max/1e6+" per_stroke_ms="+delays+"\\n");
+    InstrumentationRegistry.getInstrumentation().sendStatus(0,result);
+    assertTrue("Worst pen-up to durable commit: "+max/1e6+" ms",max<1_000_000_000L);
+    session.close();
+  }
+
+  private static void measureSnapshot(ProjectStore store,File directory) throws IOException {
+    if (!QaFixtureRule.owns(directory)) throw new IOException("Expected isolated QA project");
+    store.db().execSQL("CREATE TABLE benchmark_payload(data BLOB)");
+    store.db().execSQL("INSERT INTO benchmark_payload VALUES(zeroblob(20971520))");
+    File file = new File(directory,"timed-snapshot.sqlite");
+    long start = System.nanoTime();
+    store.db().execSQL("VACUUM INTO ?",new Object[]{file.getPath()});
+    long elapsed = System.nanoTime()-start;
+    try (SQLiteDatabase copy = ProjectStore.openReader(file);
+         Cursor c=copy.rawQuery("SELECT length(data) FROM benchmark_payload",null)) {
+      assertTrue(c.moveToFirst()); assertEquals(20*1024*1024,c.getLong(0));
+    }
+    android.os.Bundle result = new android.os.Bundle();
+    result.putString("stream","SKETCH_SNAPSHOT bytes="+file.length()+" ms="+elapsed/1e6+"\\n");
+    InstrumentationRegistry.getInstrumentation().sendStatus(0,result);
   }
 
   @Test public void changingOnlyLocalIdsLeavesTheDumpIdentical() throws Exception {
@@ -300,18 +557,26 @@ public class ProjectDumpInstrumentedTest {
       assertTrue(new File(folder,id+"p.wav").renameTo(new File(folder,(id+offsets.get("audios"))+"p.wav")));
     }
     List<PlotInfo> plots = TopoDroidApp.mData.selectAllPlots(sid);
-    for (PlotInfo plot : plots) {
-      File file = SketchManagementService.drawingFile("Kitchen",plot.name);
-      if (!file.exists()) continue;
-      byte[] bytes = SketchFileJournal.read(file);
-      ByteBuffer record = ByteBuffer.wrap(bytes);
-      SketchDrawingRewrite.scan(bytes,(kind,scrap,start,end,media) -> {
-        if (media >= 0) record.putInt(media,record.getInt(media) + offsets.get(kind == 'Y' ? "photos" : "audios"));
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
+      project.store.write(tx -> {
+        try (Cursor c = tx.db().rawQuery("SELECT id,plot_id,codec,scrap,data FROM sketch_item ORDER BY id",null)) {
+          while (c.moveToNext()) {
+            android.content.ContentValues values = new android.content.ContentValues();
+            byte[] bytes = c.getBlob(4);
+            com.topodroid.store.TdrCodec.Item item = new com.topodroid.store.TdrCodec.Item(c.getInt(2),c.getInt(3),bytes);
+            if (item.mediaIdOffset >= 0) {
+              ByteBuffer record = ByteBuffer.wrap(bytes);
+              int ref = record.getInt(item.mediaIdOffset);
+              record.putInt(item.mediaIdOffset,ref + offsets.get(item.kind == 'Y' ? "photos" : "audios"));
+              values.put("data",bytes);
+            }
+            values.put("plot_id",c.getLong(1)+offsets.get("plots"));
+            tx.update("sketch_item",c.getLong(0),values);
+          }
+        }
+        tx.db().execSQL("UPDATE sketch_import SET plot_id=plot_id+?",new Object[]{offsets.get("plots")});
+        return null;
       });
-      if (com.topodroid.types.PlotType.isMultilegSection(plot.type,plot.view)) {
-        bytes = SketchDrawingRewrite.rewrite(bytes,Collections.emptyMap(),0,0,rekeyLegs(plot.start,offsets.get("shots")));
-      }
-      ProjectDumpFixtures.write(file,bytes);
     }
     db.beginTransaction();
     try {

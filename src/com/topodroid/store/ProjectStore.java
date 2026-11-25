@@ -14,6 +14,7 @@ import java.io.IOException;
 public final class ProjectStore implements Closeable {
   public static final String FILE_NAME = "project.sqlite";
   private final SQLiteDatabase database;
+  private final SketchSaveQueue sketchSaves = new SketchSaveQueue();
   final SyncTables syncedTables = new SyncTables();
   private final ThreadLocal<WriteTransaction> writer = new ThreadLocal<>();
   private final ThreadLocal<SQLiteDatabase> reader = new ThreadLocal<>();
@@ -114,6 +115,8 @@ public final class ProjectStore implements Closeable {
 
   public SQLiteDatabase db() { return database; }
 
+  public SketchSaveQueue sketchSaves() { return sketchSaves; }
+
   private static void configureReader(SQLiteDatabase db) {
     db.execSQL("PRAGMA foreign_keys=ON");
     db.execSQL("PRAGMA synchronous=FULL");
@@ -195,6 +198,7 @@ public final class ProjectStore implements Closeable {
 
   @Override public void close() {
     if (!database.isOpen()) return;
+    sketchSaves.close();
     try { checkpoint(); } finally { database.close(); }
   }
 }

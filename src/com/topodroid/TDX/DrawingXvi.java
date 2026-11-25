@@ -491,7 +491,8 @@ class DrawingXvi
     // TDLog.Log( TDLog.LOG_IO, "trd to xvi. scrap file " + scrapfile );
     // TDLog.v( "trd to xvi. scrap file " + scrapfile + " shift " + dx + " " + dy + " offset " + xoff + " " + yoff );
     try {
-      FileInputStream fis = TDFile.getFileInputStream( TDPath.getTdrFile( scrapfile ) );
+      java.io.InputStream fis = com.topodroid.TDX.ProjectDrawings.open( TDPath.getTdrFile( scrapfile ) );
+      if (fis == null) return;
       BufferedInputStream bfis = new BufferedInputStream( fis );
       DataInputStream dis = new DataInputStream( bfis );
       int version = DrawingIO.skipTdrHeader( dis );

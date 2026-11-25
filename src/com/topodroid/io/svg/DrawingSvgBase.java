@@ -544,7 +544,8 @@ public class DrawingSvgBase
       // TDLog.Log( TDLog.LOG_IO, "trd to svg. scrap file " + scrapfile );
       StringWriter sw = new StringWriter();
       PrintWriter pw = new PrintWriter(sw);
-      FileInputStream fis = TDFile.getFileInputStream( TDPath.getTdrFile( scrapfile ) );
+      java.io.InputStream fis = com.topodroid.TDX.ProjectDrawings.open( TDPath.getTdrFile( scrapfile ) );
+      if (fis == null) return;
       BufferedInputStream b_fis = new BufferedInputStream( fis );
       DataInputStream dis = new DataInputStream( b_fis );
       int version = DrawingIO.skipTdrHeader( dis );

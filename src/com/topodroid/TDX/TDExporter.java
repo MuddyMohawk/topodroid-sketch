@@ -1477,7 +1477,7 @@ public class TDExporter
     for ( PlotInfo plt : plots ) {
       String subdir = TDInstance.survey + "/tdr"; // plot files
       String plotname =  info.name + "-" + plt.name;
-      if (  TDFile.hasMSfile( subdir, plotname + ".tdr" ) ) {
+      if (  ProjectDrawings.hasDrawing(info.name,plt.id) ) {
         pw.format("%s input \"%s.th2\"\n", with_comment, plotname );
       }
     } 
@@ -1487,7 +1487,7 @@ public class TDExporter
         int scrap_nr = plt.maxscrap;
         String subdir = TDInstance.survey + "/tdr"; // plot files
         String plotname =  info.name + "-" + plt.name;
-        if ( TDFile.hasMSfile( subdir, plotname + ".tdr" ) ) {
+        if ( ProjectDrawings.hasDrawing(info.name,plt.id) ) {
           if ( plt.type == PlotType.PLOT_PROJECTED ){
             pw.format("%s map m%s -projection [%s %d]\n", with_comment, plt.name, PlotType.projName( plt.type ) , (int) plt.azimuth);
           } else {

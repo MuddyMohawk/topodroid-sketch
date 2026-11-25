@@ -34,6 +34,9 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import com.topodroid.store.TdrCodec;
 import java.io.StringWriter;
 import java.io.PrintWriter;
 // import java.nio.channels.FileChannel;
@@ -87,7 +90,6 @@ public class DrawingIO
   //   //                      + " 7: " + BrushManager.mOrientation[7] );
 
   //   // TDLog.v( "drawing I/O load therion " + filename );
-  //   synchronized( TDPath.mTdrLock ) // FIXME-THREAD_SAFE
   //   {
   //     try {
   //       TDLog.Log( TDLog.LOG_IO, "load plot from Therion file " + filename );
@@ -706,7 +708,7 @@ public class DrawingIO
     // }
     // TDLog.v( "drawing I/O load stream " + filename );
     try {
-      DataInputStream dis = TDFile.getTopoDroidFileInputStream( filename );
+      DataInputStream dis = ProjectDrawings.open( filename );
       if ( dis == null ) return false;
       return doLoadDataInputStream( surface, dis, dx, dy, survey_name, filename, localPalette, bbox, complete, plotName );
     } catch (IOException e ) {
@@ -726,7 +728,7 @@ public class DrawingIO
 				   boolean complete,
 				   String plotName )
   {
-    synchronized ( TDPath.mTdrLock ) { // FIXME-THREAD_SAFE
+    {
       try {
         int version = 0;
         boolean in_scrap = false;
@@ -792,35 +794,8 @@ public class DrawingIO
             case 'N':
               scrap_index = dis.readInt();
               break;
-            case 'P':
-	      // FIXME SECTION_RENAME
-              path = DrawingPointPath.loadDataStream( version, dis, dx, dy /*, missingSymbols */ );
-              if ( path != null ) path = ((DrawingPointPath)path).fixScrap( survey_name );
-              break;
-            case 'T':
-              path = DrawingLabelPath.loadDataStream( version, dis, dx, dy );
-              break;
-            case 'Y':
-              path = DrawingPhotoPath.loadDataStream( version, dis, dx, dy );
-              break;
-            case 'Z':
-              path = DrawingAudioPath.loadDataStream( version, dis, dx, dy );
-              break;
-            // case 'W':
-            //   path = DrawingSensorPath.loadDataStream( version, dis, dx, dy );
-            //   break;
-            case 'L':
-              path = DrawingLinePath.loadDataStream( version, dis, dx, dy /*, missingSymbols */ );
-              // TDLog.v("add path ... " + ((DrawingLinePath)path).mFirst.mX + " " + ((DrawingLinePath)path).mFirst.mY );
-              break;
-            case 'A':
-              path = DrawingAreaPath.loadDataStream( version, dis, dx, dy /*, missingSymbols */ );
-              break;
-            case 'J':
-              path = DrawingSpecialPath.loadDataStream( version, dis, dx, dy );
-              break;
-            case 'U':
-              path = DrawingStationUser.loadDataStream( version, dis ); // consume DrawingStationUser data
+            case 'P': case 'T': case 'Y': case 'Z': case 'L': case 'A': case 'J': case 'U':
+              path = decodeTdrItem(what, version, dis, dx, dy, survey_name);
               break;
             case 'X':
               path = DrawingStationName.loadDataStream( version, dis ); // consume DrawingStationName data
@@ -879,6 +854,42 @@ public class DrawingIO
     return true;
   }
 
+  static byte[] encodeCurrentItem(TdrCodec.Item item) throws IOException {
+    return encodeItem(decodeItem(item, 0, 0, null), -1);
+  }
+
+  static DrawingPath decodeItem(TdrCodec.Item item, float dx, float dy, String survey) throws IOException {
+    try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(item.data))) {
+      DrawingPath path = decodeTdrItem(in.readUnsignedByte(), item.codec, in, dx, dy, survey);
+      if (path == null || in.read() != -1) throw new IOException("Cannot decode drawing item " + item.kind);
+      return path;
+    }
+  }
+
+  static byte[] encodeItem(DrawingPath path, int scrap) throws IOException {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (DataOutputStream out = new DataOutputStream(bytes)) { path.toDataStream(out, scrap); }
+    if (bytes.size() == 0) throw new IOException("Drawing item produced no record");
+    return bytes.toByteArray();
+  }
+
+  /** Decode one drawing item after its kind byte, using the codec stored with the item. */
+  static DrawingPath decodeTdrItem(int kind, int version, DataInputStream in, float dx, float dy, String survey) {
+    switch (kind) {
+      case 'P':
+        DrawingPointPath point = DrawingPointPath.loadDataStream(version, in, dx, dy);
+        return point == null ? null : point.fixScrap(survey);
+      case 'T': return DrawingLabelPath.loadDataStream(version, in, dx, dy);
+      case 'Y': return DrawingPhotoPath.loadDataStream(version, in, dx, dy);
+      case 'Z': return DrawingAudioPath.loadDataStream(version, in, dx, dy);
+      case 'L': return DrawingLinePath.loadDataStream(version, in, dx, dy);
+      case 'A': return DrawingAreaPath.loadDataStream(version, in, dx, dy);
+      case 'J': return DrawingSpecialPath.loadDataStream(version, in, dx, dy);
+      case 'U': return DrawingStationUser.loadDataStream(version, in);
+      default: throw new IllegalArgumentException("Unknown drawing item " + kind);
+    }
+  }
+
   /** load the outline of a xection scrap
    * @param surface    drawing surface
    * @param filename   xsection filename
@@ -897,13 +908,13 @@ public class DrawingIO
 
     // TDLog.Log( TDLog.LOG_IO, "load outline tdr file " + filename );
     // TLog.v("drawing I/O load outline stream " + filename + " name " + ((name == null)? "null" : name) );
-    synchronized( TDPath.mTdrLock ) { // FIXME-THREAD_SAFE
+    {
       try {
         // File file = TDFile.getTopoDroidFile( filename );
         // FileInputStream fis = new FileInputStream( file );
         // BufferedInputStream bfis = new BufferedInputStream( fis );
         // DataInputStream dis = new DataInputStream( bfis );
-        DataInputStream dis = TDFile.getTopoDroidFileInputStream( filename );
+        DataInputStream dis = ProjectDrawings.open( filename );
         if ( dis == null ) return;
         boolean todo = true;
         while ( todo ) {
@@ -1011,223 +1022,9 @@ public class DrawingIO
     }
   }
 
-  /** change the scrap name into a tdr file
-   * @param old_name   existing tdr file (deleted at the end) - full pathname
-   * @param new_name   new tdr file (created) - full pathname
-   * @param scrap_name new scrap name
-   * @return true if successful
-   */
-  static boolean changeTdrFile( String old_name, String new_name, String scrap_name )
-  {
-    File old_file = TDFile.getTopoDroidFile( old_name );
-    if ( ! old_file.exists() ) return false;
-    File new_file = TDFile.getTopoDroidFile( new_name );
-    if ( new_file.exists() ) { 
-      TDLog.e("tdr file change: " + old_name + " to existing " + new_name );
-      return false;
-    }
-    byte[] buffer = new byte[4096];
-    int n;
-    try {
-      FileInputStream  fis = new FileInputStream(  old_file );
-      FileOutputStream fos = new FileOutputStream( new_file );
-      DataInputStream  dis = new DataInputStream(  fis );
-      DataOutputStream dos = new DataOutputStream( fos );
-      int what = dis.read(); // 'V'
-      if ( what != 'V' ) return false;
-      int version = dis.readInt();
-      dos.write( 'V' );
-      dos.writeInt( version );
-      what = dis.read(); // 'S'
-      if ( what != 'S' ) return false;
-      dis.readUTF();
-      dos.write( 'S' );
-      dos.writeUTF( scrap_name );
-      while ( ( n = dis.read( buffer ) ) > 0 ) {
-        dos.write( buffer, 0, n );
-      }
-      dos.flush();
-      // dos.close(); // does nothing
-      // dis.close(); // does nothing
-      fis.close();
-      fos.close();
-      old_file.delete();
-    } catch ( FileNotFoundException e ) {
-      e.printStackTrace();
-      return false;
-    } catch ( IOException e ) {
-      e.printStackTrace();
-      return false;
-    }
-    return true;
-  }
 
-  /** change a tdr file: drop a media point
-   * @param old_name   existing tdr file (deleted at the end) - full pathname
-   * @param media_type media type
-   * @param media_id   media ID
-   * @return true if successful
-   */
-  static boolean changeTdrFileDropMedia( String old_name, int media_type, long media_id )
-  {
-    File old_file = TDFile.getTopoDroidFile( old_name );
-    if ( ! old_file.exists() ) return false;
-    File new_file = TDFile.getTopoDroidFile( old_name + "_x" ); // FIXME use tmpfile
-    if ( new_file.exists() ) { 
-      TDLog.e("tdr file " + old_name + " - drop media " + media_type + " id " + media_id );
-      return false;
-    }
-    byte[] buffer = new byte[4096];
-    int n, i, j;
-    float f, dx=0, dy=0;
-    String s;
-    DrawingPath path;
-    try {
-      FileInputStream  fis = new FileInputStream(  old_file );
-      DataInputStream  dis = new DataInputStream(  fis );
-      int what = dis.read();
-      if ( what != 'V' ) {
-        TDLog.e("ERROR missing version code ");
-        fis.close();
-        return false;
-      }
-      FileOutputStream fos = new FileOutputStream( new_file );
-      DataOutputStream dos = new DataOutputStream( fos );
-      dos.write( 'V' );
-      int version = dis.readInt(); dos.writeInt( version );
-      boolean todo = true;
-      while ( todo ) {
-        what = dis.read();
-        // TDLog.v( "Read " + what );
-        switch ( what ) {
-          case 'I': // plot info: bounding box
-          {
-            dos.write( 'I' );
-            f = dis.readFloat(); dos.writeFloat( f );
-            f = dis.readFloat(); dos.writeFloat( f );
-            f = dis.readFloat(); dos.writeFloat( f );
-            f = dis.readFloat(); dos.writeFloat( f );
-            i = dis.readInt();   dos.writeInt( i );
-            if ( i == 1 ) {
-              f = dis.readFloat(); dos.writeFloat( f );
-              f = dis.readFloat(); dos.writeFloat( f );
-              f = dis.readFloat(); dos.writeFloat( f );
-              f = dis.readFloat(); dos.writeFloat( f );
-            }
-                // TDLog.Log(TDLog.LOG_PLOT, "TDR bbox " + xmin + "-" + xmax + " " + ymin + "-" + ymax );
-          }
-          break;
-          case 'S': // SCRAP
-            {
-              dos.write( 'S' );
-              s = dis.readUTF(); dos.writeUTF( s );
-              i = dis.readInt(); dos.writeInt( i );
-              if ( i == PlotType.PLOT_PROJECTED ) {
-                j = dis.readInt(); dos.writeInt( j );
-                // OBLIQUE if ( version > 602029 ) dis.readInt();
-              }
-              // read palettes
-              s = dis.readUTF(); dos.writeUTF( s );
-              s = dis.readUTF(); dos.writeUTF( s );
-              s = dis.readUTF(); dos.writeUTF( s );
-              // in_scrap = true; // not used
-            }
-            break;
-          case 'N':
-            dos.write( 'N' );
-            /* scrap_index = */ i = dis.readInt(); dos.writeInt( i );
-            break;
-          case 'P':
-            DrawingPointPath point = DrawingPointPath.loadDataStream( version, dis, dx, dy /*, null */ );
-            point.toDataStream( dos, -1 ); // -1: use point scrap
-            break;
-          case 'T':
-            DrawingLabelPath label = DrawingLabelPath.loadDataStream( version, dis, dx, dy );
-            label.toDataStream( dos, -1 ); // -1: use label scrap
-            break;
-          case 'L':
-            DrawingLinePath line = DrawingLinePath.loadDataStream( version, dis, dx, dy /*, null */ );
-            line.toDataStream( dos, -1 ); // -1:  use line scrap
-            break;
-          case 'A':
-            DrawingAreaPath area = DrawingAreaPath.loadDataStream( version, dis, dx, dy /*, null */ );
-            area.toDataStream( dos, -1 ); // -1: use area scrap
-            break;
-          case 'J':
-            DrawingSpecialPath special = DrawingSpecialPath.loadDataStream( version, dis, dx, dy );
-            special.toDataStream( dos, -1 ); // -1: use special mScrap
-            break;
-          case 'U':
-            DrawingStationUser user = DrawingStationUser.loadDataStream( version, dis ); // consume DrawingStationName data
-            user.toDataStream( dos, -1 ); // -1L use station-user scrap
-            break;
-          case 'X':
-            DrawingStationName name = DrawingStationName.loadDataStream( version, dis ); // consume DrawingStationName data
-            name.toDataStream( dos, -1 ); // -1: use station-name scrap
-            break;
-          case 'Y':
-            DrawingPhotoPath photo = DrawingPhotoPath.loadDataStream( version, dis, dx, dy );
-            if ( media_type == MediaInfo.MEDIA_PHOTO ) {
-              if ( media_id == photo.mId ) {
-                todo = false;
-              } else {
-                photo.toDataStream( dos, -1 ); // -1: use photo mScra
-              }
-            }
-            break;
-          case 'Z':
-            DrawingAudioPath audio = DrawingAudioPath.loadDataStream( version, dis, dx, dy );
-            if ( media_type == MediaInfo.MEDIA_AUDIO ) {
-              if ( media_id == audio.mId ) {
-                todo = false;
-              } else {
-                audio.toDataStream( dos, -1 ); // -1: use audio mScrap
-              }
-            }
-            break;
-          // case 'W':
-          //   DrawingSensorPath sensor = DrawingSensorPath.loadDataStream( version, dis, dx, dy );
-          //   if ( media_type == MediaInfo.MEDIA_SENSOR ) {
-          //     if ( media_id == sensor.mId ) {
-          //       todo = false;
-          //     } else {
-          //       sensor.toDataStream( dos, -1 ); -1: use sensor mScrap
-          //     }
-          //   }
-          //   break;
 
-          // case 'G':
-          //   DrawingFixedName.loadDataStream( version, dis ); // consume DrawingFixedName data
-          //   break;
-          case 'F':
-          case 'E':
-          default:
-            todo = false;
-            // TDLog.e( "ERROR " + filename + " bad input (3) " + (int)what );
-            break;
-        } 
-      }
-      while ( ( n = dis.read( buffer ) ) > 0 ) {
-        dos.write( buffer, 0, n );
-      }
-      dos.flush();
-      // dos.close(); // does nothing
-      // dis.close(); // does nothing
-      fis.close();
-      fos.close();
-      if ( ! new_file.renameTo( old_file ) ) {
-        TDLog.e("ERROR file rename " + old_name );
-        return false;
-      }
-    } catch ( FileNotFoundException e ) {
-      e.printStackTrace();
-      return false;
-    } catch ( IOException e ) {
-      e.printStackTrace();
-      return false;
-    }
-    return true;
-  }
+
 
   /** used by ParserPocketTopo
    * @param type    plot type
@@ -1595,12 +1392,12 @@ public class DrawingIO
   static ArrayList< DrawingPath > loadDataStreamPaths( String filename, String survey_name, float dx, float dy )
   {
     ArrayList< DrawingPath > paths = new ArrayList<>();
-    synchronized ( TDPath.mTdrLock ) {
+    {
       try {
         int version = 0;
         boolean in_scrap = false;
         int scrap_index = 0;
-        DataInputStream dis = TDFile.getTopoDroidFileInputStream( filename );
+        DataInputStream dis = ProjectDrawings.open( filename );
         if ( dis == null ) return paths;
         boolean todo = true;
         while ( todo ) {
@@ -1638,30 +1435,9 @@ public class DrawingIO
             case 'N':
               scrap_index = dis.readInt();
               break;
-            case 'P':
-              path = DrawingPointPath.loadDataStream( version, dis, dx, dy );
-              if ( path != null ) path = ((DrawingPointPath)path).fixScrap( survey_name );
-              break;
-            case 'T':
-              path = DrawingLabelPath.loadDataStream( version, dis, dx, dy );
-              break;
-            case 'Y':
-              path = DrawingPhotoPath.loadDataStream( version, dis, dx, dy );
-              break;
-            case 'Z':
-              path = DrawingAudioPath.loadDataStream( version, dis, dx, dy );
-              break;
-            case 'L':
-              path = DrawingLinePath.loadDataStream( version, dis, dx, dy );
-              break;
-            case 'A':
-              path = DrawingAreaPath.loadDataStream( version, dis, dx, dy );
-              break;
-            case 'J':
-              path = DrawingSpecialPath.loadDataStream( version, dis, dx, dy );
-              break;
-            case 'U':
-              DrawingStationUser.loadDataStream( version, dis );
+            case 'P': case 'T': case 'Y': case 'Z': case 'L': case 'A': case 'J': case 'U':
+              path = decodeTdrItem(what, version, dis, dx, dy, survey_name);
+              if (what == 'U') path = null; // Placed overlays omit user stations.
               break;
             case 'X':
               DrawingStationName.loadDataStream( version, dis );
@@ -1681,7 +1457,7 @@ public class DrawingIO
             paths.add( path );
           }
         }
-        dis.close();
+        if (dis != null) dis.close();
       } catch ( IOException e ) {
         TDLog.e( "load section paths failed " + e.getMessage() );
       }
@@ -1875,7 +1651,7 @@ public class DrawingIO
         for ( XSectionScrap xsection : xsections ) { // write xsection scraps
           // File file = TDFile.getTopoDroidFile( TDPath.getTdrFileWithExt( xsection.name ) );
           try { // 20230213
-            DataInputStream dis = TDFile.getTopoDroidFileInputStream( TDPath.getTdrFileWithExt( xsection.name ) );
+            DataInputStream dis = ProjectDrawings.open( TDPath.getTdrFileWithExt( xsection.name ) );
             if ( dis != null ) {
               dataStreamToTherion(dis, out, null, null, false, true, xsection.x, xsection.y, xsection.name );
               dis.close();
@@ -2055,11 +1831,11 @@ public class DrawingIO
     for ( XSectionScrap xsection : xsections ) { // write xsection scraps
       // File file = TDFile.getTopoDroidFile( TDPath.getTdrFileWithExt( xsection.name ) );
       try { // 20230213
-        DataInputStream dis = TDFile.getTopoDroidFileInputStream( TDPath.getTdrFileWithExt( xsection.name ) );
+        DataInputStream dis = ProjectDrawings.open( TDPath.getTdrFileWithExt( xsection.name ) );
         if ( dis != null ) {
           dataStreamToTherion( dis, out, null, null, false, true, xsection.x, xsection.y, xsection.name );
         }
-        dis.close();
+        if (dis != null) dis.close();
       } catch ( IOException e ) { 
         e.printStackTrace();
       }
@@ -2185,7 +1961,6 @@ public class DrawingIO
     // String areas  = "";
     String th_str;
 
-    // synchronized( TDPath.mTdrLock ) // FIXME-THREAD_SAFE
     {
       // try {
         // TDLog.Log( TDLog.LOG_IO, "tdr to Therion. file " + file.getPath() );
@@ -2354,7 +2129,7 @@ public class DrawingIO
   static private void doExportAnyCsxXSection( PrintWriter pw, String filename, String survey, String cave, String branch, /* String session, */ String bind /*, int format */ )
   {
     String subdir = survey + "/tdr";
-    if ( ! TDFile.hasMSfile( subdir, filename ) ) return;
+
     int version = 0;
     // boolean in_scrap = false;
     // int scrap_index = 0;
@@ -2365,11 +2140,11 @@ public class DrawingIO
 
     ArrayList< DrawingPath > paths = new ArrayList<>();
 
-    // synchronized( TDPath.mTdrLock ) // FIXME-THREAD_SAFE
     {
       try {
         // TDLog.v( "export cSurvey. survey " + survey + " X-section file " + filename );
-        DataInputStream dis = new DataInputStream( TDFile.getMSinput( subdir, filename, "application/octet-stream" ) );
+        DataInputStream dis = ProjectDrawings.open(new File(new File(TDPath.getSurveyDir(survey),"tdr"),filename).getPath());
+        if (dis == null) return;
         boolean todo = true;
         while ( todo ) {
           int what = dis.read();
@@ -2819,216 +2594,6 @@ public class DrawingIO
     return true;
   }
   
-  /** remap at-station xsections in the tdr file
-   * @param filename   file path
-   * @param name_map   station names mapping
-   * @param prefix     xsection name prefix ( survey-xs- or survey-xh- )
-   * @return true if success
-   */
-  static boolean doRemapStationXSections( String filename, List<StationMap> name_map, String prefix )
-  {
-    int todo = 1;
-    synchronized ( TDPath.mTdrLock ) { // FIXME-THREAD_SAFE
-      String filename_tmp = filename + ".tmp";
-      try {
-        DataInputStream dis = TDFile.getTopoDroidFileInputStream( filename );
-        if ( dis == null ) return false;
-        DataOutputStream dos = TDFile.getTopoDroidFileOutputStream( filename_tmp );
-        int version = 0;
-        int scrap_index = 0;
-        DrawingPath path; // = null;
-        // FileInputStream fis = TDFile.getFileInputStream( filename );
-        // BufferedInputStream bfis = new BufferedInputStream( fis );
-        // DataInputStream dis = new DataInputStream( bfis );
 
-        while ( todo > 0 ) {
-          int what = dis.read();
-          // TDLog.v( " read " + what );
-          path = null;
-          switch ( what ) {
-            case 'V':
-              version = dis.readInt();
-              dos.write('V');
-              dos.writeInt( version );
-              break;
-            case 'I': // plot info: bounding box
-              dos.write('I');
-              {
-                dos.writeFloat( dis.readFloat() );
-                dos.writeFloat( dis.readFloat() );
-                dos.writeFloat( dis.readFloat() );
-                dos.writeFloat( dis.readFloat() );
-                int k = dis.readInt();
-                dos.writeInt( k );
-                if ( k  == 1 ) {
-                  dos.writeFloat( dis.readFloat() );
-                  dos.writeFloat( dis.readFloat() );
-                  dos.writeFloat( dis.readFloat() );
-                  dos.writeFloat( dis.readFloat() );
-                }
-              }
-              break;
-            case 'S': // SCRAP
-              dos.write('S');
-              {
-                dos.writeUTF( dis.readUTF() );
-                int type = dis.readInt();
-                dos.writeInt( type ); // WRITE
-                if ( type == PlotType.PLOT_PROJECTED ) {
-                  dos.writeInt( dis.readInt() );
-                  // OBLIQUE if ( version > 602029 ) /* oblique */ dis.readInt();
-                }
-                // read palettes
-                dos.writeUTF( dis.readUTF() );
-                dos.writeUTF( dis.readUTF() );
-                dos.writeUTF( dis.readUTF() );
-              }
-              break;
-            case 'N':
-              dos.write('N');
-              scrap_index = dis.readInt();
-              dos.writeInt( scrap_index );
-              break;
-            case 'P':
-              path = DrawingPointPath.loadDataStream( version, dis, 0, 0 /*, missingSymbols */ );
-              if ( path != null ) {
-                DrawingPointPath point_path = (DrawingPointPath)path;
-                if ( BrushManager.isPointSection( point_path.mPointType ) ) {
-                  String scrap = point_path.getOption( TDString.OPTION_SCRAP );
-                  if ( scrap != null && scrap.startsWith( prefix ) ) {
-                    String station = scrap.substring( prefix.length() );
-                    if ( station.length() > 0 ) {
-                      for ( StationMap sm : name_map ) if ( sm.mFrom.equals( station ) ) {
-                        point_path.setOptions( TDString.OPTION_SCRAP + " " + prefix + sm.mTo );
-                        break;
-                      }
-                    }
-                  }
-                }
-                point_path.toDataStream( dos, scrap_index );
-              } else { 
-                TDLog.v("null point");
-                todo = -1;
-              }
-              break;
-            case 'T':
-              path = DrawingLabelPath.loadDataStream( version, dis, 0, 0 );
-              if ( path != null ) {
-                ((DrawingLabelPath)path).toDataStream( dos, scrap_index );
-              } else { 
-                TDLog.v("null label");
-                todo = -1;
-              }
-              break;
-            case 'Y':
-              path = DrawingPhotoPath.loadDataStream( version, dis, 0, 0 );
-              if ( path != null ) {
-                ((DrawingPhotoPath)path).toDataStream( dos, scrap_index );
-              } else { 
-                TDLog.v("null photo");
-                todo = -1;
-              }
-              break;
-            case 'Z':
-              path = DrawingAudioPath.loadDataStream( version, dis, 0, 0 );
-              if ( path != null ) {
-                ((DrawingAudioPath)path).toDataStream( dos, scrap_index );
-              } else { 
-                TDLog.v("null audio");
-                todo = -1;
-              }
-              break;
-            // case 'W':
-            //   path = DrawingSensorPath.loadDataStream( version, dis, 0, 0 );
-            //   if ( path != null ) {
-            //     path.toDataStream( dos, scrap_index );
-            //   } else { 
-            //     todo = -1;
-            //   }
-            //   break;
-            case 'L':
-              path = DrawingLinePath.loadDataStream( version, dis, 0, 0 /*, missingSymbols */ );
-              if ( path != null ) {
-                ((DrawingLinePath)path).toDataStream( dos, scrap_index );
-              } else { 
-                TDLog.v("null line");
-                todo = -1;
-              }
-              break;
-            case 'A':
-              path = DrawingAreaPath.loadDataStream( version, dis, 0, 0 /*, missingSymbols */ );
-              if ( path != null ) {
-                ((DrawingAreaPath)path).toDataStream( dos, scrap_index );
-              } else { 
-                TDLog.v("null area");
-                todo = -1;
-              }
-              break;
-            case 'J':
-              path = DrawingSpecialPath.loadDataStream( version, dis, 0, 0 );
-              if ( path != null ) {
-                ((DrawingSpecialPath)path).toDataStream( dos, scrap_index );
-              } else { 
-                TDLog.v("null special");
-                todo = -1;
-              }
-              break;
-            case 'U':
-              path = DrawingStationUser.loadDataStream( version, dis ); // consume DrawingStationUser data
-              if ( path != null ) {
-                ((DrawingStationUser)path).toDataStream( dos, scrap_index );
-              } else { 
-                TDLog.v("null user station");
-                todo = -1;
-              }
-              break;
-            case 'X':
-              path = DrawingStationName.loadDataStream( version, dis ); // consume DrawingStationName data
-              if ( path != null ) {
-                ((DrawingStationName)path).toDataStream( dos, scrap_index );
-              } else { 
-                TDLog.v("null station name");
-                todo = -1;
-              }
-              break;
-            // case 'G':
-            //   path = DrawingFixedName.loadDataStream( version, dis ); // consume DrawingFixedName data
-            //   if ( path != null ) {
-            //     path.toDataStream( dos, scrap_index );
-            //   } else { 
-            //     todo = -1;
-            //   }
-            //   break;
-            case 'F': // do not continue parsing stations
-            case 'E':
-              dos.write( (byte)what );
-              todo = 0;
-              break;
-            default:
-              dos.write( (byte)what );
-              todo = 0;
-              if ( filename != null ) {
-                TDLog.e( "ERROR " + filename + " bad input (1) " + what );
-              } else {
-                TDLog.e( "ERROR bad input (1) " + what );
-              }
-              break;
-          } 
-        }
-        dis.close();
-        dos.close();
-        if ( todo == 0 ) { // MOVE FILE
-          TDFile.moveFile( filename_tmp, filename );
-        }
-      } catch ( FileNotFoundException e ) {
-        // this is OK
-      } catch ( IOException e ) {
-        e.printStackTrace();
-      }
-      // TDLog.v( "read: " + sb.toString() );
-    }
-    // FIXME-MISSING return (missingSymbols == null ) || missingSymbols.isOK();
-    return todo == 0;
-  }
 
 }

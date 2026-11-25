@@ -189,11 +189,13 @@ public final class ProjectRegistry implements Closeable {
 
   /** Hold a project while a caller uses its handle, including nested transactions. */
   public static final class Connection implements Closeable {
-    public static final Connection EMPTY = new Connection(null,0,null);
+    public static final Connection EMPTY = new Connection(null,0,null,null);
     public final SQLiteDatabase database;
+    public final ProjectStore store;
     private ProjectRegistry owner;
     private final long sid;
-    private Connection(ProjectRegistry owner,long sid,SQLiteDatabase database) {
+    private Connection(ProjectRegistry owner,long sid,SQLiteDatabase database,ProjectStore store) {
+      this.store=store;
       this.owner=owner; this.sid=sid; this.database=database;
     }
     @Override public synchronized void close() {
@@ -208,7 +210,7 @@ public final class ProjectRegistry implements Closeable {
     if (database == null) return Connection.EMPTY;
     Integer count = users.get(sid);
     users.put(sid,count == null ? 1 : count+1);
-    return new Connection(this,sid,database);
+    return new Connection(this,sid,database,open.get(sid));
   }
 
   private synchronized void release(long sid) {
@@ -262,6 +264,7 @@ public final class ProjectRegistry implements Closeable {
     try {
       if (stage.exists() && !SQLiteDatabase.deleteDatabase(stage)) throw new IOException("Cannot remove interrupted creation");
       store = ProjectStore.create(stage,appVersion,null);
+      store.db().execSQL("INSERT INTO meta(key,value) VALUES ('sketch_authority','rows')");
       store.db().execSQL("INSERT INTO surveys (id,name,day,comment,datamode) VALUES (?,?,'','',?)",
           new Object[]{sid,name,dataMode});
       creating.put(sid,file);
@@ -305,10 +308,11 @@ public final class ProjectRegistry implements Closeable {
 
   public synchronized void closeProject(long sid) {
     if (users.containsKey(sid)) throw new IllegalStateException("Survey is still in use");
-    ProjectStore store = open.remove(sid);
+    ProjectStore store = open.get(sid);
+    if (store != null) store.close();
+    open.remove(sid);
     pendingCheckpoints.remove(sid);
     closeWhenIdle.remove(sid);
-    if (store != null) store.close();
   }
 
   public synchronized boolean rename(long sid, String name) {

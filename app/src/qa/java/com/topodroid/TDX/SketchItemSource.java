@@ -6,11 +6,16 @@ import java.util.List;
 /** Byte representation of a plot, independent of the store that supplied its items. */
 interface SketchItemSource {
   final class Item {
-    final int scrap;
+    final int scrap, codec;
     final byte[] bytes;
     final int mediaIdOffset;
 
     Item(int scrap, byte[] bytes, int mediaIdOffset) {
+      this(scrap,bytes,mediaIdOffset,0);
+    }
+
+    Item(int scrap, byte[] bytes, int mediaIdOffset, int codec) {
+      this.codec = codec;
       this.scrap = scrap;
       this.bytes = bytes;
       this.mediaIdOffset = mediaIdOffset;

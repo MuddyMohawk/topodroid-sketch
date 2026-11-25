@@ -943,30 +943,9 @@ public class SurveyWindow extends Activity
 
     DrawingSurface.clearManagersCache();
 
-    List< String > xs_names   = mApp_mData.getSurveyPlotNames( TDInstance.sid, PlotType.PLOT_X_SECTION );
-    // TDLog.v("xs XSection " + xs_names.size() );
-    if ( ! xs_names.isEmpty() ) {
-      String prefix = TDInstance.survey + "-xs-";
-      List< String > plan_names = mApp_mData.getSurveyPlotNames( TDInstance.sid, PlotType.PLOT_PLAN ); 
-      for ( String plan : plan_names ) {
-        String filename = TDPath.getSurveyPlotTdrFile( TDInstance.survey, plan );
-        DrawingIO.doRemapStationXSections( filename, name_map, prefix );
-      }
-    }
-    List< String > xh_names   = mApp_mData.getSurveyPlotNames( TDInstance.sid, PlotType.PLOT_XH_SECTION );
-    // TDLog.v("xh XSection " + xh_names.size() );
-    if ( ! xh_names.isEmpty() ) {
-      String prefix = TDInstance.survey + "-xh-";
-      List< String > ext_names  = mApp_mData.getSurveyPlotNames( TDInstance.sid, PlotType.PLOT_EXTENDED ); 
-      for ( String ext : ext_names ) {
-        String filename = TDPath.getSurveyPlotTdrFile( TDInstance.survey, ext );
-        DrawingIO.doRemapStationXSections( filename, name_map, prefix );
-      }
-      List< String > proj_names = mApp_mData.getSurveyPlotNames( TDInstance.sid, PlotType.PLOT_PROJECTED ); 
-      for ( String proj : proj_names ) {
-        String filename = TDPath.getSurveyPlotTdrFile( TDInstance.survey, proj );
-        DrawingIO.doRemapStationXSections( filename, name_map, prefix );
-      }
+    java.util.Map<String,String> references = new java.util.HashMap<>();
+    for (StationMap map : name_map) for (String stem : new String[]{"-xs-","-xh-"}) {
+      references.put(TDInstance.survey+stem+map.mFrom,TDInstance.survey+stem+map.mTo);
     }
 
     ArrayList< StationMap > tmp_map1 = new ArrayList< StationMap >();
@@ -994,11 +973,19 @@ public class SurveyWindow extends Activity
       sm.mTo = tmp_name;
     }
     // TDLog.v("Remap station names. First pass");
-    mApp_mData.remapStationNames( TDInstance.sid, tmp_map1 );
-    for ( StationMap sm : tmp_map1 ) TDPath.renameStationXSectionFiles( TDInstance.survey, sm.mFrom, sm.mTo );
-    // TDLog.v("Remap station names. Second pass");
-    mApp_mData.remapStationNames( TDInstance.sid, tmp_map2 );
-    for ( StationMap sm : tmp_map2 ) TDPath.renameStationXSectionFiles( TDInstance.survey, sm.mFrom, sm.mTo );
+    try (com.topodroid.store.ProjectRegistry.Connection project=mApp_mData.db(TDInstance.sid)) {
+      project.store.sketchSaves().flush();
+      project.store.write(tx -> {
+        for (PlotInfo plot : mApp_mData.selectAllPlots(TDInstance.sid)) ProjectDrawings.patch(tx,plot.id,references,0,0);
+        for (List<StationMap> pass : java.util.Arrays.asList(tmp_map1,tmp_map2)) {
+          mApp_mData.remapStationNames(TDInstance.sid,pass);
+          for (StationMap sm : pass) for (String stem : new String[]{"xs-","xh-"}) {
+            tx.db().execSQL("UPDATE plots SET name=? WHERE name=?",new Object[]{stem+sm.mTo,stem+sm.mFrom});
+          }
+        }
+        return null;
+      });
+    } catch (RuntimeException e) { TDToast.makeBad(e.getMessage()); }
 
   }
 

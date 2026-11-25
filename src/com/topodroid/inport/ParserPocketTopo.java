@@ -188,21 +188,8 @@ class ParserPocketTopo extends ImportParser
 
       int over_scale = ptfile.getOverview().scale();
 
-      PTDrawing outline = ptfile.getOutline();
-      String scrap_name1 = mName + "-1p";
-      // String filename1 = TDPath.getTh2File( mName + "-1p.th2" );
-      String filename1 = TDPath.getTdrFileWithExt( tdr_dir, scrap_name1 );
-      // TDLog.v( "PT parser scrap p: " + filename1 );
-      writeDrawing( filename1, scrap_name1, outline, PlotType.PLOT_PLAN, over_scale );
-
-      PTDrawing sideview = ptfile.getSideview();
-      String scrap_name2 = mName + "-1s";
-      // String filename2 = TDPath.getTh2File( mName + "-1s.th2" );
-      String filename2 = TDPath.getTdrFileWithExt( tdr_dir, scrap_name2 );
-      // TDLog.v( "PT parser scrap s: " + filename2 );
-      writeDrawing( filename2, scrap_name2, sideview, PlotType.PLOT_EXTENDED, over_scale );
-      // TDLog.v( "display " + TopoDroidApp.mDisplayWidth + " " + TopoDroidApp.mDisplayHeight ); 
-
+      plan = encodeDrawing(mName+"-1p",ptfile.getOutline(),PlotType.PLOT_PLAN,over_scale);
+      profile = encodeDrawing(mName+"-1s",ptfile.getSideview(),PlotType.PLOT_EXTENDED,over_scale);
     } else {
       TDLog.e( "PT null StartFrom");
       // throw new ParserException();
@@ -211,17 +198,19 @@ class ParserPocketTopo extends ImportParser
 
   /** return true if successful
    */
-  private boolean writeDrawing( String filename, String scrap_name, PTDrawing drawing, long type, int over_scale )
+  byte[] plan, profile;
+
+  private byte[] encodeDrawing( String scrap_name, PTDrawing drawing, long type, int over_scale )
                   throws ParserException
   {
-    if ( drawing == null ) return false;
+    if ( drawing == null ) return null;
     float xoff = DrawingUtil.CENTER_X; // * 5;
     float yoff = DrawingUtil.CENTER_Y; // * 5;
 
     int elem_count = drawing.elementNumber();
     // TDLog.v( "PT drawing elements " + elem_count );
 
-    TDPath.checkPath( filename );
+    java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
     // File file = new File( filename );
     boolean ret = false;
     // synchronized( TDPath.mTherionLock ) // FIXME-THREAD_SAFE
@@ -325,7 +314,7 @@ class ParserPocketTopo extends ImportParser
         // FileOutputStream fos = new FileOutputStream( file );
         // BufferedOutputStream b_fos = new BufferedOutputStream( fos );
         // DataOutputStream dos = new DataOutputStream( b_fos );
-        DataOutputStream dos = TDFile.getTopoDroidFileOutputStream( filename );
+        DataOutputStream dos = new DataOutputStream(bytes);
 	DrawingIO.exportDataStream( (int)type, dos, null, scrap_name, 0, 0, bbox, paths, 0 ); // proj_dir = 0, oblique = 0, scrap = 0
         dos.close();
         // fos.close();
@@ -334,11 +323,11 @@ class ParserPocketTopo extends ImportParser
       } catch ( IOException e ) {
         TDLog.e( mName + " scraps IO error " + e );
         // if ( ! file.delete() ) TDLog.e("file delete error");
-        TDFile.deleteFile( filename );
+
         throw new ParserException();
       }
     }
-    return ret; // always true
+    return ret ? bytes.toByteArray() : null;
   }
 
 

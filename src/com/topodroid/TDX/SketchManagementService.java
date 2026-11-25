@@ -10,9 +10,9 @@ import org.json.*;
 /** Shared management boundary for UI, legacy recovery and archive metadata. */
 final class SketchManagementService {
   static final String ARCHIVE_ENTRY = "sketch_order.json";
+  private static final Object editLock = new Object();
   final DataHelper data;
   final long sid;
-  SketchFileJournal.Hook fileHook; // deterministic failure injection at the file/DB boundary
   SketchManagementService(DataHelper data, long sid) { this.data = data; this.sid = sid; }
   static String orderKey(long sid) { return "sketch_order:"+sid; }
   static String recentKey(long sid) { return "sketch_recent:"+sid; }
@@ -35,25 +35,17 @@ final class SketchManagementService {
     }
     plots.sort(Comparator.comparingInt(plot -> positions.containsKey(plot.id) ? positions.get(plot.id) : Integer.MAX_VALUE));
   }
-  private File journalDirectory() throws IOException {
-    return new File(TDPath.getSurveyDir(survey().name),".sketch-edit-"+sid);
-  }
-  void recover() throws IOException {
-    synchronized (TDPath.mTdrLock) {
-      File directory = journalDirectory();
-      if (directory.exists()) new SketchFileJournal(directory).recover(data.getSketchConfig(commitKey(sid)));
-    }
+  void ensureReady() throws IOException {
+    data.prepareSketches(sid,survey().name,null);
   }
 
   void recoverInstalled(String surveyName) throws IOException {
-    synchronized (TDPath.mTdrLock) {
-      File root = new File(TDPath.getSurveyDir(surveyName));
-      // A registered copy may have been assigned a new sid while its journal still has the old name.
-      File[] pending = root.listFiles(f -> f.isDirectory() && f.getName().matches("\\.sketch-edit-[0-9]+"));
-      if (pending == null) throw new IOException("Cannot inspect pending sketch edits");
-      if (pending.length > 1) throw new IOException("Multiple pending sketch journals require review");
-      if (pending.length == 1) new SketchFileJournal(pending[0]).recover(data.getSketchConfig(commitKey(sid)));
-    }
+    File root = new File(TDPath.getSurveyDir(surveyName));
+    // A registered copy may have been assigned a new sid while its journal still has the old name.
+    File[] pending = root.listFiles(f -> f.isDirectory() && f.getName().matches("\\.sketch-edit-[0-9]+"));
+    if (pending == null) throw new IOException("Cannot inspect pending sketch edits");
+    if (pending.length > 1) throw new IOException("Multiple pending sketch journals require review");
+    if (pending.length == 1) new SketchFileJournal(pending[0]).recover(data.getSketchConfig(commitKey(sid)));
   }
   List<SketchSummary> list() {
     Set<Long> deleted = new HashSet<>();
@@ -119,8 +111,8 @@ final class SketchManagementService {
     if (matches!=null && matches.length>0) throw new IOException("Drawing files already use that name");
   }
   SketchSummary create(SketchDraft draft) throws IOException {
-    synchronized (TDPath.mTdrLock) {
-      recover(); validate(draft);
+    synchronized (editLock) {
+      ensureReady(); validate(draft);
       long id = data.writeSketch(sid, () -> {
         long p = data.insertPlot(sid,-1,draft.name+"p",PlotType.PLOT_PLAN,0,draft.origin,"",0,0,TopoDroidApp.mScaleFactor,0,0,"","",0);
         long s = data.insertPlot(sid,-1,draft.name+"s",draft.projected ? PlotType.PLOT_PROJECTED : PlotType.PLOT_EXTENDED,
@@ -134,8 +126,10 @@ final class SketchManagementService {
     }
   }
   void setDeleted(long id, boolean deleted) throws IOException {
-    synchronized (TDPath.mTdrLock) {
-      recover(); SketchSummary sketch = find(id);
+    synchronized (editLock) {
+      ensureReady();
+      try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid)) { project.store.sketchSaves().flush(); }
+      SketchSummary sketch = find(id);
       data.writeSketch(sid, () -> {
         data.updateSketchRow(sid,sketch.plan,deleted ? TDStatus.DELETED : TDStatus.NORMAL);
         data.updateSketchRow(sid,sketch.profile,deleted ? TDStatus.DELETED : TDStatus.NORMAL);
@@ -146,7 +140,7 @@ final class SketchManagementService {
     }
   }
   void reorder(List<Long> active) throws IOException {
-    synchronized (TDPath.mTdrLock) {
+    synchronized (editLock) {
       List<SketchSummary> all = list(); Set<Long> expected = new HashSet<>();
       for (SketchSummary sketch : all) if (!sketch.deleted) expected.add(sketch.id());
       if (active.size() != expected.size() || !new HashSet<>(active).equals(expected)) throw new IOException("Sketch list changed; try again");
@@ -171,8 +165,8 @@ final class SketchManagementService {
     if (sid == TDInstance.sid) TDInstance.setRecentPlot(sketch.name,type);
   }
   void edit(SketchDraft draft) throws IOException {
-    synchronized (TDPath.mTdrLock) {
-      recover(); validate(draft);
+    synchronized (editLock) {
+      ensureReady(); validate(draft);
       if (!data.isSurveyMutable(sid)) throw new IOException("Survey is read-only");
       SketchSummary sketch = find(draft.id);
       if (sketch.deleted) throw new IOException("Restore the sketch before editing");
@@ -203,40 +197,18 @@ final class SketchManagementService {
         NumStation old = num.getStation(sketch.origin());
         if (old != null) { planX=(float)(20*old.e); planY=(float)(20*old.s); profileX=(float)(20*old.h); profileY=(float)(20*old.v); }
       }
-      SketchFileJournal journal = new SketchFileJournal(journalDirectory());
-      try {
-        for (PlotInfo plot : plots) {
-          File source = drawingFile(info.name,plot.name);
-          File[] files = source.getParentFile().listFiles((dir,name) -> name.equals(source.getName()) ||
-            name.matches(java.util.regex.Pattern.quote(source.getName())+"\\.bck[0-9]*"));
-          if (files == null) {
-            if (source.getParentFile().exists()) throw new IOException("Cannot read sketch files");
-            files = new File[0]; // a never-opened pair need not have drawing files yet
-          }
-          float dx = plot.id == sketch.plan.id ? planX : plot.id == sketch.profile.id ? profileX : 0;
-          float dy = plot.id == sketch.plan.id ? planY : plot.id == sketch.profile.id ? profileY : 0;
-          String newOrigin = origin && (plot.id == sketch.plan.id || plot.id == sketch.profile.id) ? draft.origin : null;
-          for (File file : files) {
-            if (!rename && newOrigin == null) continue;
-            byte[] before = SketchFileJournal.read(file);
-            byte[] after = SketchDrawingRewrite.rewrite(before,references,dx,dy,newOrigin);
-            String newName = renamePlots.get(plot.name);
-            File target = newName == null ? file : new File(source.getParentFile(),info.name+"-"+newName+".tdr"+file.getName().substring(source.getName().length()));
-            if (!target.equals(file) || !Arrays.equals(before,after)) journal.stage(file,target,after);
-          }
-        }
-        // Legacy section photos use the section name rather than a media ID.
-        for (Map.Entry<String,String> entry : renamePlots.entrySet()) {
-          if (entry.getKey().equals(sketch.plan.name) || entry.getKey().equals(sketch.profile.name)) continue;
-          File photos=new File(TDPath.getSurveyDir(info.name),"photo");
-          for (String extension : new String[]{".jpg",".png"}) {
-            File oldPhoto=new File(photos,entry.getKey()+extension);
-            if (oldPhoto.exists()) journal.stage(oldPhoto,new File(photos,entry.getValue()+extension),SketchFileJournal.read(oldPhoto));
-          }
-        }
-        journal.seal();
+      final float px=planX, py=planY, sx=profileX, sy=profileY;
+      try (com.topodroid.store.ProjectRegistry.Connection connection = data.db(sid)) {
+        connection.store.sketchSaves().flush();
         data.writeSketch(sid, () -> {
-          journal.apply(fileHook);
+          connection.store.write(tx -> {
+            for (PlotInfo plot : plots) {
+              float dx = plot.id == sketch.plan.id ? px : plot.id == sketch.profile.id ? sx : 0;
+              float dy = plot.id == sketch.plan.id ? py : plot.id == sketch.profile.id ? sy : 0;
+              ProjectDrawings.patch(tx,plot.id,references,dx,dy);
+            }
+            return null;
+          });
           for (PlotInfo plot : plots) {
             boolean changed = false;
             if (renamePlots.containsKey(plot.name)) { plot.name = renamePlots.get(plot.name); changed = true; }
@@ -244,10 +216,9 @@ final class SketchManagementService {
             if (plot.id == sketch.plan.id || plot.id == sketch.profile.id) { plot.start = draft.origin; changed = true; }
             if (changed) data.updateSketchRow(sid,plot,-1);
           }
-          data.putSketchConfig(commitKey(sid),journal.token);
           return null;
         });
-      } finally { journal.recover(data.getSketchConfig(commitKey(sid))); }
+      }
       DrawingSurface.clearManagersCache();
       if (sid == TDInstance.sid && sketch.name.equals(TDInstance.recentPlot)) TDInstance.setRecentPlot(draft.name,TDInstance.recentPlotType);
     }

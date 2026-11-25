@@ -298,14 +298,16 @@ public class SymbolSketchPreferencesInstrumentedTest
       assertTrue( legend >= 0 );
       main( () -> window().pointSelected( bedding, false ) );
       support.tapDrawingSurfaceNormalized( 0.45, 0.50 );
-      onView( withId( R.id.button_cancel ) ).perform( click() );
+      onView( withId( R.id.button_cancel ) ).inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog()).perform( click() );
+      support.waitForDrawingWindow();
       assertEquals( 0, choice( survey, SymbolType.POINT, BeddingAttitudePointBehavior.FULL_THERION_NAME ).style );
       main( () -> window().pointSelected( legend, false ) );
       support.tapDrawingSurfaceNormalized( 0.55, 0.55 );
-      onView( withId( R.id.legend_cancel ) ).perform( click() );
+      onView( withId( R.id.legend_cancel ) ).inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog()).perform( click() );
+      support.waitForDrawingWindow();
       assertEquals( 0, choice( survey, SymbolType.POINT, TitleLegendPointBehavior.FULL_THERION_NAME ).style );
       support.tapDrawingSurfaceNormalized( 0.55, 0.55 );
-      onView( withId( R.id.legend_save ) ).perform( click() );
+      onView( withId( R.id.legend_save ) ).inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog()).perform( click() );
       assertEquals( 2, choice( survey, SymbolType.POINT, TitleLegendPointBehavior.FULL_THERION_NAME ).style );
       assertEquals( TDSetting.getActiveSketchPreset(),
         choice( survey, SymbolType.POINT, TitleLegendPointBehavior.FULL_THERION_NAME ).preset );

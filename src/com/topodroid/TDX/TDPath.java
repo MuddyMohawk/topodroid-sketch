@@ -100,7 +100,6 @@ public class TDPath
   final static Object mGridsLock     = new Object();
   // final static Object mFixedsLock    = new Object();
   // final static Object mSelectedLock  = new Object();
-  final static Object mTdrLock       = new Object(); // FIXME-THREAD_SAFE synchronize tdr file save / open
 
   // PATHS ------------------------------------------------------------
 
@@ -543,23 +542,6 @@ public class TDPath
   // @param name   (reduced) plot name
   static String getSurveyPlotTdrFile( String survey, String name ) { return APP_TDR_PATH + "/" + survey + "-" + name + ".tdr" ; }
 
-  /** @return survey plot backup filename
-   * @param survey   survey name
-   * @param name     plot name
-   */
-  static String getSurveyPlotTdrBackupFile( String survey, String name ) { return APP_TDR_PATH + "/" + survey + "-" + name + ".tdr.bck"; }
-
-  /** @return survey plot backup filename
-   * @param survey   survey name
-   * @param name     plot name
-   * @param backup   backup extension number (-1 to fall back to unnumbered backup)
-   */
-  static String getSurveyPlotTdrBackupFile( String survey, String name, int backup ) 
-  { 
-    if ( backup < 0 ) return APP_TDR_PATH + "/" + survey + "-" + name + ".tdr.bck";
-    return APP_TDR_PATH + "/" + survey + "-" + name + ".tdr.bck" + backup ; 
-  }
-
   /** return a 3D sketch file in the survey folder
    * @param survey   survey name
    * @param name     sketch name
@@ -820,77 +802,11 @@ public class TDPath
    */
   public static String getSurveyWavFilename( String survey, String id ) { return survey + "/audio/" + id + ".wav"; }
 
-  /** rotate the backups of a plot (tdr)
-   * @param filename   first backup file pathname
-   * @param rotate     last index of backup 
-   */
-  static void rotateBackups( String filename, int rotate ) // filename has suffix BCK_SUFFIX
-  {
-    if ( rotate <= 0 ) return;
-    for ( int i=rotate-1; i>0; --i ) {
-      TDFile.moveFile( filename + (i-1), filename + i );
-    }
-    TDFile.moveFile( filename, filename + "0"  );
-  }
 
-  /** rename a plot file
-   * @param old_name old (short) filename
-   * @param new_name new (short) filename
-   * @return false on error, true on ok
-   */
-  static boolean renamePlotFiles( String old_name, String new_name )
-  {
-    String old_tdr = TDPath.getTdrFile( old_name + ".tdr" );
-    String new_tdr = TDPath.getTdrFile( new_name + ".tdr" );
-    TDFile.renameFile( old_tdr, new_tdr );
-    old_tdr = old_tdr + TDPath.BCK_SUFFIX;
-    new_tdr = new_tdr + TDPath.BCK_SUFFIX;
-    File file1 = TDFile.getTopoDroidFile( old_tdr ); // DistoX-SAF
-    File file2 = TDFile.getTopoDroidFile( new_tdr );
-    if ( ! file1.exists() ) return true;
-    if ( file2.exists() ) return false;
-    if ( ! file1.renameTo( file2 ) ) {
-      TDLog.e("bck file rename failed");
-      return false;
-    }
-    for ( int i=0; ; ++i ) {
-      file1 = TDFile.getTopoDroidFile( old_tdr + i ); // DistoX-SAF
-      file2 = TDFile.getTopoDroidFile( new_tdr + i );
-      if ( ( ! file1.exists() ) /* || file2.exists() */ ) return true;
-      if ( ! file1.renameTo( file2 ) ) {
-        TDLog.e("bck" + i + " file rename failed");
-        return false;
-      }
-    }
-    // return true;
-  }
 
-  /**
-   * @param survey   survey name
-   * @param from     old station name
-   * @param to       new station name
-   * @return false on error, true on ok
-   */
-  static boolean renameStationXSectionFiles( String survey, String from, String to )
-  {
-    boolean ret = true;
-    String prefix  = APP_TDR_PATH + "/" + survey;
-    String old_name = prefix + "-xs-" + from + ".tdr";
-    if ( TDFile.hasTopoDroidFile( old_name ) ) {
-      String new_name = prefix + "-xs-" + to + ".tdr";
-      // TDLog.v("Rename " + old_name + " -> " + new_name );
-      ret &= TDFile.moveFile( old_name, new_name );
-    // } else { TDLog.v("Rename " + old_name + " does not exist" );
-    }
-    old_name = prefix + "-xh-" + from + ".tdr";
-    if ( TDFile.hasTopoDroidFile( APP_TDR_PATH, old_name ) ) {
-      String new_name = prefix + "-xh-" + to + ".tdr";
-      // TDLog.v("Rename " + old_name + " -> " + new_name );
-      ret &= TDFile.moveFile( old_name, new_name );
-    // } else { TDLog.v("Rename " + old_name + " does not exist" );
-    }
-    return ret;
-  }
+
+
+
 
   /** delete the files of a survey
    * @param survey survey name
@@ -939,36 +855,9 @@ public class TDPath
     }
   }
 
-  /** delete a plot files and its backups
-   * @param filename  plot full pathname
-   */
-  static void deletePlotFileWithBackups( String filename )
-  {
-    TDFile.deleteFile( filename );
-    String filepath = filename + TDPath.BCK_SUFFIX;
-    TDFile.deleteFile( filepath );
-    for ( int i = 0; i < NR_BACKUP; ++i ) {
-      filepath = filename + TDPath.BCK_SUFFIX + i;
-      TDFile.deleteFile( filepath );
-    }
-  }
 
-  /** delete the plot files of a survey
-   * @param survey survey name
-   * @param plots  list of survey plots
-   */
-  static void deleteSurveyPlotFiles( String survey, List< PlotInfo > plots )
-  {
-    for ( PlotInfo p : plots ) {
-      // String filename = getSurveyPlotTh2File( survey, p.name );
-      // TDFile.deleteFile( filename );
-      // deleteBackups( filename + BCK_SUFFIX );
-      String filename = getSurveyPlotTdrFile( survey, p.name );
-      TDFile.deleteFile( filename );
-      deleteBackups( filename + BCK_SUFFIX );
-      // deleteSurveyPlotExportFiles( survey, p.name )
-    }
-  }
+
+
 
   // APP_OUT_DIR
   /** @return private export file

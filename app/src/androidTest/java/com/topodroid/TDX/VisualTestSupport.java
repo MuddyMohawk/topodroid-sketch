@@ -1435,6 +1435,7 @@ final class VisualTestSupport
         applyStyle.setAccessible( true );
         applyStyle.invoke( window, point );
         surface.addDrawingPath( point );
+        window.modified();
       } catch ( Throwable t ) {
         error[0] = t;
       }
@@ -1451,6 +1452,7 @@ final class VisualTestSupport
       DrawingPointPath point = findLatestOrdinaryPointPath();
       assertNotNull( "No ordinary point path found", point );
       assertTrue( "Exact point scale was rejected", point.setExactPointScale( scale ) );
+      requireCurrentDrawingWindow().modified();
     } );
     waitForIdle();
   }
@@ -1464,6 +1466,7 @@ final class VisualTestSupport
         text, x, y, PointScale.SCALE_M, null, surface.scrapIndex(), style );
       label.setOrientation( 23.0 );
       surface.addDrawingPath( label );
+      window.modified();
     } );
     waitForIdle();
   }
@@ -2300,6 +2303,7 @@ selection.mHotItem.getHandleRole() );
         }
         line.computeUnitNormal();
         surface.addDrawingPath( line );
+        window.modified();
         surface.invalidate();
       } catch ( Throwable t ) {
         error[0] = t;

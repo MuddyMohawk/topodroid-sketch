@@ -60,10 +60,10 @@ public class ProjectStoreInstrumentedTest {
       assertEquals("Kitchen", scalar(store.db(), "SELECT name FROM surveys"));
       store.db().setVersion(com.topodroid.store.Migrations.VERSION + 1);
     }
-    byte[] saved = SketchFileJournal.read(file);
+    byte[] saved = LegacySketchJournalFixture.read(file);
     try (ProjectStore ignored = ProjectStore.open(file)) { fail("Opened a newer project"); }
     catch (IllegalStateException expected) { assertTrue(expected.getMessage().contains(Integer.toString(com.topodroid.store.Migrations.VERSION + 1))); }
-    assertArrayEquals(saved, SketchFileJournal.read(file));
+    assertArrayEquals(saved, LegacySketchJournalFixture.read(file));
   }
 
   @Test public void additionalWalConnectionUsesProjectSettings() throws Exception {
@@ -104,11 +104,11 @@ public class ProjectStoreInstrumentedTest {
       damaged.seek(0);
       damaged.write(new byte[16]);
     }
-    byte[] before=SketchFileJournal.read(file);
+    byte[] before=LegacySketchJournalFixture.read(file);
     try (ProjectStore ignored = ProjectStore.open(file)) { fail("Accepted a damaged project"); }
     catch (android.database.sqlite.SQLiteException expected) {
       assertTrue(expected.getMessage(),expected.getMessage().toLowerCase(java.util.Locale.ROOT).contains("restore"));
     }
-    assertArrayEquals(before,SketchFileJournal.read(file));
+    assertArrayEquals(before,LegacySketchJournalFixture.read(file));
   }
 }

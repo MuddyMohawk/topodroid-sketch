@@ -72,6 +72,23 @@ public class ArchiveFailureInstrumentedTest
     assertFalse( "Malformed SQL left a survey row", TopoDroidApp.mData.hasSurveyName( SURVEY ) );
   }
 
+  @Test public void failedImportPreservesPreexistingDrawingAndNote() throws Exception {
+    File drawing = SketchManagementService.drawingFile(SURVEY,"1p");
+    File note = new File(TDPath.getSurveyDir(SURVEY),"note/"+SURVEY+".txt");
+    ProjectDumpFixtures.write(drawing,new byte[]{1,2});
+    ProjectDumpFixtures.write(note,new byte[]{3,4});
+    LinkedHashMap<String,byte[]> entries = new LinkedHashMap<>();
+    entries.put("manifest",manifestBytes());
+    entries.put(drawing.getName(),new byte[]{5,6});
+    entries.put(note.getName(),new byte[]{7,8});
+    byte[] archive = zip(entries);
+    assertTrue(Archiver.getOkManifest(mApp,input(archive))>=0);
+    assertTrue(Archiver.unArchive(mApp,input(archive))<0);
+    org.junit.Assert.assertArrayEquals(new byte[]{1,2},LegacySketchJournalFixture.read(drawing));
+    org.junit.Assert.assertArrayEquals(new byte[]{3,4},LegacySketchJournalFixture.read(note));
+    assertFalse(TopoDroidApp.mData.hasSurveyName(SURVEY));
+  }
+
   @Test public void traversalEntry_isRejectedWithoutWritingSurvey() throws Exception
   {
     LinkedHashMap< String, byte[] > entries = new LinkedHashMap<>();

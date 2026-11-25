@@ -29,7 +29,20 @@ public class SketchManagementInstrumentedTest {
   private SketchSummary create(String base) throws Exception { return service.create(SketchManagementFixtures.draft(base)); }
   private File drawing(String plot) { return SketchManagementService.drawingFile(name,plot); }
   private void write(PlotInfo plot,String section) throws Exception {
-    SketchFileJournal.write(drawing(plot.name),SketchManagementFixtures.drawing(name+"-"+plot.name,plot.type,section,0,0,"A"));
+    byte[] original = SketchManagementFixtures.drawing(name+"-"+plot.name,plot.type,section,0,0,"A");
+    LegacySketchJournalFixture.write(drawing(plot.name),original);
+    try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid)) {
+      com.topodroid.store.SketchImport.importPlot(project.store,plot.id,drawing(plot.name));
+    }
+  }
+  private void assertItems(byte[] expected, PlotInfo plot) throws Exception {
+    assertNotNull(plot);
+    java.util.List<com.topodroid.store.TdrCodec.Item> items = com.topodroid.store.TdrCodec.split(expected).items;
+    try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid);
+         android.database.Cursor c = project.database.rawQuery("SELECT data FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid",new String[]{Long.toString(plot.id)})) {
+      for (com.topodroid.store.TdrCodec.Item item : items) { assertTrue(c.moveToNext()); assertArrayEquals(item.data,c.getBlob(0)); }
+      assertFalse(c.moveToNext());
+    }
   }
   private long section(String section,int type,String parent) {
     return data.insertPlot(sid,-1,section,type,0,"A","B",0,0,1,45,0,parent,"",0);
@@ -43,11 +56,12 @@ public class SketchManagementInstrumentedTest {
     SketchSummary old=service.find(plan),second=create("second");
     assertEquals(profile,old.profile.id);
     write(old.plan,name+"-shared"); write(old.profile,name+"-shared");
-    byte[] before=SketchFileJournal.read(drawing(old.plan.name));
+    byte[] before=LegacySketchJournalFixture.read(drawing(old.plan.name));
     service.reorder(Arrays.asList(second.id(),old.id())); service.opened(old.id(),PlotType.PLOT_PLAN);
     service.setDeleted(old.id(),true); assertEquals(-1,service.recent()[0]);
     assertEquals(2,data.selectAllPlots(sid,TDStatus.DELETED).size());
-    assertArrayEquals(before,SketchFileJournal.read(drawing(old.plan.name)));
+    assertItems(before,old.plan);
+    assertArrayEquals(before,LegacySketchJournalFixture.read(drawing(old.plan.name)));
     try { create("OLD"); fail("Deleted names must remain reserved case-insensitively"); } catch(IOException expected) { }
     assertEquals(4,data.selectAllPlots(sid).size());
     // A reopened database and the old recovery entry use the same pair IDs.
@@ -55,16 +69,41 @@ public class SketchManagementInstrumentedTest {
     service=new SketchManagementService(data,sid); data.undeletePlot(old.id(),sid);
     assertTrue(data.selectAllPlots(sid,TDStatus.DELETED).isEmpty());
     assertEquals(second.id(),service.list().get(0).id()); assertEquals(profile,service.find(plan).profile.id);
-    assertArrayEquals(before,SketchFileJournal.read(drawing(old.plan.name)));
+    assertArrayEquals(before,LegacySketchJournalFixture.read(drawing(old.plan.name)));
     // Roll back the first update when a transaction fails before the second view.
     try { data.writeSketch(sid,() -> { data.updateSketchRow(sid,old.plan,TDStatus.DELETED); throw new IOException("injected"); }); fail(); }
     catch(IOException expected) { }
     assertTrue(data.selectAllPlots(sid,TDStatus.DELETED).isEmpty());
     // Incomplete and file-only pairs must not produce a colliding suggestion.
     data.insertPlot(sid,-1,"1s",PlotType.PLOT_EXTENDED,0,"A","",0,0,1,0,0,"","",0);
-    SketchFileJournal.write(drawing("2p"),new byte[]{1});
+    LegacySketchJournalFixture.write(drawing("2p"),new byte[]{1});
     assertEquals("3",service.suggestedName());
   }
+  @Test public void restoringADeletedPlotPreservesEarlierErasures() throws Exception {
+    SketchSummary sketch = create("recoverable");
+    write(sketch.plan,name+"-xx0");
+    try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid)) {
+      String[] args = {Long.toString(sketch.plan.id)};
+      String rows = "SELECT id,deleted FROM sketch_item WHERE plot_id=? ORDER BY id";
+      long erased;
+      try (android.database.Cursor c = project.database.rawQuery(rows,args)) {
+        assertTrue(c.moveToFirst()); erased = c.getLong(0); assertTrue(c.moveToNext());
+      }
+      project.store.write(tx -> { tx.remove("sketch_item",erased); return null; });
+      service.setDeleted(sketch.id(),true);
+      service.setDeleted(sketch.id(),false);
+      try (android.database.Cursor c = project.database.rawQuery(rows,args)) {
+        while (c.moveToNext()) assertEquals(c.getLong(0) == erased ? 1 : 0,c.getInt(1));
+      }
+      data.dropPlot(sketch.plan.id,sid);
+      try (android.database.Cursor c = project.database.rawQuery(rows,args)) {
+        assertTrue(c.getCount()>1);
+        while (c.moveToNext()) assertEquals(1,c.getInt(1));
+      }
+      assertTrue(drawing(sketch.plan.name).isFile());
+    }
+  }
+
   @Test public void renamePreservesSectionsBackupsAndRollsBackFileFailure() throws Exception {
     SketchSummary sketch=create("old"),retained=create("retained");
     long privateId=section("xs-A-oldp",(int)PlotType.PLOT_X_SECTION,"oldp");
@@ -74,28 +113,31 @@ public class SketchManagementInstrumentedTest {
     assertTrue(SectionReferenceRepository.save(data,sid,privateId,choices));
     write(sketch.plan,name+"-xs-A-oldp"); write(sketch.profile,name+"-xs-B"); write(retained.plan,name+"-xs-A-oldp");
     PlotInfo privateSection=data.getPlotInfo(sid,privateId); write(privateSection,name+"-xs-B");
-    byte[] before=SketchFileJournal.read(drawing("oldp"));
-    File backup=new File(drawing("oldp").getPath()+".bck2"); SketchFileJournal.write(backup,before);
+    byte[] before=LegacySketchJournalFixture.read(drawing("oldp"));
+    File backup=new File(drawing("oldp").getPath()+".bck2"); LegacySketchJournalFixture.write(backup,before);
     File photos=new File(TDPath.getSurveyDir(name),"photo");
-    File photo=new File(photos,"xs-A-oldp.jpg"); SketchFileJournal.write(photo,new byte[]{1,2,3});
+    File photo=new File(photos,"xs-A-oldp.jpg"); LegacySketchJournalFixture.write(photo,new byte[]{1,2,3});
     service.setDeleted(retained.id(),true);
-    service.fileHook=index -> { throw new IOException("injected file failure"); };
+    try (com.topodroid.store.ProjectRegistry.Connection project=data.db(sid)) {
+      project.database.execSQL("CREATE TEMP TRIGGER fail_edit BEFORE UPDATE ON plots BEGIN SELECT RAISE(ABORT,'injected rename failure'); END");
     try { service.edit(edit(sketch,"new","A")); fail(); } catch(IOException expected) { }
-    service.fileHook=null;
+      project.database.execSQL("DROP TRIGGER fail_edit");
+    }
     assertNotNull(data.getPlotInfo(sid,"oldp")); assertNull(data.getPlotInfo(sid,"newp"));
-    assertArrayEquals(before,SketchFileJournal.read(drawing("oldp"))); assertFalse(drawing("newp").exists());
+    assertArrayEquals(before,LegacySketchJournalFixture.read(drawing("oldp"))); assertFalse(drawing("newp").exists());
     service.edit(edit(sketch,"new","A"));
     byte[] expected=SketchManagementFixtures.drawing(name+"-newp",1,name+"-xs-A-newp",0,0,"A");
-    assertArrayEquals(expected,SketchFileJournal.read(drawing("newp")));
-    assertArrayEquals(expected,SketchFileJournal.read(new File(drawing("newp")+".bck2")));
-    assertArrayEquals(SketchManagementFixtures.drawing(name+"-retainedp",1,name+"-xs-A-newp",0,0,"A"),SketchFileJournal.read(drawing("retainedp")));
-    assertEquals(privateId,data.getPlotInfo(sid,"xs-A-newp").id); assertTrue(drawing("xs-A-newp").exists());
+    assertItems(expected,data.getPlotInfo(sid,"newp"));
+    assertArrayEquals(before,LegacySketchJournalFixture.read(backup));
+    assertItems(SketchManagementFixtures.drawing(name+"-retainedp",1,name+"-xs-A-newp",0,0,"A"),retained.plan);
+    assertEquals(privateId,data.getPlotInfo(sid,"xs-A-newp").id);
+    assertItems(SketchManagementFixtures.drawing(name+"-xs-A-newp",privateSection.type,name+"-xs-B",0,0,"A"),privateSection);
     assertEquals("newp",data.getPlotInfo(sid,lineId).hide); assertEquals("",data.getPlotInfo(sid,sharedId).hide);
     assertNotNull(data.getValue(SectionReferenceRepository.key(sid,privateId)));
-    assertFalse(backup.exists()); assertFalse(drawing("oldp").exists());
-    assertFalse(photo.exists()); assertArrayEquals(new byte[]{1,2,3},SketchFileJournal.read(new File(photos,"xs-A-newp.jpg")));
+    assertArrayEquals(before,LegacySketchJournalFixture.read(drawing("oldp"))); assertFalse(drawing("newp").exists());
+    assertArrayEquals(new byte[]{1,2,3},LegacySketchJournalFixture.read(photo)); // External photo moves are deferred to Phase 06.
     // Reopen through the production point reader, not just a byte comparison.
-    try (DataInputStream input=new DataInputStream(new FileInputStream(drawing("newp")))) {
+    try (DataInputStream input=ProjectDrawings.open(drawing("newp").getPath())) {
       int version=DrawingIO.skipTdrHeader(input); assertEquals('N',input.read()); input.readInt();
       assertEquals('P',input.read()); DrawingPointPath ordinary=DrawingPointPath.loadDataStream(version,input,0,0);
       assertNotNull(ordinary); assertEquals(10,ordinary.cx,0); assertEquals(20,ordinary.cy,0);
@@ -113,8 +155,8 @@ public class SketchManagementInstrumentedTest {
       write(sketch.plan,name+"-xs-A"); write(sketch.profile,name+"-xs-A");
       service.edit(edit(sketch,sketch.name,"B"));
       assertEquals("B",service.find(sketch.id()).origin());
-      assertArrayEquals(SketchManagementFixtures.drawing(name+"-"+sketch.plan.name,1,name+"-xs-A",(float)(20*old.e),(float)(20*old.s),"B"),SketchFileJournal.read(drawing(sketch.plan.name)));
-      assertArrayEquals(SketchManagementFixtures.drawing(name+"-"+sketch.profile.name,type,name+"-xs-A",(float)(20*old.h),(float)(20*old.v),"B"),SketchFileJournal.read(drawing(sketch.profile.name)));
+      assertItems(SketchManagementFixtures.drawing(name+"-"+sketch.plan.name,1,name+"-xs-A",(float)(20*old.e),(float)(20*old.s),"B"),sketch.plan);
+      assertItems(SketchManagementFixtures.drawing(name+"-"+sketch.profile.name,type,name+"-xs-A",(float)(20*old.h),(float)(20*old.v),"B"),sketch.profile);
     }
   }
 }
