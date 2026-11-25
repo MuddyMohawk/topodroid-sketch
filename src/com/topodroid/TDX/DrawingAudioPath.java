@@ -103,10 +103,9 @@ public class DrawingAudioPath extends DrawingPointPath
   @Override
   void toTCsurvey( PrintWriter pw, String survey, String cave, String branch, String bind /* , DrawingUtil mDrawingUtil */ )
   { 
-    String subdir = survey + "/audio"; // "audio/" + survey;
-    String name   = mId + ".wav"; // Long.toString( mId ) + ".wav";
-    if ( TDFile.hasMSfile( subdir, name ) ) {
-      byte[] buf = TDExporter.readFileBytes( subdir, name );
+    String path = SurveyAssets.mediaPath(TopoDroidApp.mData.getSurveyId(survey),"audios","asset_id",mId);
+    if (path != null) {
+      byte[] buf = TDExporter.readFileBytes(path);
       if ( buf != null ) {
         pw.format("<item type=\"point\" name=\"audio\" cave=\"%s\" branch=\"%s\" text=\"%s\" ", cave, branch, ((mPointText == null)? "" : mPointText) );
         if ( bind != null ) pw.format(" bind=\"%s\" ", bind );
@@ -126,6 +125,11 @@ public class DrawingAudioPath extends DrawingPointPath
   @Override
   void toDataStream( DataOutputStream dos, int scrap )
   {
+    toDataStream(dos,scrap,mId);
+  }
+
+  void toDataStream(DataOutputStream dos, int scrap, long mediaId)
+  {
     try {
       dos.write( 'Z' );
       dos.writeFloat( cx );
@@ -140,7 +144,7 @@ public class DrawingAudioPath extends DrawingPointPath
         dos.writeInt( (scrap >= 0)? scrap : mScrap );
       dos.writeUTF( ( mPointText != null )? mPointText : "" ); // audio-point does not have text
       dos.writeUTF( ( mOptions != null )? mOptions : "" );
-      dos.writeInt( ((int)mId) );
+      dos.writeInt((int)mediaId);
       // TDLog.Log( TDLog.LOG_PLOT, "T " + " " + cx + " " + cy );
     } catch ( IOException e ) {
       TDLog.e( "AUDIO out error " + e.toString() );
@@ -150,7 +154,6 @@ public class DrawingAudioPath extends DrawingPointPath
   void destructor()
   {
     TopoDroidApp.mData.deleteAudioRecord( TDInstance.sid, mId );
-    TDFile.deleteFile( TDPath.getSurveyWavFile( TDInstance.survey, Long.toString( mId ) ) );
   }
 }
 

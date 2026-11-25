@@ -63,9 +63,10 @@ class AudioDialog extends MyDialog
 
   private final IAudioInserter mParent;
   private final long mAudioId;    // ??? data block ID - each block has only one audio file
-  private final String mFilepath; // pathname of audio-file - 
+  private String mFilepath;
+  private String recordingPath;
   private boolean hasFile;
-  private boolean hadNoFile;
+  private final boolean hadAudioRecord;
   private boolean canRec;
   private boolean canPlay;
   private DBlock  mBlk;  // this is used only for the presentation "name"
@@ -74,7 +75,6 @@ class AudioDialog extends MyDialog
   private long mBid;        // reference ID
   // private long mItemId; // TODO maybe
   // AudioInfo mAudio;
-  private String mAudioName;
 
   /** cstr
    * @param ctx       context
@@ -91,10 +91,11 @@ class AudioDialog extends MyDialog
     mAudioId  = audio_id;
     mReftype  = reftype;
     // mAudio = mApp.mData.getAudio( TDInstance.sid, mAudioId );
-    mAudioName = MediaInfo.getMediaName( mAudioId, (int)reftype );
-    mFilepath = TDPath.getSurveyWavFile( TDInstance.survey, mAudioName );
-    hasFile   = (TDFile.getTopoDroidFile( mFilepath )).exists();
-    hadNoFile = ! hasFile;
+    mFilepath = SurveyAssets.mediaPath(TDInstance.sid,"audios","asset_id",mAudioId);
+    hasFile   = mFilepath != null;
+    hadAudioRecord = (reftype == MediaInfo.TYPE_SHOT
+        ? TopoDroidApp.mData.getAudioAtShot(TDInstance.sid,bid)
+        : TopoDroidApp.mData.getAudioAtPlot(TDInstance.sid,audio_id,bid)) != null;
     mBlk      = blk;
     mBid      = bid;  // refrence ID
     isRecPlay = STATUS_IDLE;
@@ -133,7 +134,8 @@ class AudioDialog extends MyDialog
     mBtnPlay.setOnClickListener( this );
     mBtnDelete.setOnClickListener( this );
     mBtnConfirm.setOnClickListener( this );
-    mBtnConfirm.setText( R.string.audio_paused );
+    boolean missing = !hasFile && hadAudioRecord;
+    mBtnConfirm.setText(missing ? R.string.media_pending : R.string.audio_paused);
     mAction = ACTION_NONE;
 
     canRec  = true;
@@ -151,11 +153,7 @@ class AudioDialog extends MyDialog
   private void stopRecPlay( boolean update )
   {
     if ( isRecPlay == STATUS_RECORD ) {
-      stopRec();
-      if ( update ) {
-        // TDLog.v("insert audio record in database: sid " + TDInstance.sid + " id " + mAudioId + " ref ID " + mBid + " type " + mReftype );
-        TopoDroidApp.mData.updateAudio( TDInstance.sid, mAudioId, mBid, null, mReftype ); // null datetime
-      }
+      stopRec(update);
     } else if ( isRecPlay == STATUS_PLAY ) {
       stopPlay();
     }
@@ -258,7 +256,7 @@ class AudioDialog extends MyDialog
   public void onBackPressed()
   {
     stopRecPlay( false );
-    if ( hadNoFile && hasFile ) deleteAudio();
+    if (!hadAudioRecord && hasFile) deleteAudio();
     super.onBackPressed();
   }
 
@@ -269,7 +267,7 @@ class AudioDialog extends MyDialog
   {
     assert( isRecPlay == STATUS_IDLE );
     // TDLog.v("Audio delete in database: sid " + TDInstance.sid + " id " + mAudioId + " ref ID " + mBid + " file " + mFilepath );
-    TDFile.deleteFile( mFilepath );
+
     TopoDroidApp.mData.deleteAudioRecord( TDInstance.sid, mAudioId );
     if ( mParent != null ) mParent.deletedAudio( mAudioId );
   }
@@ -288,7 +286,8 @@ class AudioDialog extends MyDialog
       mMR.setOutputFormat(MediaRecorder.OutputFormat.THREE_GPP);
       // mMR.setAudioEncoder(MediaRecorder.OutputFormat.DEFAULT); // AMR_NB
       mMR.setAudioEncoder(MediaRecorder.AudioEncoder.DEFAULT); // AMR_NB
-      mMR.setOutputFile( mFilepath );
+      recordingPath = SurveyAssets.scratch("wav");
+      mMR.setOutputFile(recordingPath);
       mMR.prepare();
       canPlay = false;
       mBtnRec.setState( 1 );
@@ -304,27 +303,28 @@ class AudioDialog extends MyDialog
 
   /** stop recording audio
    */
-  private void stopRec()
+  private void stopRec(boolean update)
   {
-    // assert( isRecPlay == STATUS_RECORD ); // useless
     try {
       mMR.stop();
-      mMR.release();
+      if (update) {
+        mFilepath = SurveyAssets.saveAudio(TDInstance.sid,mAudioId,mBid,(int)mReftype,new java.io.File(recordingPath));
+        if (mParent != null) mParent.stopRecordAudio(mAudioId);
+      }
+    } catch (RuntimeException e) {
+      TDToast.makeBad(e.getMessage());
+    } finally {
+      if (mMR != null) mMR.release();
       mMR = null;
-      mBtnRec.setState( 0 );
-      mBtnPlay.setState( 1 );
-      mAction = ACTION_NONE;
-      mBtnConfirm.setText( R.string.audio_paused );
-      canPlay = true;
-      hasFile = true;
-      // TDLog.v("set audio time id " + mAudioId );
-      // TopoDroidApp.mData.setAudioTime( TDInstance.sid, mAudioId, TDUtil.currentDateTime() );
-      if ( mParent != null ) mParent.stopRecordAudio( mAudioId );
       isRecPlay = STATUS_IDLE;
-    } catch ( IllegalStateException e ) {
-      TDLog.e("Illegal state [2] " + e.getMessage() );
-    } catch ( RuntimeException e ) {
-      TDLog.e("Runtime error [2] " + e.getMessage() );
+      hasFile = mFilepath != null;
+      canPlay = hasFile;
+      mBtnRec.setState(0);
+      mBtnPlay.setState(hasFile ? 1 : 0);
+      mAction = ACTION_NONE;
+      mBtnConfirm.setText(R.string.audio_paused);
+      if (recordingPath != null) new java.io.File(recordingPath).delete();
+      recordingPath = null;
     }
   }
 

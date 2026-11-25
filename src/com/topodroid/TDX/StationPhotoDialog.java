@@ -60,11 +60,7 @@ class StationPhotoDialog extends MyDialog
     if ( photoId > 0 ) {
       mPhoto = TopoDroidApp.mData.selectPhotoById( TDInstance.sid, photoId, MediaInfo.TYPE_STATION );
       if ( mPhoto != null ) {
-        if ( mPhoto.mFormat == PhotoInfo.FORMAT_JPEG ) {
-          mFilename = TDPath.getSurveyJpgFile( TDInstance.survey, Long.toString(mPhoto.id) );
-        } else {
-          mFilename = TDPath.getSurveyPngFile( TDInstance.survey, Long.toString(mPhoto.id) );
-        }
+        mFilename = SurveyAssets.photoPath(mPhoto);
       }
       if ( mFilename != null ) {
         TDLog.v("StationPhotoDialog file " + mFilename);
@@ -118,6 +114,7 @@ class StationPhotoDialog extends MyDialog
       }
     } else {
       mIVimage.setVisibility( View.GONE );
+      if (mPhoto != null && mFilename == null) ((TextView)findViewById(R.id.photo_azimuth)).setText(R.string.media_pending);
     }
 
     buttonRetake.setOnClickListener( this );
@@ -144,8 +141,6 @@ class StationPhotoDialog extends MyDialog
   {
     int vid = v.getId();
     if ( vid == R.id.photo_retake ) {
-      deletePhoto();
-      // take a new photo
       mParent.takePhoto();
     } else if ( vid == R.id.photo_delete ) {
       deletePhoto();

@@ -165,15 +165,11 @@ class AudioListDialog extends MyDialog
   {
     AudioInfo audio = mAudios.get( pos );
     if ( audio != null ) { 
-      String subdir = TDInstance.survey + "/audio"; // "audio/" + TDInstance.survey;
-      // long item_id = audio.getItemId();  // FIXME this is ok for shot-audio, fix it for plot-audio
-      String audio_name = audio.getMediaName();
-      String filepath = TDPath.getSurveyWavFile( TDInstance.survey, audio_name );
-      // TDLog.v("audio file " + subdir + " " + audio_name + " filepath " + filepath ); 
-      if ( (TDFile.getTopoDroidFile( filepath )).exists() ) {
+      String filepath = SurveyAssets.mediaPath(audio.sid,"audios","asset_id",audio.id);
+      if (filepath != null) {
         startPlay( filepath );
-      // } else {
-      //   // TDLog.e("audio file does not exist");
+      } else {
+        TDToast.makeWarn(R.string.media_pending);
       }
     // } else {
     //   // TDLog.e("null audio info");

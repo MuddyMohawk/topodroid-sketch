@@ -78,20 +78,24 @@ public class SurveyTransferInstrumentedTest {
     DataHelper data=TopoDroidApp.mData;
     long a=data.setSurvey("Source",0), b=data.setSurvey("Target",0);
     File root=ProjectRegistry.workFolder();
-    File photo=new File(root,"Source/photo/7.jpg");
+    File photo=new File(QaFixtureRule.root(),"camera-capture.jpg");
     byte[] bytes={9,8,7};
     ProjectDumpFixtures.write(photo,bytes);
     try (ProjectStore source=ProjectStore.open(ProjectRegistry.file(root,"Source"));
          ProjectStore target=ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
       source.db().execSQL("INSERT INTO shots (surveyId,id,fStation,tStation) VALUES (?,40,'A','B')",new Object[]{a});
       source.db().execSQL("INSERT INTO stations (surveyId,name) VALUES (?,'B')",new Object[]{a});
-      source.db().execSQL("INSERT INTO photos (surveyId,id,shotId,reftype) VALUES (?,7,40,1)",new Object[]{a});
+      com.topodroid.store.AssetStore sourceAssets = new com.topodroid.store.AssetStore(source);
+      long attachment = sourceAssets.put(photo,com.topodroid.store.AssetStore.PHOTO,"jpg");
+      source.db().execSQL("INSERT INTO photos (surveyId,id,shotId,reftype,asset_id) VALUES (?,7,40,1,?)",new Object[]{a,attachment});
       data.transferShots(b,a,40);
       assertEquals(0,scalar(source.db(),"SELECT count(*) FROM shots"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM shots JOIN photos ON shots.id=photos.shotId"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations WHERE name='B'"));
-      assertArrayEquals(bytes,LegacySketchJournalFixture.read(new File(root,"Target/photo/7.jpg")));
-      assertFalse(photo.exists());
+      File transferred = new File(SurveyAssets.photoPath(b,7));
+      assertArrayEquals(bytes,LegacySketchJournalFixture.read(transferred));
+      assertEquals(sourceAssets.file(attachment).getName(),transferred.getName());
+      assertTrue(sourceAssets.verify(attachment));
     }
   }
 }

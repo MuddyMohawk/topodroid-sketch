@@ -1,0 +1,364 @@
+package com.topodroid.TDX;
+
+import android.content.ContentValues;
+import android.database.Cursor;
+import com.topodroid.store.AssetStore;
+import com.topodroid.store.ProjectRegistry;
+import com.topodroid.store.ProjectStore;
+import com.topodroid.store.SketchMediaLinks;
+import com.topodroid.store.StoreException;
+import com.topodroid.store.TdrCodec;
+import com.topodroid.store.Tx;
+import com.topodroid.types.PlotType;
+import io.requery.android.database.sqlite.SQLiteDatabase;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/** Maps project media to the names used by the camera, drawing codec and native survey ZIP. */
+public final class SurveyAssets {
+  private SurveyAssets() { }
+
+  static boolean ready(SQLiteDatabase db) {
+    try (Cursor c = db.rawQuery("SELECT 1 FROM meta WHERE key='media_authority' AND value='assets'", null)) {
+      return c.moveToFirst();
+    }
+  }
+
+  private static final class Link {
+    final String table, column, name;
+    final int kind;
+    final long id, asset;
+    final boolean optional;
+    Link(String table, String column, long id, long asset, String name, int kind, boolean optional) throws IOException {
+      checkName(name);
+      this.table = table;
+      this.column = column;
+      this.id = id;
+      this.asset = asset;
+      this.name = name;
+      this.kind = kind;
+      this.optional = optional;
+    }
+    long current(Tx tx) {
+      try (Cursor c = tx.db().rawQuery("SELECT "+column+" FROM "+table+" WHERE id=?",new String[]{Long.toString(id)})) {
+        if (!c.moveToFirst()) throw new StoreException("Media owner disappeared: " + name);
+        return c.getLong(0);
+      }
+    }
+
+    void set(Tx tx, long value) {
+      ContentValues v = new ContentValues();
+      v.put(column, value);
+      if (table.equals("sketch_item")) SketchMediaLinks.updateExisting(tx,id,v);
+      else if (tx.db().update(table, v, "id=?", new String[]{Long.toString(id)}) != 1)
+        throw new StoreException("Media owner changed during conversion: " + name);
+    }
+  }
+
+  static void checkName(String name) throws IOException {
+    if (name == null || name.isEmpty() || name.equals(".") || name.equals("..") || name.indexOf('/') >= 0
+        || name.indexOf('\\') >= 0 || name.indexOf('\0') >= 0) throw new IOException("Invalid media filename");
+  }
+
+  private static List<Link> links(SQLiteDatabase db, Map<String,File> sourcePhotos, boolean includeDeletedItems) throws IOException {
+    List<Link> links = new ArrayList<>();
+    // Some cameras saved section images under the plot name even when a photo row also exists.
+    try (Cursor c = db.rawQuery("SELECT f.id,f.asset_id,f.format,p.name,p.section_jpg_asset_id,p.section_png_asset_id"
+        + " FROM photos f LEFT JOIN plots p ON p.id=f.shotId AND f.reftype=? ORDER BY f.id",
+        new String[]{Integer.toString(MediaInfo.TYPE_XSECTION)})) {
+      while (c.moveToNext()) {
+        boolean png = c.getInt(2) == PhotoInfo.FORMAT_PNG;
+        String ext = png ? ".png" : ".jpg";
+        String name = c.getLong(0) + ext;
+        if (!c.isNull(3)) {
+          String section = c.getString(3) + ext;
+          boolean sharesPlotFile = sourcePhotos == null
+              ? !c.isNull(1) && c.getLong(1) == c.getLong(png ? 5 : 4)
+              : !sourcePhotos.containsKey(name) && sourcePhotos.containsKey(section);
+          if (sharesPlotFile) name = section;
+        }
+        links.add(new Link("photos","asset_id",c.getLong(0),c.getLong(1),name,AssetStore.PHOTO,false));
+      }
+    }
+    try (Cursor c = db.rawQuery("SELECT id,asset_id,reftype FROM audios ORDER BY id",null)) {
+      while (c.moveToNext()) links.add(new Link("audios","asset_id",c.getLong(0),c.getLong(1),
+          MediaInfo.getMediaName(c.getLong(0),c.getInt(2)) + ".wav",AssetStore.AUDIO,false));
+    }
+    try (Cursor c = db.rawQuery("SELECT id,type,name,section_jpg_asset_id,section_png_asset_id FROM plots ORDER BY id",null)) {
+      while (c.moveToNext()) if (PlotType.isAnySection(c.getLong(1))) {
+        links.add(new Link("plots","section_jpg_asset_id",c.getLong(0),c.getLong(3),c.getString(2)+".jpg",AssetStore.PHOTO,true));
+        links.add(new Link("plots","section_png_asset_id",c.getLong(0),c.getLong(4),c.getString(2)+".png",AssetStore.PHOTO,true));
+      }
+    }
+    try (Cursor c = db.rawQuery("SELECT id,scrap,codec,data,link_asset_id FROM sketch_item WHERE kind=80"
+        + (includeDeletedItems ? "" : " AND deleted=0")
+        + " AND (symbol='reference' OR symbol LIKE '%:reference') ORDER BY id",null)) {
+      while (c.moveToNext()) {
+        String name = new TdrCodec.Item(c.getInt(2),c.getInt(1),c.getBlob(3)).referenceName();
+        if (name != null) links.add(new Link("sketch_item","link_asset_id",c.getLong(0),c.getLong(4),
+            name,AssetStore.REFERENCE_IMAGE,false));
+      }
+    }
+    return links;
+  }
+
+  private static Map<String,File> entries(File directory) throws IOException {
+    Map<String,File> result = new LinkedHashMap<>();
+    if (!directory.exists()) return result;
+    File[] files = directory.listFiles();
+    if (files == null) throw new IOException("Cannot list media directory " + directory);
+    for (File file : files) if (file.isFile()) {
+      if (!directory.getCanonicalFile().equals(file.getCanonicalFile().getParentFile()))
+        throw new IOException("Media file outside project: " + file.getName());
+      result.put(file.getName(),file);
+    }
+    return result;
+  }
+
+  static void convertLegacy(ProjectStore project, String survey) throws IOException {
+    if (ready(project.db())) return;
+    File directory = new File(project.db().getPath()).getParentFile();
+    checkName(survey);
+    File note = new File(new File(directory,"note"),survey+".txt");
+    importFiles(project,entries(new File(directory,"photo")),entries(new File(directory,"audio")),
+        note.isFile() ? note : null);
+  }
+
+  /** Import individual files atomically. Existing owner links are receipts when conversion resumes. */
+  static void importFiles(ProjectStore project, Map<String,File> photos, Map<String,File> audios, File note)
+      throws IOException {
+    AssetStore assets = new AssetStore(project);
+    Set<String> usedPhotos = new HashSet<>(), usedAudio = new HashSet<>();
+    Set<String> missing = new java.util.LinkedHashSet<>();
+    Map<String,Long> copiedPhotos = new LinkedHashMap<>();
+    for (Link link : links(project.db(),photos,true)) {
+      boolean audio = link.kind == AssetStore.AUDIO;
+      (audio ? usedAudio : usedPhotos).add(link.name);
+      if (link.asset > 0) {
+        if (link.kind == AssetStore.PHOTO) copiedPhotos.put(link.name,link.asset);
+        continue;
+      }
+      File file = (audio ? audios : photos).get(link.name);
+      if (file == null) { if (!link.optional) missing.add(link.name); continue; }
+      long asset = project.write(tx -> {
+        long current = link.current(tx);
+        if (current > 0) return current;
+        long existing = link.kind == AssetStore.REFERENCE_IMAGE ? AssetStore.namedAsset(tx.db(),link.name,link.kind)
+            : link.kind == AssetStore.PHOTO ? copiedPhotos.getOrDefault(link.name,0L) : 0;
+        long result = existing > 0 ? existing : copy(assets,file,link.kind,link.name);
+        link.set(tx,result);
+        return result;
+      });
+      if (link.kind == AssetStore.PHOTO) copiedPhotos.put(link.name,asset);
+    }
+    for (Map<String,File> files : java.util.Arrays.asList(photos,audios)) {
+      Set<String> used = files == photos ? usedPhotos : usedAudio;
+      for (Map.Entry<String,File> entry : files.entrySet()) {
+        String name = entry.getKey();
+        if (used.contains(name)) continue;
+        project.write(tx -> {
+          long existing = AssetStore.namedAsset(tx.db(),name,AssetStore.OTHER);
+          if (existing == 0) copy(assets,entry.getValue(),AssetStore.OTHER,name);
+          else if (!assets.matches(existing,entry.getValue()))
+            throw new IOException("Different attachments share the archive filename " + name);
+          return null;
+        });
+      }
+    }
+    SketchMediaLinks.convert(project);
+    String text = note == null ? null : readNote(note);
+    project.write(tx -> {
+      if (ready(tx.db())) return null;
+      if (text != null) tx.db().execSQL("UPDATE surveys SET note=?",new Object[]{text});
+      if (!missing.isEmpty()) tx.db().execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('missing_media_notice',?)",
+          new Object[]{android.text.TextUtils.join("\n",missing)});
+      tx.db().execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('media_authority','assets')");
+      return null;
+    });
+  }
+
+  private static String readNote(File file) throws IOException {
+    try (InputStream in = new FileInputStream(file); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+      byte[] buffer = new byte[8192];
+      int n;
+      while ((n = in.read(buffer)) != -1) bytes.write(buffer,0,n);
+      return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
+    }
+  }
+
+  private static long copy(AssetStore assets, File file, int kind, String name) throws IOException {
+    checkName(name);
+    String ext = name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+    if (!ext.matches("[a-z0-9]+")) ext = "bin";
+    return assets.put(file,kind,ext,name);
+  }
+
+  static String takeMissingNotice(ProjectStore project) {
+    try (Cursor c = project.db().rawQuery("SELECT value FROM meta WHERE key='missing_media_notice'",null)) {
+      if (!c.moveToFirst()) return null;
+    }
+    return project.write(tx -> {
+      try (Cursor c = tx.db().rawQuery("SELECT value FROM meta WHERE key='missing_media_notice'",null)) {
+        if (!c.moveToFirst()) return null;
+        String message = c.getString(0);
+        tx.db().delete("meta","key='missing_media_notice'",null);
+        return message;
+      }
+    });
+  }
+
+  private static ProjectRegistry.Connection project(long sid) {
+    ProjectRegistry.Connection connection = TopoDroidApp.mData.db(sid);
+    if (connection.store == null) {
+      connection.close();
+      throw new StoreException("Project is unavailable");
+    }
+    return connection;
+  }
+
+  static String mediaPath(long sid, String table, String column, long id) {
+    try (ProjectRegistry.Connection p = project(sid);
+         Cursor c = p.database.rawQuery("SELECT " + column + " FROM " + table + " WHERE id=?",
+             new String[]{Long.toString(id)})) {
+      if (c.moveToFirst() && !c.isNull(0)) {
+        File file = new AssetStore(p.store).file(c.getLong(0));
+        if (file != null) return file.getPath();
+      }
+      return null;
+    }
+  }
+
+  public static String photoPath(long sid, long photoId) {
+    return mediaPath(sid,"photos","asset_id",photoId);
+  }
+
+  static String photoPath(PhotoInfo photo) {
+    return photoPath(photo.sid,photo.id);
+  }
+
+  static String scratch(String ext) {
+    return new File(TDInstance.context.getCacheDir(), "capture-" + java.util.UUID.randomUUID() + "." + ext).getPath();
+  }
+
+  static boolean savePhoto(long sid, long id, long item, String title, String date, String comment,
+                           int camera, String code, int type, int format, String staging) {
+    File file = new File(staging);
+    try (ProjectRegistry.Connection p = project(sid)) {
+      p.store.write(tx -> {
+        DataHelper data = TopoDroidApp.mData;
+        boolean station = type == MediaInfo.TYPE_STATION && format == PhotoInfo.FORMAT_JPEG;
+        long row = -1;
+        if (station) {
+          try (Cursor current = tx.db().rawQuery("SELECT f.id FROM stations s JOIN photos f ON f.id=s.photoId"
+              + " WHERE s.name=? AND f.reftype=?",new String[]{title,Integer.toString(type)})) {
+            if (current.moveToFirst()) row = current.getLong(0);
+          }
+        }
+        if (row >= 0) {
+          ContentValues replacement = data.makePhotoContentValues(sid,row,item,com.topodroid.util.TDStatus.NORMAL,
+              "",date,comment,camera,code,type,format);
+          if (tx.db().update("photos",replacement,"id=?",new String[]{Long.toString(row)}) != 1)
+            throw new IOException("Could not replace station photo");
+        } else {
+          row = data.insertPhotoRecord(sid,id,item,station ? "" : title,date,comment,camera,code,type,format);
+          if (row < 0) throw new IOException("Could not record photo");
+        }
+        if (station) {
+          ContentValues link = new ContentValues();
+          link.put("photoId",row);
+          if (tx.db().update("stations",link,"name=?",new String[]{title}) != 1)
+            throw new IOException("Could not link photo to station");
+        }
+        String ext = format == PhotoInfo.FORMAT_PNG ? "png" : "jpg";
+        long asset = new AssetStore(p.store).put(file,AssetStore.PHOTO,ext);
+        new Link("photos","asset_id",row,0,row+"."+ext,AssetStore.PHOTO,false).set(tx,asset);
+        return null;
+      });
+      return true;
+    } catch (StoreException e) { TDToast.makeBad(e.getMessage()); return false; }
+    finally { if (file.exists() && !file.delete()) com.topodroid.util.TDLog.e("Cannot remove photo staging file"); }
+  }
+
+  static void saveSection(long sid, long plotId, File file, MediaManager camera) {
+    try (ProjectRegistry.Connection p = project(sid)) {
+      p.store.write(tx -> {
+        long row = -1;
+        try (Cursor c = tx.db().rawQuery("SELECT f.id FROM photos f JOIN plots p ON p.id=f.shotId"
+            + " WHERE p.id=? AND f.reftype=? AND f.format=? AND f.asset_id IS p.section_jpg_asset_id ORDER BY f.id LIMIT 1",
+            new String[]{Long.toString(plotId),Integer.toString(MediaInfo.TYPE_XSECTION),Integer.toString(PhotoInfo.FORMAT_JPEG)})) {
+          if (c.moveToFirst()) row = c.getLong(0);
+        }
+        row = TopoDroidApp.mData.insertOrUpdatePhoto(sid,row,plotId,camera.getTitle(),com.topodroid.util.TDUtil.currentDateTime(),
+            camera.getComment(),camera.getCamera(),"",MediaInfo.TYPE_XSECTION,PhotoInfo.FORMAT_JPEG);
+        if (row < 0) throw new IOException("Could not record section photo");
+        long asset = new AssetStore(p.store).put(file,AssetStore.PHOTO,"jpg");
+        new Link("plots","section_jpg_asset_id",plotId,0,file.getName(),AssetStore.PHOTO,true).set(tx,asset);
+        new Link("photos","asset_id",row,0,file.getName(),AssetStore.PHOTO,false).set(tx,asset);
+        return null;
+      });
+    }
+  }
+
+  static String saveAudio(long sid, long id, long item, int refType, File file) {
+    try (ProjectRegistry.Connection p = project(sid)) {
+      long asset = p.store.write(tx -> {
+        TopoDroidApp.mData.updateAudio(sid,id,item,null,refType);
+        long value = new AssetStore(p.store).put(file,AssetStore.AUDIO,"wav");
+        new Link("audios","asset_id",id,0,file.getName(),AssetStore.AUDIO,false).set(tx,value);
+        return value;
+      });
+      return new AssetStore(p.store).file(asset).getPath();
+    }
+  }
+
+  static String readNote(String survey) {
+    try (ProjectRegistry.Connection p = project(TopoDroidApp.mData.getSurveyId(survey))) { return note(p.database); }
+  }
+
+  static void writeNote(String survey, String text, boolean append) {
+    try (ProjectRegistry.Connection p = project(TopoDroidApp.mData.getSurveyId(survey))) {
+      p.store.write(tx -> {
+        tx.db().execSQL(append ? "UPDATE surveys SET note=coalesce(note,'')||?" : "UPDATE surveys SET note=?",
+            new Object[]{text});
+        return null;
+      });
+    }
+  }
+
+  static String note(SQLiteDatabase db) {
+    try (Cursor c = db.rawQuery("SELECT note FROM surveys",null)) { return c.moveToFirst() ? c.getString(0) : null; }
+  }
+
+  static Map<String,File> archiveEntries(ProjectStore project) throws IOException {
+    Map<String,File> files = new LinkedHashMap<>();
+    AssetStore assets = new AssetStore(project);
+    for (Link link : links(project.db(),null,false)) if (link.asset > 0) add(files,assets,link.name,link.asset);
+    try (Cursor c = project.db().rawQuery("SELECT id,legacy_name FROM asset WHERE kind=? AND deleted=0 ORDER BY id",
+        new String[]{Integer.toString(AssetStore.OTHER)})) {
+      while (c.moveToNext()) add(files,assets,c.getString(1),c.getLong(0));
+    }
+    return files;
+  }
+
+  private static void add(Map<String,File> files, AssetStore assets, String name, long id) throws IOException {
+    checkName(name);
+    File file = assets.file(id);
+    if (file == null) throw new IOException("Asset pending: " + name);
+    if (!assets.verify(id)) throw new IOException("Media checksum mismatch: " + name);
+    File prior = files.put(name,file);
+    if (prior != null && !prior.equals(file) && !assets.matches(id,prior))
+      throw new IOException("Two media attachments require the same archive name: " + name);
+  }
+}

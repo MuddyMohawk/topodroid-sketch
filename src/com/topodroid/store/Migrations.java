@@ -6,7 +6,7 @@ import io.requery.android.database.sqlite.SQLiteDatabase;
 
 /** Each numbered change runs in its own transaction. */
 public final class Migrations {
-  public static final int VERSION = 3;
+  public static final int VERSION = 4;
 
   private Migrations() { }
 
@@ -21,7 +21,8 @@ public final class Migrations {
         if (version < VERSION) {
           if (version == 0) createVersionOne(db);
           else if (version == 1) createVersionTwo(db);
-          else createVersionThree(db);
+          else if (version == 2) createVersionThree(db);
+          else createVersionFour(db);
           db.setVersion(++version);
         }
         db.setTransactionSuccessful();
@@ -29,6 +30,22 @@ public final class Migrations {
         db.endTransaction();
       }
     }
+  }
+
+  private static void createVersionFour(SQLiteDatabase db) {
+    db.execSQL("CREATE TABLE asset (id INTEGER PRIMARY KEY, uuid BLOB NOT NULL UNIQUE,"
+        + "lamport INTEGER NOT NULL, writer INTEGER NOT NULL REFERENCES replica(idx), vv BLOB,"
+        + "deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1)), local_seq INTEGER NOT NULL,"
+        + "kind INTEGER NOT NULL, ext TEXT NOT NULL, size INTEGER NOT NULL CHECK(size >= 0),"
+        + "sha256 BLOB NOT NULL CHECK(length(sha256)=32), legacy_name TEXT) STRICT");
+    SyncTables.createGuards(db, "asset");
+    SyncTables.createRevisionTriggers(db, "asset");
+    db.execSQL("ALTER TABLE photos ADD COLUMN asset_id INTEGER REFERENCES asset(id)");
+    db.execSQL("ALTER TABLE audios ADD COLUMN asset_id INTEGER REFERENCES asset(id)");
+    db.execSQL("ALTER TABLE surveys ADD COLUMN note TEXT");
+    db.execSQL("ALTER TABLE plots ADD COLUMN section_jpg_asset_id INTEGER REFERENCES asset(id)");
+    db.execSQL("ALTER TABLE plots ADD COLUMN section_png_asset_id INTEGER REFERENCES asset(id)");
+    db.execSQL("ALTER TABLE sketch_item ADD COLUMN link_asset_id INTEGER REFERENCES asset(id)");
   }
 
   private static void createVersionThree(SQLiteDatabase db) {

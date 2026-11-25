@@ -70,11 +70,19 @@ final class WriteTransaction implements Tx {
   }
 
   @Override public long insert(String table, ContentValues supplied) {
+    return insert(table, supplied, Uuids.random());
+  }
+
+  @Override public long insertAsset(java.util.UUID identity, ContentValues supplied) {
+    return insert("asset", supplied, Uuids.toBytes(identity));
+  }
+
+  private long insert(String table, ContentValues supplied, byte[] identity) {
     db();
     try {
       ContentValues values = columns(table, supplied);
       stamp(values);
-      values.put("uuid", Uuids.random());
+      values.put("uuid", identity);
       values.putNull("vv");
       values.put("deleted", 0);
       return database.insertOrThrow(table, null, values);

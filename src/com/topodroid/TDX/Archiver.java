@@ -344,6 +344,7 @@ public class Archiver
     ParcelFileDescriptor pfd = null;
     ZipOutputStream zos = null;
     try {
+      app_data.prepareSketches(TDInstance.sid,survey,null);
       String pathname;
       if ( uri == null ) {
         if ( TDSetting.mZipOverwrite ) {
@@ -385,9 +386,15 @@ public class Archiver
       zos.write(SketchManagementService.exportArchive(app_data,TDInstance.sid).getBytes(java.nio.charset.StandardCharsets.UTF_8));
       zos.closeEntry();
 
-      pathname = TDPath.getSurveyNoteFile( survey );
-      TDLog.v("ZIP note file " + pathname );
-      ret &= addOptionalEntry( zos, TDFile.getTopoDroidFile( pathname ), pathname );
+      try (com.topodroid.store.ProjectRegistry.Connection project = app_data.db(TDInstance.sid)) {
+        if (project.store == null) throw new IOException("Survey unavailable");
+        String note = SurveyAssets.note(project.database);
+        if (note != null) {
+          zos.putNextEntry(new ZipEntry(survey+".txt"));
+          zos.write(note.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          zos.closeEntry();
+        }
+      }
 
 /* FIXME_SKETCH_3D *
       List< Sketch3dInfo > sketches  = app_data.selectAllSketches( TDInstance.sid, TDStatus.NORMAL );
@@ -410,13 +417,17 @@ public class Archiver
         }
       }
 
-      pathname = TDPath.getSurveyPhotoDir( survey );
-      TDLog.v("ZIP photo dir " + pathname );
-      ret &= addDirectory( zos, TDFile.getTopoDroidFile( pathname ), pathname );
-
-      pathname = TDPath.getSurveyAudioDir( survey );
-      TDLog.v("ZIP audio dir " + pathname );
-      ret &= addDirectory( zos, TDFile.getTopoDroidFile( pathname ), pathname );
+      try (com.topodroid.store.ProjectRegistry.Connection project = app_data.db(TDInstance.sid)) {
+        byte[] buffer = new byte[BUF_SIZE];
+        for (java.util.Map.Entry<String,File> entry : SurveyAssets.archiveEntries(project.store).entrySet()) {
+          zos.putNextEntry(new ZipEntry(entry.getKey()));
+          try (InputStream in = new java.io.FileInputStream(entry.getValue())) {
+            int count;
+            while ((count = in.read(buffer)) != -1) zos.write(buffer,0,count);
+          }
+          zos.closeEntry();
+        }
+      }
 
       // ret = true;
     } catch ( org.json.JSONException e ) {
@@ -438,36 +449,14 @@ public class Archiver
     return ret;
   }
 
-  /** decompress a zip entry
-   * @param zin    zip input stream
-   * @param ze     zip entry
-   * @param fout   entry output stream
-   * @note the zip input stream must be aligned to the entry
-   * @return ...
-   */
-  private static int decompressEntry( InputStream zin, ZipEntry ze, FileOutputStream fout )
-  {
-    // int csize = (int)ze.getCompressedSize(); // cannot rely on sizes attributes
-    // int dsize = (int)ze.getSize();
-    // TDLog.v( "decompress entry: " + ze.getName() );
-    byte[] data = new byte[ 4096 ];
-    int size = 0;
-    try {
-      int c;
-      while ( ( c = zin.read( data ) ) != -1 ) {
-        fout.write(data, 0, c);
-        size += c;
-      }
-      // Inflater decompresser = new Inflater();
-      // decompresser.setInput( data, 0, csize );
-      // buffer = new byte[ dsize ];
-      // size = decompresser.inflate( buffer );
-      // decompresser.end();
-    } catch ( IOException e ) {
-      TDLog.e("ZIP decompress entry: " + e.getMessage() );
-      return ERR_IO;
+  private static long copyEntry(InputStream in, FileOutputStream out) throws IOException {
+    byte[] buffer = new byte[16384];
+    long size = 0;
+    int count;
+    while ((count = in.read(buffer)) != -1) {
+      out.write(buffer,0,count);
+      size += count;
     }
-    // TDLog.v( "decompress entry: size " + size );
     return size;
   }
 
@@ -763,6 +752,9 @@ public class Archiver
     String sketch_order = null;
     String pathname;
     java.util.Map<String,File> drawings = new java.util.LinkedHashMap<>();
+    java.util.Map<String,File> photos = new java.util.LinkedHashMap<>();
+    java.util.Map<String,File> audios = new java.util.LinkedHashMap<>();
+    java.util.Map<String,File> notes = new java.util.LinkedHashMap<>();
     File sqlFile = null;
     ZipEntry ze;
     DataHelper app_data = TopoDroidApp.mData;
@@ -770,7 +762,6 @@ public class Archiver
     if (manifestSurveyAlreadyPresent(app_data)) return ERR_SURVEY;
     File surveyDirectory = new File(TDPath.getSurveyDir(mManifestSurveyname));
     boolean existingDirectory = surveyDirectory.exists();
-    java.util.List<File> createdFiles = new java.util.ArrayList<>();
     TDPath.setSurveyPaths( mManifestSurveyname );
 
     try {
@@ -816,37 +807,25 @@ public class Archiver
             pathname = staged.getPath();
           // } else if ( ze.getName().endsWith( TDPath.TDR3 ) ) {
           //   pathname = TDPath.getTdr3File( ze.getName() );
-          } else if ( ze.getName().endsWith( TDPath.TXT ) ) {
-            pathname = TDPath.getNoteFile( ze.getName() );
-          } else if ( ze.getName().endsWith( ".wav" ) ) { // AUDIOS
-            // TDFile.makeTopoDroidDir( pathname );
-            pathname = TDPath.getAudioFile( ze.getName() );
-          } else if ( ze.getName().endsWith( ".jpg" ) || ze.getName().endsWith( ".png" ) ) { // PHOTOS
-            // TDFile.makeTopoDroidDir( pathname );
-            pathname = ze.getName().endsWith( ".png" ) ? TDPath.getPngFile( ze.getName() ) : TDPath.getJpgFile( ze.getName() );
-          } else if ( isEmbeddedSymbolBundle( ze.getName() ) ) {
-            // See the ZipFile import path above. Closing this entry discards it.
-          } else {
-            // TDLog.e("unexpected file type " + ze.getName() );
-            // pathname = null; // already null
+          } else if (!isEmbeddedSymbolBundle(ze.getName())) {
+            String name = ze.getName();
+            SurveyAssets.checkName(name);
+            java.util.Map<String,File> entries = name.equals(mManifestSurveyname+".txt") ? notes
+                : name.toLowerCase(Locale.ROOT).endsWith(".wav") ? audios : photos;
+            if (entries.containsKey(name)) throw new IOException("Duplicate archive entry " + name);
+            File staged = File.createTempFile("archive-media-", ".tmp", app.getCacheDir());
+            entries.put(name,staged);
+            pathname = staged.getPath();
           }
           if ( pathname != null ) {
-            TDPath.checkPath( pathname );
             File output = new File(pathname);
-            if (!output.equals(sqlFile) && !drawings.containsKey(ze.getName())) {
-              if (!output.createNewFile()) throw new IOException("Archive file already exists: " + output.getName());
-              createdFiles.add(output);
-            }
-            int size;
+            long size;
             try (FileOutputStream fout = new FileOutputStream(output)) {
-              size = decompressEntry(zin, ze, fout);
+              size = copyEntry(zin,fout);
             }
             // TDLog.Log( TDLog.LOG_ZIP, "Unzip file \"" + pathname + "\" size " + size );
             // TDLog.v( "Unzip file \"" + pathname + "\" size " + size );
-            if ( size <= 0 ) {
-              TDFile.deleteFile( pathname );
-            }
-            if ( size <= 0 ) {
+            if (size == 0 && (output.equals(sqlFile) || drawings.containsValue(output))) {
               ok_manifest = ERR_IO;
               zin.closeEntry();
               break;
@@ -868,6 +847,7 @@ public class Archiver
             matched.add(filename);
           }
           if (matched.size() != drawings.size()) throw new IOException("Archive contains a drawing without a matching plot");
+          SurveyAssets.importFiles(project,photos,audios,notes.get(mManifestSurveyname+".txt"));
         });
         sql_success = loaded_survey_id > 0;
       }
@@ -879,13 +859,13 @@ public class Archiver
       ok_manifest = ERR_IO;
     } finally {
       if (sqlFile != null) sqlFile.delete();
-      for (File staged : drawings.values()) staged.delete();
+      for (java.util.Map<String,File> entries : java.util.Arrays.asList(drawings,photos,audios,notes))
+        for (File staged : entries.values()) staged.delete();
       TDPath.setSurveyPaths( null );
     }
     if ( ok_manifest == ERR_OK && ! sql_success ) ok_manifest = ERR_SQL;
     if ( ok_manifest < 0 && ok_manifest != ERR_SURVEY ) {
       if ( loaded_survey_id > 0 ) app_data.doDeleteSurvey( loaded_survey_id );
-      for (File file : createdFiles) file.delete();
       if (!existingDirectory) {
         File[] children = surveyDirectory.listFiles(File::isDirectory);
         if (children != null) for (File child : children) child.delete(); // Only empty import directories.

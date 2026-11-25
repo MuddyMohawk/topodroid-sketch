@@ -12,15 +12,9 @@
 package com.topodroid.TDX;
 
 import com.topodroid.util.TDLog;
-import com.topodroid.util.TDFile;
 import com.topodroid.ui.MyDialog;
 import com.topodroid.prefs.TDSetting;
 
-import java.io.FileWriter;
-import java.io.PrintWriter;
-import java.io.FileReader;
-import java.io.BufferedReader;
-import java.io.IOException;
 
 // import android.app.Activity;
 // import android.app.Dialog;
@@ -42,7 +36,6 @@ class DialogAnnotations extends MyDialog // Activity
 {
   // private TextView mTVtitle;   // dialog title
   private EditText mETtext;       // annotation text
-  private String       mFilename; // annotation file
   private final String mName;     // survey name 
 
   /** cstr
@@ -55,44 +48,24 @@ class DialogAnnotations extends MyDialog // Activity
     mName = name;
   }
 
-  /** load the content of the annotation from the file
+  /** load the survey note
    */
   private void load( )
   {
-    // TDLog.Log( TDLog.LOG_IO, "annotations read from file " + mFilename );
-    try {
-      FileReader fr = TDFile.getFileReader( mFilename );
-      BufferedReader br = new BufferedReader( fr );
-      String line = br.readLine();
-      while ( line != null ) {
-        mETtext.append( line + "\n" );
-        line = br.readLine();
-      }
-      fr.close();
-    } catch ( IOException e ) {
-      TDLog.e(  "load IOexception " + e.toString() );
-    }
+    String note = SurveyAssets.readNote(mName);
+    if (note != null) mETtext.setText(note);
   }
 
-  /** save the content of the annotation to the file
+  /** save the survey note
    */
-  private void save( )
+  private boolean save()
   {
-    // TDLog.Log( TDLog.LOG_IO, "annotations save to file " + mFilename );
     if ( TDSetting.WITH_IMMUTABLE && ! TDInstance.isSurveyMutable ) {
       TDToast.makeWarn("Immutable survey");
-      return;
+      return false;
     }
-    try {
-      TDPath.checkPath( mFilename );
-      FileWriter fw = TDFile.getFileWriter( mFilename, false );
-      PrintWriter pw = new PrintWriter( fw );
-      pw.format( "%s", mETtext.getText() );
-      fw.flush();
-      fw.close();
-    } catch ( IOException e ) {
-      TDLog.e(  "save IOexception " + e.toString() );
-    }
+    try { SurveyAssets.writeNote(mName,mETtext.getText().toString(),false); return true; }
+    catch (com.topodroid.store.StoreException e) { TDToast.makeBad(e.getMessage()); return false; }
   }
 
   /** append a text to the annotation
@@ -101,18 +74,8 @@ class DialogAnnotations extends MyDialog // Activity
    */
   public static void append( String name, String text )
   {
-    String filename = TDPath.getSurveyNoteFile( name );
-    // TDLog.Log( TDLog.LOG_IO, "annotations append to file " + filename );
-    try {
-      TDPath.checkPath( filename );
-      FileWriter fw = TDFile.getFileWriter( filename, true );
-      PrintWriter pw = new PrintWriter( fw );
-      pw.format( "%s", text );
-      fw.flush();
-      fw.close();
-    } catch ( IOException e ) {
-      TDLog.e(  "append IOexception " + e.toString() );
-    }
+    try { SurveyAssets.writeNote(name,text,true); }
+    catch (com.topodroid.store.StoreException e) { TDToast.makeBad(e.getMessage()); }
   }
 
 // -------------------------------------------------------------------
@@ -128,7 +91,6 @@ class DialogAnnotations extends MyDialog // Activity
 
     // Bundle extras = getIntent().getExtras();
     // String title  = extras.getString( TopoDroidApp.TOPODROID_SURVEY );
-    mFilename = TDPath.getSurveyNoteFile( mName );
     // mTVtitle.setText( mName );
     setTitle( R.string.title_note );
 
@@ -147,7 +109,7 @@ class DialogAnnotations extends MyDialog // Activity
     // When the user clicks, just finish this activity.
     // onPause will be called, and we save our data there.
     if ( v.getId() == R.id.button_ok ) {
-      save();
+      if (!save()) return;
     }
     // R.id.button_cancel dismiss
     dismiss();

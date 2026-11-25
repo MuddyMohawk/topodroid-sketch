@@ -4750,8 +4750,7 @@ public class DrawingWindow extends ItemDrawer
     } else if ( point instanceof DrawingAudioPath ) { 
       DrawingAudioPath audio = (DrawingAudioPath)point;
       audio.destructor();
-    } else if ( point instanceof DrawingReferencePath ) {
-      ((DrawingReferencePath)point).deleteOwnedAsset();
+
     // } else if ( point instanceof DrawingSensorPath ) { 
     //   DrawingSensorPath sensor = (DrawingSensorPath)point;
     //   mApp_mData.deleteSensorRecord( TDInstance.sid, sensor.mId );
@@ -4828,16 +4827,6 @@ public class DrawingWindow extends ItemDrawer
     mDrawingSurface.deleteSectionLine( line, scrap_name );
     // TDPath.deletePlotFileWithBackups( TDPath.getTh2File( scrap_name + ".th2" ) );
 
-    String jpg_path = TDPath.getJpgFile( xs_id + ".jpg" );
-    if ( TDFile.hasTopoDroidFile( jpg_path ) ) {
-      // TODO delete record from photos table: WHAT IS THE ID ?
-      // mApp_mData.dropPhoto( TDInstance.sid, id, MediaInfo.TYPE_XSECTION );
-      TDFile.deleteFile( jpg_path );
-      String png_path = jpg_path.replace(".jpg", ".png");
-      if ( TDFile.hasTopoDroidFile( png_path ) ) {
-        TDFile.deleteFile( png_path );
-      }
-    }
     // section point is deleted automatically
     // deleteSectionPoint( xs_id ); // delete section point and possibly clear section outline
     mDrawingSurface.clearXSectionOutline( scrap_name ); // clear outline if any
@@ -6905,8 +6894,8 @@ public class DrawingWindow extends ItemDrawer
   public boolean insertPhoto( )
   {
     // TDLog.v("Drawing Window insert photo type PLOT, id " + mMediaManager.getPhotoId() );
-    mApp_mData.insertPhotoRecord( TDInstance.sid, mMediaManager.getPhotoId(), mMediaManager.getItemId(), "", TDUtil.currentDateTime(), 
-      mMediaManager.getComment(), mMediaManager.getCamera(), mMediaManager.getCode(), MediaInfo.TYPE_PLOT, PhotoInfo.FORMAT_JPEG );
+    if (!SurveyAssets.savePhoto( TDInstance.sid, mMediaManager.getPhotoId(), mMediaManager.getItemId(), "", TDUtil.currentDateTime(),
+      mMediaManager.getComment(), mMediaManager.getCamera(), mMediaManager.getCode(), MediaInfo.TYPE_PLOT, PhotoInfo.FORMAT_JPEG, mMediaManager.getImageFilepath())) return false;
     // FIXME NOTIFY ? no
     createPhotoPoint();
     return true;
@@ -6939,8 +6928,20 @@ public class DrawingWindow extends ItemDrawer
       boolean with_box = true; // ! insert;
       mMediaManager.setCamera( PhotoInfo.CAMERA_TOPODROID );
       if ( pid > 0 ) mMediaManager.setReferenceItem( pid, type );
-      MyBearingAndClino callback = new MyBearingAndClino( mApp, imagefile );
-      new QCamCompass( this, this, callback, (insert ? this : null), with_box, false, PhotoInfo.CAMERA_TOPODROID, mMediaManager ).show(); // false=with_delay
+      final long surveyId = TDInstance.sid;
+      MyBearingAndClino callback = new MyBearingAndClino(mApp,imagefile) {
+        @Override public boolean setJpegData(byte[] bytes) {
+          if (!super.setJpegData(bytes)) return false;
+          if (!insert) {
+            java.io.File capture = new java.io.File(imagefile);
+            try { SurveyAssets.saveSection(surveyId,pid,capture,mMediaManager); }
+            catch (com.topodroid.store.StoreException e) { TDToast.makeBad(e.getMessage()); return false; }
+            finally { capture.delete(); }
+          }
+          return true;
+        }
+      };
+      new QCamCompass( this, this, callback, (insert ? this : null), with_box, false, PhotoInfo.CAMERA_TOPODROID ).show(); // false=with_delay
       // }
 
     // } else {
@@ -7413,7 +7414,6 @@ public class DrawingWindow extends ItemDrawer
 
     DrawingReferencePath replace = mPendingReferenceReplace;
     if ( replace != null ) {
-      String old_source = replace.getSourceName();
       float max_width = replace.getSceneWidth();
       float max_height = replace.getSceneHeight();
       if ( max_width <= 0.0f || max_height <= 0.0f ) {
@@ -7422,9 +7422,6 @@ public class DrawingWindow extends ItemDrawer
         max_height = size.y;
       }
       replace.replaceSource( imported.mSourceName, imported.mPixelWidth, imported.mPixelHeight, max_width, max_height );
-      if ( old_source != null && ! old_source.equals( imported.mSourceName ) ) {
-        ReferencePointHelper.deleteAssetByName( old_source );
-      }
       replace.primeBitmap(); // decode here (UI thread) so the render thread never runs the file decode
       notifyReferencePointChanged( replace );
       clearPendingReferenceInsert();
@@ -7433,7 +7430,6 @@ public class DrawingWindow extends ItemDrawer
     }
 
     if ( mPendingReferenceScrap < 0 ) {
-      ReferencePointHelper.deleteAssetByName( imported.mSourceName );
       clearPendingReferenceInsert();
       clearPendingReferenceReplace();
       return;
@@ -9031,7 +9027,7 @@ public class DrawingWindow extends ItemDrawer
         TDLog.e("multileg photo xsection not fully supported");
       }
       // imageFile := survey / photo / sectionId .jpg
-      String image_filepath = TDPath.getSurveyJpgFile( TDInstance.survey, id ); // 20230118 local var "image_filepath"
+      String image_filepath = SurveyAssets.scratch("jpg"); // 20230118 local var "image_filepath"
       // File imagefile = TDFile.getTopoDroidFile( image_filepath );
       // TODO TD_XSECTION_PHOTO
       mMediaManager.setComment( nick ); // save xsection comment in the photo

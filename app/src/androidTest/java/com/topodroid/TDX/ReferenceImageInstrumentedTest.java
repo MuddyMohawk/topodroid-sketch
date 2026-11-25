@@ -120,7 +120,7 @@ public class ReferenceImageInstrumentedTest
     assertEquals( "Reference width changed across ZIP round-trip", before.sceneWidth, after.sceneWidth, 0.5f );
     assertEquals( "Reference height changed across ZIP round-trip", before.sceneHeight, after.sceneHeight, 0.5f );
     assertEquals( "Reference orientation changed across ZIP round-trip", before.orientation, after.orientation, 0.5 );
-    assertTrue( "Reference asset was not restored to the survey photo directory",
+    assertTrue( "Reference asset missing from the restored project",
       mSupport.getSurveyPhotoFile( SURVEY_ZIP, after.sourceName ).exists() );
   }
 

@@ -341,27 +341,7 @@ class CurrentStationDialog extends MyDialog
       return false;
     }
     int camera   = TDandroid.AT_LEAST_API_21 ? PhotoInfo.CAMERA_TOPODROID_2 : PhotoInfo.CAMERA_TOPODROID;
-    long photoId = mParent.doTakePhoto( mContext, 0, mStationName, "", camera, "", MediaInfo.TYPE_STATION ); // shot_id=0, comment="", mGeoCode=""
-    // TDLog.v("current station took photo " + photoId );
-    if ( photoId > 0 ) {
-      storeStationPhoto( mStationName, photoId );
-      return true;
-    }
-    return false;
-  }
-
-  /** commit a station and its photo
-   * @param name    station name
-   * @param photoId photo id
-   * @note called by the StationPhotoDialog
-   */
-  public void storeStationPhoto( String name, long photoId )
-  {
-    if ( name != null && photoId > 0 ) {
-      if ( storeStation( name ) ) {
-        TopoDroidApp.mData.updateStationPhoto( TDInstance.sid, name, photoId );
-      }
-    }
+    return mParent.doTakePhoto(mContext,0,mStationName,"",camera,"",MediaInfo.TYPE_STATION) > 0;
   }
 
   /** react to a user tap

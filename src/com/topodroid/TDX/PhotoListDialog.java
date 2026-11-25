@@ -176,7 +176,7 @@ public class PhotoListDialog extends MyDialog
 
   // ------------------------------------------------------------------
 
-  /** remove a photo - delete the photo file
+  /** remove a photo and its drawing links
    * @param photo    info of the photo to remove
    */
   public void dropPhoto( PhotoInfo photo )
@@ -186,23 +186,14 @@ public class PhotoListDialog extends MyDialog
       project.store.sketchSaves().flush();
       project.store.write(tx -> {
         if (photo.getRefType() == MediaInfo.TYPE_PLOT) {
-          try (android.database.Cursor c = tx.db().rawQuery("SELECT id,codec,scrap,data FROM sketch_item"
-              + " WHERE plot_id=? AND kind=89 AND deleted=0",new String[]{Long.toString(photo.getItemId())})) {
-            while (c.moveToNext()) {
-              com.topodroid.store.TdrCodec.Item item = new com.topodroid.store.TdrCodec.Item(c.getInt(1),c.getInt(2),c.getBlob(3));
-              if (java.nio.ByteBuffer.wrap(item.data).getInt(item.mediaIdOffset) == photo_id) tx.remove("sketch_item",c.getLong(0));
-            }
+          try (android.database.Cursor c = tx.db().rawQuery("SELECT id FROM sketch_item WHERE plot_id=?"
+              + " AND link_photo_id=? AND deleted=0",new String[]{Long.toString(photo.getItemId()),Long.toString(photo_id)})) {
+            while (c.moveToNext()) tx.remove("sketch_item",c.getLong(0));
           }
         }
         mApp_mData.deletePhotoRecord(photo.getSurveyId(),photo_id);
         return null;
       });
-    }
-    String jpg_path = TDPath.getSurveyJpgFile( TDInstance.survey, Long.toString( photo.id ) );
-    TDFile.deleteFile( jpg_path );
-    String png_path = jpg_path.replace(".jpg", ".png" );
-    if ( TDFile.hasTopoDroidFile( png_path ) ) {
-      TDFile.deleteFile( png_path );
     }
     // mPhotos.remove( photo );
     updateDisplay( ); // FIXME

@@ -23,12 +23,57 @@ public final class TdrCodec {
     public final char kind;
     public final String symbol;
     public final byte[] data;
+    public final boolean hasMediaLink;
+
+    public int mediaId() {
+      return mediaIdOffset < 0 ? 0 : java.nio.ByteBuffer.wrap(data).getInt(mediaIdOffset);
+    }
+
+    public byte[] mediaBytes(long id) throws IOException {
+      if (id != (int)id) throw new IOException("Media ID exceeds the TDR format");
+      if (mediaIdOffset < 0 || mediaId() == id) return data;
+      byte[] copy = data.clone();
+      java.nio.ByteBuffer.wrap(copy).putInt(mediaIdOffset,(int)id);
+      return copy;
+    }
+
+    public Item withMediaLink(long id) throws IOException {
+      if (mediaIdOffset < 0 || id == 0) return this;
+      return new Item(codec,scrap,mediaBytes(id),mediaIdOffset,true);
+    }
+
+    public Item withReferenceLink() throws IOException {
+      return new Item(codec,scrap,data,mediaIdOffset,true);
+    }
+
+    /** Image filename used by a reference-symbol point in this record's original codec. */
+    public String referenceName() throws IOException {
+      if (kind != 'P' || !("reference".equals(symbol) || symbol.endsWith(":reference"))) return null;
+      DataInputStream in = payload(data);
+      in.readLong();
+      in.readUTF();
+      if (codec >= 401147) in.readUTF();
+      in.readFloat();
+      in.readInt();
+      if (codec >= 401090) in.readInt();
+      if (codec >= 401160) in.readInt();
+      if (codec >= 303066) in.readUTF();
+      String[] options = in.readUTF().trim().split("\\s+");
+      for (int i = 0; i + 1 < options.length; i++)
+        if ("-refsrc".equals(options[i])) return options[i+1];
+      return null;
+    }
 
     public Item(int codec, int scrap, byte[] data) throws IOException {
       this(codec, scrap, data, SketchDrawingRewrite.scanItem(codec, data));
     }
 
     private Item(int codec, int scrap, byte[] data, int mediaIdOffset) throws IOException {
+      this(codec,scrap,data,mediaIdOffset,false);
+    }
+
+    private Item(int codec, int scrap, byte[] data, int mediaIdOffset, boolean linked) throws IOException {
+      hasMediaLink = linked;
       this.codec = codec;
       this.scrap = scrap;
       this.data = data;
@@ -92,14 +137,17 @@ public final class TdrCodec {
 
   public static void write(OutputStream stream, Drawing drawing, int targetVersion, Reencoder reencoder)
       throws IOException {
-    boolean convert = false;
-    for (Item item : drawing.items) if (item.codec != targetVersion) convert = true;
-    if (convert && reencoder == null) throw new IOException("Drawing needs an item encoder for version " + targetVersion);
+    boolean convert = false, linked = false;
+    for (Item item : drawing.items) {
+      if (item.codec != targetVersion) convert = true;
+      if (item.hasMediaLink) linked = true;
+    }
+    if (reencoder == null && (convert || linked)) throw new IOException("Drawing needs an item encoder for version " + targetVersion);
     Map<Integer,List<Item>> groups = new LinkedHashMap<>();
     for (int scrap : drawing.scraps) groups.put(scrap, new ArrayList<Item>());
     Set<String> points = new LinkedHashSet<>(), lines = new LinkedHashSet<>(), areas = new LinkedHashSet<>();
     for (Item stored : drawing.items) {
-      Item item = convert ? new Item(targetVersion, stored.scrap, reencoder.encode(stored)) : stored;
+      Item item = (convert || stored.hasMediaLink) ? new Item(targetVersion, stored.scrap, reencoder.encode(stored)) : stored;
       if (item.kind != stored.kind) throw new IOException("Encoding changed drawing item kind");
       if (!groups.containsKey(item.scrap)) groups.put(item.scrap, new ArrayList<Item>());
       groups.get(item.scrap).add(item);

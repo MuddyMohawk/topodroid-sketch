@@ -169,9 +169,17 @@ public class SketchPersistenceInstrumentedTest {
     ProjectDrawings.restoreBackup(store,plotId,backup);
     assertEquals(1,scalar("SELECT deleted FROM sketch_item WHERE id="+first.itemId()));
     java.util.List<com.topodroid.store.TdrCodec.Item> expected = com.topodroid.store.TdrCodec.split(bytes).items;
-    try (Cursor rows = store.db().rawQuery("SELECT data FROM sketch_item WHERE deleted=0 AND plot_id=? ORDER BY scrap,ord,uuid",
+    try (Cursor rows = store.db().rawQuery("SELECT data,link_photo_id,link_audio_id FROM sketch_item WHERE deleted=0 AND plot_id=? ORDER BY scrap,ord,uuid",
         new String[]{Long.toString(plotId)})) {
-      for (com.topodroid.store.TdrCodec.Item item : expected) { assertTrue(rows.moveToNext()); assertArrayEquals(item.data,rows.getBlob(0)); }
+      for (com.topodroid.store.TdrCodec.Item item : expected) {
+        assertTrue(rows.moveToNext());
+        byte[] stored = rows.getBlob(0);
+        assertArrayEquals(item.mediaBytes(0),stored);
+        assertEquals(item.kind == 'Y' ? item.mediaId() : 0,rows.getLong(1));
+        assertEquals(item.kind == 'Z' ? item.mediaId() : 0,rows.getLong(2));
+        com.topodroid.store.TdrCodec.Item canonical = new com.topodroid.store.TdrCodec.Item(item.codec,item.scrap,stored);
+        assertArrayEquals(item.data,canonical.mediaBytes(rows.getLong(1) + rows.getLong(2)));
+      }
       assertFalse(rows.moveToNext());
     }
     assertArrayEquals(bytes,LegacySketchJournalFixture.read(backup));
@@ -181,7 +189,7 @@ public class SketchPersistenceInstrumentedTest {
     CountDownLatch captured = new CountDownLatch(1), release = new CountDownLatch(1);
     AtomicInteger calls = new AtomicInteger();
     com.topodroid.store.SketchPersistence baseline = com.topodroid.store.SketchPersistence.load(
-        store, plotId, com.topodroid.util.TDVersion.compatCode(), (id, item) -> { throw new AssertionError(); });
+        store, plotId, com.topodroid.util.TDVersion.compatCode(), (id, item, asset) -> { throw new AssertionError(); });
     SketchSaveQueue.Session session = store.sketchSaves().open(plotId, () -> {
       java.util.List<com.topodroid.store.SketchPersistence.Capture> frame = manager.captureSketch();
       if (calls.incrementAndGet() == 1) {

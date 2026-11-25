@@ -10,7 +10,7 @@ final class SyncTables {
   private static final Pattern IDENTIFIER = Pattern.compile("[a-zA-Z_][a-zA-Z_0-9]*");
   private final Set<String> names = new HashSet<>();
 
-  SyncTables() { register("sketch_item"); }
+  SyncTables() { register("sketch_item"); register("asset"); }
 
   static String identifier(String value) {
     if (value == null || !IDENTIFIER.matcher(value).matches()) throw new IllegalArgumentException("Invalid SQL identifier");

@@ -866,6 +866,16 @@ public class DrawingIO
     }
   }
 
+  static byte[] captureItem(DrawingPath path, int scrap) throws IOException {
+    if (!(path instanceof DrawingAudioPath) && !(path instanceof DrawingPhotoPath)) return encodeItem(path,scrap);
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (DataOutputStream out = new DataOutputStream(bytes)) {
+      if (path instanceof DrawingPhotoPath) ((DrawingPhotoPath)path).toDataStream(out,scrap,0);
+      else ((DrawingAudioPath)path).toDataStream(out,scrap,0);
+    }
+    return bytes.toByteArray();
+  }
+
   static byte[] encodeItem(DrawingPath path, int scrap) throws IOException {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (DataOutputStream out = new DataOutputStream(bytes)) { path.toDataStream(out, scrap); }

@@ -40,8 +40,8 @@ public class TDImage
   public TDImage( String filename )
   {
     mFilename = filename;
-    mExif = new ExifInfo( filename );
-    decodeImage();
+    mExif = filename == null ? new ExifInfo() : new ExifInfo(filename);
+    if (filename != null) decodeImage();
     // TDLog.v( "TD image " + filename );
   }
 

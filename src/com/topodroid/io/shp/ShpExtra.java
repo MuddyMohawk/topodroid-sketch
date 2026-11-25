@@ -119,8 +119,8 @@ public class ShpExtra extends ShpObject
       if ( BrushManager.isPointPhoto( pt.mPointType ) ) {
         DrawingPhotoPath photo = (DrawingPhotoPath)pt;
         long photo_id = photo.getId(); // filepath = id.jpg
-        String filepath = TDPath.getJpgFile( photo_id + ".jpg" );
-        ExifInfo exif = new ExifInfo( filepath );
+        String filepath = com.topodroid.TDX.SurveyAssets.photoPath(TDInstance.sid,photo_id);
+        ExifInfo exif = filepath == null ? new ExifInfo() : new ExifInfo(filepath);
         fields[1] = new String( blankPadded( (int)(exif.azimuth()), SIZE_ORIENT ) );
         // TDLog.v("SHP photo id " + photo_id + " path " + filepath + " orientation " + exif.azimuth() );
       } else {

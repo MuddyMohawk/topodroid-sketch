@@ -39,8 +39,16 @@ public class SketchManagementInstrumentedTest {
     assertNotNull(plot);
     java.util.List<com.topodroid.store.TdrCodec.Item> items = com.topodroid.store.TdrCodec.split(expected).items;
     try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid);
-         android.database.Cursor c = project.database.rawQuery("SELECT data FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid",new String[]{Long.toString(plot.id)})) {
-      for (com.topodroid.store.TdrCodec.Item item : items) { assertTrue(c.moveToNext()); assertArrayEquals(item.data,c.getBlob(0)); }
+         android.database.Cursor c = project.database.rawQuery("SELECT data,link_photo_id,link_audio_id FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid",new String[]{Long.toString(plot.id)})) {
+      for (com.topodroid.store.TdrCodec.Item item : items) {
+        assertTrue(c.moveToNext());
+        byte[] stored = c.getBlob(0);
+        assertArrayEquals(item.mediaBytes(0),stored);
+        assertEquals(item.kind == 'Y' ? item.mediaId() : 0,c.getLong(1));
+        assertEquals(item.kind == 'Z' ? item.mediaId() : 0,c.getLong(2));
+        com.topodroid.store.TdrCodec.Item canonical = new com.topodroid.store.TdrCodec.Item(item.codec,item.scrap,stored);
+        assertArrayEquals(item.data,canonical.mediaBytes(c.getLong(1) + c.getLong(2)));
+      }
       assertFalse(c.moveToNext());
     }
   }
@@ -135,7 +143,7 @@ public class SketchManagementInstrumentedTest {
     assertEquals("newp",data.getPlotInfo(sid,lineId).hide); assertEquals("",data.getPlotInfo(sid,sharedId).hide);
     assertNotNull(data.getValue(SectionReferenceRepository.key(sid,privateId)));
     assertArrayEquals(before,LegacySketchJournalFixture.read(drawing("oldp"))); assertFalse(drawing("newp").exists());
-    assertArrayEquals(new byte[]{1,2,3},LegacySketchJournalFixture.read(photo)); // External photo moves are deferred to Phase 06.
+    assertArrayEquals(new byte[]{1,2,3},LegacySketchJournalFixture.read(photo)); // The frozen source file retains its original name.
     // Reopen through the production point reader, not just a byte comparison.
     try (DataInputStream input=ProjectDrawings.open(drawing("newp").getPath())) {
       int version=DrawingIO.skipTdrHeader(input); assertEquals('N',input.read()); input.readInt();

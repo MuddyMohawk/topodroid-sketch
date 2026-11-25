@@ -115,8 +115,17 @@ class DrawingReferencePath extends DrawingPointPath
     ReferencePointHelper.setAlpha( this, alpha );
   }
 
+  private boolean hasBoundAsset;
+  private String boundPath;
+
+  void bindAsset(java.io.File file) {
+    hasBoundAsset = true;
+    boundPath = file == null ? null : file.getPath();
+  }
+
   void setSourceName( String source_name )
   {
+    hasBoundAsset = false;
     ReferencePointHelper.setSourceName( this, source_name );
     recycleBitmap();
   }
@@ -245,7 +254,15 @@ class DrawingReferencePath extends DrawingPointPath
     if ( bbox != null && ( right < bbox.left || left > bbox.right || bottom < bbox.top || top > bbox.bottom ) ) return;
 
     Bitmap bitmap = getBitmap();
-    if ( bitmap == null ) return;
+    if (bitmap == null) {
+      if (hasBoundAsset && boundPath == null && getSourceName() != null) {
+        mMatrixValues[0] = cx;
+        mMatrixValues[1] = cy;
+        matrix.mapPoints(mMatrixValues,0,mMatrixValues,0,1);
+        canvas.drawText(TDInstance.context.getString(R.string.media_pending),mMatrixValues[0],mMatrixValues[1],BrushManager.referencePaint);
+      }
+      return;
+    }
 
     float width = getSceneWidth();
     float height = getSceneHeight();
@@ -383,11 +400,6 @@ class DrawingReferencePath extends DrawingPointPath
     // Reference images are screen-only underlays and intentionally skip structured exports.
   }
 
-  void deleteOwnedAsset()
-  {
-    ReferencePointHelper.deleteOwnedAsset( this );
-  }
-
   void primeBitmap()
   {
     getBitmap();
@@ -441,7 +453,7 @@ class DrawingReferencePath extends DrawingPointPath
     if ( mBitmap != null && source_name.equals( mBitmapSource ) && ! mBitmap.isRecycled() ) return mBitmap;
 
     recycleBitmap();
-    String path = ReferencePointHelper.getSurveyAssetPath( source_name );
+    String path = hasBoundAsset ? boundPath : ReferencePointHelper.getSurveyAssetPath(source_name);
     if ( path == null ) return null;
 
     BitmapFactory.Options options = new BitmapFactory.Options();

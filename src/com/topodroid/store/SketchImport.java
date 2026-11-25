@@ -73,7 +73,7 @@ public final class SketchImport {
           ContentValues values = new ContentValues();
           values.put("plot_id", plotId); values.put("scrap", item.scrap); values.put("ord", key);
           values.put("codec", item.codec); values.put("kind", (int)item.kind);
-          values.put("symbol", item.symbol); values.put("data", item.data);
+          values.put("symbol", item.symbol); SketchMediaLinks.store(tx,values,item,item.mediaId());
           tx.insert("sketch_item", values);
         }
         ContentValues receipt = new ContentValues();
@@ -83,11 +83,11 @@ public final class SketchImport {
         if (bytes != null) receipt.put("source_size", bytes.length);
         db.insertOrThrow("sketch_import", null, receipt);
       }
-      try (Cursor c = db.rawQuery("SELECT scrap,kind,data,codec,symbol,deleted FROM sketch_item WHERE plot_id=?"
+      try (Cursor c = db.rawQuery("SELECT scrap,kind,data,codec,symbol,deleted,coalesce(link_photo_id,link_audio_id,0) FROM sketch_item WHERE plot_id=?"
           + " ORDER BY scrap,ord,uuid", plot)) {
         for (TdrCodec.Item item : items) {
           if (!c.moveToNext() || c.getInt(0) != item.scrap || c.getInt(1) != item.kind
-              || !Arrays.equals(c.getBlob(2), item.data) || c.getInt(3) != item.codec
+              || !Arrays.equals(new TdrCodec.Item(c.getInt(3),c.getInt(0),c.getBlob(2)).withMediaLink(c.getLong(6)).data,item.data) || c.getInt(3) != item.codec
               || !java.util.Objects.equals(c.getString(4), item.symbol) || c.getInt(5) != 0)
             throw new IOException("Imported item differs from " + name);
         }

@@ -42,12 +42,7 @@ class PhotoViewDialog extends MyDialog
     super( context, null, R.string.PhotoViewDialog ); // null app
     // TDLog.Log( TDLog.LOG_PHOTO, "Photo Dialog");
     // TDLog.v("photo dialog id " + photo.id );
-    String filename = null;
-    if ( photo.mFormat == PhotoInfo.FORMAT_JPEG ) {
-      filename = TDPath.getSurveyJpgFile( TDInstance.survey, Long.toString(photo.id) );
-    } else if ( photo.mFormat == PhotoInfo.FORMAT_PNG ) {
-      filename = TDPath.getSurveyPngFile( TDInstance.survey, Long.toString(photo.id) );
-    }
+    String filename = SurveyAssets.photoPath(photo);
     mTdImage = new TDImage( filename );
     mTitle   = photo.mTitle;
   }
@@ -91,7 +86,8 @@ class PhotoViewDialog extends MyDialog
     mView2 = (ImageView) findViewById( R.id.photo_view );
     if ( ! mTdImage.fillImageView( mView2, (int)(TopoDroidApp.mDisplayWidth), (int)(TopoDroidApp.mDisplayHeight), true ) ) {
       if ( mTdImage != null ) mTdImage.recycleImages();
-      dismiss();
+      setTitle(R.string.media_pending);
+      mTitle = null;
     }
     mView2.invalidate();
 

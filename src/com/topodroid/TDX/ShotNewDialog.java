@@ -622,7 +622,7 @@ class ShotNewDialog extends MyDialog
         if ( mJpegData != null ) { 
           // TDLog.v( "save Jpeg image size " + mJpegData.length );
           long photo_id = TopoDroidApp.mData.nextPhotoId( TDInstance.sid );
-          String filepath = TDPath.getSurveyJpgFile( TDInstance.survey, Long.toString(photo_id ) ); // JPEG FILE
+          String filepath = SurveyAssets.scratch("jpg"); // JPEG FILE
           try {
             // File imagefile = TDFile.getTopoDroidFile( filepath );
             // FileOutputStream fos = TDFile.getFileOutputStream( imagefile );
@@ -631,17 +631,17 @@ class ShotNewDialog extends MyDialog
             // fos.flush();
             fos.close();
             mExif.writeExif( filepath );
-            TopoDroidApp.mData.insertPhotoRecord( TDInstance.sid, photo_id, blk.mId,
+            SurveyAssets.savePhoto( TDInstance.sid, photo_id, blk.mId,
                                     "",
                                     TDUtil.currentDateTime(),
                                     "snap " + shot_from + " " + shot_to,
                                     PhotoInfo.CAMERA_TOPODROID,
                                     "",  // TODO geomorphology code
                                     PhotoInfo.TYPE_SHOT,
-                                    PhotoInfo.FORMAT_JPEG
+                                    PhotoInfo.FORMAT_JPEG, filepath
             ); // FIXME TITLE has to go
           } catch ( IOException e ) {
-            TDLog.e( "IO exception " + e.getMessage() );
+            TDToast.makeBad(e.getMessage());
           }
         }
         resetData( shot_from, shot_to );
@@ -662,7 +662,7 @@ class ShotNewDialog extends MyDialog
       mTimer = new TimerTask( this, TimerTask.Y_AXIS, TDSetting.mTimerWait, 10 );
       mTimer.execute();
     } else if ( cameraCheck && b == mBtnCamera ) {
-      new QCamCompass( mContext, TopoDroidApp.mShotWindow, this, null, true, true, PhotoInfo.CAMERA_TOPODROID, null ).show();
+      new QCamCompass( mContext, TopoDroidApp.mShotWindow, this, null, true, true, PhotoInfo.CAMERA_TOPODROID ).show();
                        // null inserter, with_box, with_delay
                        // NOTE null MediaManager : do not insert photo record in table
     } else if ( b == mBtnBack ) {

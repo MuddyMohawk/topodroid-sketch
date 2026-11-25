@@ -110,28 +110,10 @@ public class TDExporter
   }
 
   // used by DrawingAudioPath, DrawingPhotoPath DrawingPointPath
-  static byte[] readFileBytes( String subdir, String filename )
-  {
-    // int len = (int)TDFile.getFileLength( filepath );
-    int len = (int)TDFile.getMSFileLength( subdir, filename );
-    if ( len > 0 ) {
-      byte[] buf = new byte[ len ];
-      int read = 0;
-      try {
-        // TDLog.Log( TDLog.LOG_IO, "read file bytes: " + filepath );
-        // FileInputStream fis = TDFile.getFileInputStream( filepath );
-        // BufferedInputStream bis = new BufferedInputStream( fis );
-        BufferedInputStream bis = new BufferedInputStream( TDFile.getMSinput( subdir, filename, "application/octec-stream" ) );
-        while ( read < len ) {
-          read += bis.read( buf, read, len-read );
-        }
-        if ( bis != null ) bis.close();
-      } catch ( IOException e ) {
-        // TODO
-      }
-      if ( read == len ) return buf;
-    }
-    return null;
+  static byte[] readFileBytes(String path) {
+    if (path == null) return null;
+    try { return com.topodroid.store.SketchImport.readFile(new java.io.File(path)); }
+    catch (IOException e) { TDLog.e("Read media: " + e.getMessage()); return null; }
   }
 
   // =======================================================================
@@ -222,22 +204,19 @@ public class TDExporter
     pw.format("      <attachments>\n");
     if ( audio != null ) {
       // TDLog.v( "audio " + audio.id + " " + audio.shotid + " blk " + bid );
-      String subdir = survey + "/audio"; // "audio/" + survey;
-      String name   = bid  + ".wav"; // Long.toString(bid) + ".wav";
-      if ( TDFile.hasMSfile( subdir, name ) ) {
-        byte[] buf = readFileBytes( subdir, name );
+      String path = SurveyAssets.mediaPath(sid,"audios","asset_id",audio.id);
+      if (path != null) {
+        byte[] buf = readFileBytes(path);
         if ( buf != null ) {
           pw.format("        <attachment dataformat=\"0\" data=\"%s\" name=\"\" note=\"\" type=\"audio/x-wav\" />\n",
             Base64.encodeToString( buf, Base64.NO_WRAP ) );
         }
       }
     }
-    String photo_dir = TDPath.getSurveyPhotoDir( survey ); // 20230118 FIXME why this ?
     for ( PhotoInfo photo : photos ) {
-      String subdir = survey + "/photo"; // "photo/" + survey;
-      String name   = photo.id + ".jpg"; // Long.toString(photo.id) + ".jpg";
-      if ( TDFile.hasMSfile( subdir, name ) ) {
-        byte[] buf = readFileBytes( subdir, name );
+      String path = SurveyAssets.photoPath(photo);
+      if (path != null) {
+        byte[] buf = readFileBytes(path);
         if ( buf != null ) {
           pw.format("        <attachment dataformat=\"0\" data=\"%s\" name=\"\" note=\"%s\" type=\"image/jpeg\" />\n",
             Base64.encodeToString( buf, Base64.NO_WRAP ), photo.mComment );

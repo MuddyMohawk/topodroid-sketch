@@ -188,11 +188,10 @@ class DrawingLineSectionDialog extends MyDialog
     mBtnDraw.setOnClickListener( this );
 
     if ( mPlotInfo != null ) { // check the photo
-      String subdir = TDInstance.survey + "/photo"; // "photo/" + TDInstance.survey;
-      String filename = mPlotInfo.name + ".jpg";
-      mFilename = TDPath.getSurveyJpgFile( TDInstance.survey, mPlotInfo.name );
+      mFilename = SurveyAssets.mediaPath(TDInstance.sid,"plots","section_jpg_asset_id",mPlotInfo.id);
+      if (mFilename == null) mFilename = SurveyAssets.mediaPath(TDInstance.sid,"plots","section_png_asset_id",mPlotInfo.id);
       // File imagefile = TDFile.getTopoDroidFile( mFilename ); // JPEG FILE
-      if ( TDFile.hasMSfile( subdir, filename ) ) { // if ( imagefile.exists() )
+      if ( mFilename != null ) { // if ( imagefile.exists() )
 	mTdImage = new TDImage( mFilename );
         tv_azimuth.setText( String.format( resString( R.string.photo_azimuth_clino ), mTdImage.azimuth(), mTdImage.clino() ) );
         String date = mTdImage.date();

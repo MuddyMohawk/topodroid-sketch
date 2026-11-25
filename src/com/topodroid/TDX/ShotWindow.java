@@ -1220,7 +1220,7 @@ public class ShotWindow extends Activity
       // TDLog.v( "take photo with TopoDroid - prepare next photo returns " + ret + " path " + mMediaManager.getImageFilepath() );
       // new QCamCompass( this, this, (new MyBearingAndClino( mApp, mMediaManager.getImageFilepath()) ), this, false, false).show();  // false = with_box, false=with_delay
       MyBearingAndClino bearing_clino = new MyBearingAndClino( mApp, mMediaManager.getImageFilepath());
-      new QCamCompass( ctx, this, bearing_clino, this, false, false, camera, mMediaManager).show();  // false = with_box, false=with_delay
+      new QCamCompass( ctx, this, bearing_clino, this, false, false, camera).show();  // false = with_box, false=with_delay
     // } else {
     //   // TDLog.v( TAG + "take photo with Android");
     //   try {
@@ -1373,8 +1373,8 @@ public class ShotWindow extends Activity
   {
     // FIXME TITLE has to go
     // TDLog.v("Shot window: insert photo JPEG reftype " + mMediaManager.getRefType() );
-    mApp_mData.insertPhotoRecord( TDInstance.sid, mMediaManager.getPhotoId(), mMediaManager.getItemId(), "", TDUtil.currentDateTime(),
-      mMediaManager.getComment(), mMediaManager.getCamera(), mMediaManager.getCode(), mMediaManager.getRefType(), PhotoInfo.FORMAT_JPEG );
+    if (!SurveyAssets.savePhoto( TDInstance.sid, mMediaManager.getPhotoId(), mMediaManager.getItemId(), mMediaManager.getTitle(), TDUtil.currentDateTime(),
+      mMediaManager.getComment(), mMediaManager.getCamera(), mMediaManager.getCode(), mMediaManager.getRefType(), PhotoInfo.FORMAT_JPEG, mMediaManager.getImageFilepath())) return false;
     // FIXME NOTIFY ? no
     // TDLog.v("update display : insert phoito");
     updateDisplay( ); 
@@ -1384,18 +1384,17 @@ public class ShotWindow extends Activity
   public void insertPhotoBitmap( Bitmap bitmap )
   {
     long photo_id = mApp_mData.nextPhotoId( TDInstance.sid );
-    String file_path = TDPath.getSurveyNextImageFilepath( photo_id, PhotoInfo.FORMAT_PNG );
+    String file_path = SurveyAssets.scratch("png");
     // TDLog.v("Shot window: insert bitmap photo PNG " + file_path + " reftype " + mMediaManager.getRefType() );
     try {
-      FileOutputStream fos = new FileOutputStream( file_path );
-      bitmap.compress( Bitmap.CompressFormat.PNG, 0, fos );
-      fos.flush();
-      fos.close();
+      try (FileOutputStream fos = new FileOutputStream(file_path)) {
+        if (bitmap == null || !bitmap.compress(Bitmap.CompressFormat.PNG,0,fos)) throw new IOException("Could not save annotated photo");
+      }
       // N.B. use the next photo ID
-      mApp_mData.insertPhotoRecord( TDInstance.sid, mMediaManager.getPhotoId()+1, mMediaManager.getItemId(), "", TDUtil.currentDateTime(),
-        mMediaManager.getComment(), mMediaManager.getCamera(), mMediaManager.getCode(), mMediaManager.getRefType(), PhotoInfo.FORMAT_PNG );
+      SurveyAssets.savePhoto( TDInstance.sid, photo_id, mMediaManager.getItemId(), "", TDUtil.currentDateTime(),
+        mMediaManager.getComment(), mMediaManager.getCamera(), mMediaManager.getCode(), mMediaManager.getRefType(), PhotoInfo.FORMAT_PNG, file_path );
     } catch ( IOException e ) {
-      TDLog.e("BITMAP compress" );
+      TDToast.makeBad(e.getMessage());
     }
   }
 

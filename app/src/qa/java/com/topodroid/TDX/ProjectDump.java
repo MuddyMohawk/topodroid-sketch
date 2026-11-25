@@ -147,8 +147,13 @@ final class ProjectDump {
     Collections.sort(references);
     for (String ref : references) line(ref);
     for (String fact : media) line(fact);
-    File note = new File(new File(directory,"note"),survey + ".txt");
-    line("NOTE sha256=" + (note.exists() ? hash(note) : "NONE"));
+    if (SurveyAssets.ready(db)) {
+      String note = SurveyAssets.note(db);
+      line("NOTE sha256=" + (note == null ? "NONE" : hex(sha().digest(note.getBytes(java.nio.charset.StandardCharsets.UTF_8)))));
+    } else {
+      File note = new File(new File(directory,"note"),survey + ".txt");
+      line("NOTE sha256=" + (note.exists() ? hash(note) : "NONE"));
+    }
     projectConfig();
     Collections.sort(config);
     for (String fact : config) line("CONFIG " + fact);
@@ -213,8 +218,9 @@ final class ProjectDump {
         }
         String fact;
         if (photo || audio) {
-          File file = photo ? new File(new File(directory,"photo"), id + (number(row,"format")==PhotoInfo.FORMAT_PNG ? ".png" : ".jpg"))
-              : new File(new File(directory,"audio"), MediaInfo.getMediaName(id,type) + ".wav");
+          File file = SurveyAssets.ready(db) ? assetFile(number(row,"asset_id")) : photo
+              ? new File(new File(directory,"photo"),id + (number(row,"format")==PhotoInfo.FORMAT_PNG ? ".png" : ".jpg"))
+              : new File(new File(directory,"audio"),MediaInfo.getMediaName(id,type)+".wav");
           String digest = hash(file);
           (photo ? photos : audios).put(id,digest);
           fact = (photo ? "PHOTO" : "AUDIO") + " ref=" + ref
@@ -272,10 +278,8 @@ final class ProjectDump {
     if (version >= 303066) in.readUTF();
     List<String> options = Arrays.asList(in.readUTF().trim().split("\\s+"));
     String src = option(options,ReferencePointHelper.OPTION_REF_SRC);
-    File folder = new File(directory,"photo");
-    File file = src == null ? null : new File(folder,src);
-    if (file != null && !folder.getCanonicalFile().equals(file.getCanonicalFile().getParentFile()))
-      throw new IOException("Invalid reference image filename");
+    if (src != null) SurveyAssets.checkName(src);
+    File file = src == null ? null : (!SurveyAssets.ready(db) || !(sketches instanceof RowItemSource)) ? new File(new File(directory,"photo"),src) : assetFile(item.referenceAsset);
     references.add("REFIMAGE" + label + " file_sha256=" + hash(file) + " size=" + (file == null ? 0 : file.length())
         + " scrap=" + item.scrap + " x=" + x + " y=" + y + " orientation=" + angle + " scale=" + scale
         + " width=" + escape(option(options,ReferencePointHelper.OPTION_REF_W))
@@ -300,6 +304,12 @@ final class ProjectDump {
       out.append(Character.forDigit((value & 255) >>> 4,16)).append(Character.forDigit(value & 15,16));
     }
     return out.toString();
+  }
+
+  private File assetFile(long id) {
+    try (Cursor c = db.rawQuery("SELECT lower(hex(uuid)),ext FROM asset WHERE id=?",new String[]{Long.toString(id)})) {
+      return c.moveToFirst() ? new File(new File(directory,"assets"),c.getString(0)+"."+c.getString(1)) : null;
+    }
   }
 
   private static String hash(File file) throws IOException {

@@ -39,14 +39,12 @@ class MediaManager
   // private File    mImageFile;
   // private File    mAudioFile;
   private String  mImageFilepath;
-  private String  mAudioFilepath;
   private float   mMediaX, mMediaY;
 
   MediaManager( DataHelper data )
   {
     mData = data;
     mImageFilepath = null;
-    mAudioFilepath = null;
   }
 
   /**
@@ -68,7 +66,7 @@ class MediaManager
     mSize     = size;
     mCamera   = camera;
     mPhotoId  = mData.nextPhotoId( TDInstance.sid );
-    mImageFilepath = TDPath.getSurveyJpgFile( TDInstance.survey, Long.toString(mPhotoId) ); // photo file is "survey/id.jpg"
+    mImageFilepath = SurveyAssets.scratch("jpg");
     TDLog.v("Media Manager prepare photo id " + mPhotoId );
     // mImageFile = TDFile.getTopoDroidFile( mImageFilepath );
     return mPhotoId;
@@ -88,9 +86,6 @@ class MediaManager
     mComment  = comment;
     mCode     = null;
     mAudioId  = mData.nextAudioId( TDInstance.sid ); // , mItemId, mRefType  );
-    String audio_name = MediaInfo.getMediaName( mAudioId, mRefType  );
-    mAudioFilepath = TDPath.getSurveyWavFile( TDInstance.survey, audio_name ); // audio file is "survey/idX.wav"
-    // mAudioFile = TDFile.getTopoDroidFile( mAudioFilepath );
     return mAudioId;
   }
 

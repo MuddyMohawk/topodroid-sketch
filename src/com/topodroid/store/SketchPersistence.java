@@ -21,20 +21,27 @@ public final class SketchPersistence {
     public final Identity object;
     public final int scrap;
     public final byte[] bytes;
+    final long mediaId;
     public Capture(Identity object, int scrap, byte[] bytes) {
-      this.object = object; this.scrap = scrap; this.bytes = bytes;
+      this(object,scrap,bytes,0);
+    }
+
+    public Capture(Identity object, int scrap, byte[] bytes, long mediaId) {
+      this.object = object; this.scrap = scrap; this.bytes = bytes; this.mediaId = mediaId;
     }
   }
 
   /** Returns the decoded object's untouched bytes as the current writer encodes them. */
-  public interface Loader { byte[] load(long id, TdrCodec.Item item) throws java.io.IOException; }
+  public interface Loader { byte[] load(long id, TdrCodec.Item item, long referenceAsset) throws java.io.IOException; }
 
   private static final class State {
     final int scrap;
     final String order;
     final byte[] hash;
     final boolean deleted;
-    State(int scrap, String order, byte[] hash, boolean deleted) {
+    final long mediaId;
+    State(int scrap, String order, byte[] hash, boolean deleted, long mediaId) {
+      this.mediaId = mediaId;
       this.scrap = scrap; this.order = order; this.hash = hash; this.deleted = deleted;
     }
   }
@@ -60,16 +67,16 @@ public final class SketchPersistence {
     store.read(db -> {
       if (!SketchCutover.usesRows(db)) throw new StoreException("Drawing conversion has not completed");
       String[] args = {Long.toString(plot)};
-      try (Cursor c = db.rawQuery("SELECT id,scrap,ord,codec,data FROM sketch_item WHERE plot_id=? AND deleted=0"
+      try (Cursor c = db.rawQuery("SELECT id,scrap,ord,codec,data,coalesce(link_photo_id,link_audio_id,0),link_asset_id FROM sketch_item WHERE plot_id=? AND deleted=0"
           + " ORDER BY scrap,ord,uuid", args)) {
         while (c.moveToNext()) {
           long id = c.getLong(0);
-          TdrCodec.Item item = new TdrCodec.Item(c.getInt(3), c.getInt(1), c.getBlob(4));
-          sketch.baseline.put(id, new State(item.scrap, c.getString(2), SketchImport.sha256(loader.load(id, item)), false));
+          TdrCodec.Item item = new TdrCodec.Item(c.getInt(3), c.getInt(1), c.getBlob(4)).withMediaLink(c.getLong(5));
+          sketch.baseline.put(id, new State(item.scrap, c.getString(2), SketchImport.sha256(loader.load(id,item,c.getLong(6))), false,item.mediaId()));
         }
       } catch (java.io.IOException e) { throw StoreException.wrap(e); }
       try (Cursor c = db.rawQuery("SELECT id,scrap,ord FROM sketch_item WHERE plot_id=? AND deleted=1", args)) {
-        while (c.moveToNext()) sketch.baseline.put(c.getLong(0), new State(c.getInt(1), c.getString(2), null, true));
+        while (c.moveToNext()) sketch.baseline.put(c.getLong(0), new State(c.getInt(1), c.getString(2), null, true,0));
       }
       return null;
     });
@@ -108,7 +115,7 @@ public final class SketchPersistence {
       }
       last.put(item.scrap, order);
       byte[] hash = SketchImport.sha256(item.bytes);
-      boolean dataChanged = old == null || !Arrays.equals(hash, old.hash);
+      boolean dataChanged = old == null || item.mediaId != old.mediaId || !Arrays.equals(hash, old.hash);
       boolean moved = old == null || item.scrap != old.scrap || !order.equals(old.order);
       if (!dataChanged && !moved && !old.deleted) continue;
       ContentValues values = new ContentValues();
@@ -119,12 +126,12 @@ public final class SketchPersistence {
         values.put("codec", codec); values.put("data", item.bytes);
         values.put("kind", (int)record.kind); values.put("symbol", record.symbol);
       }
-      edits.add(new Edit(id, item.object, new State(item.scrap, order, hash, false), values, old != null && old.deleted));
+      edits.add(new Edit(id, item.object, new State(item.scrap, order, hash, false,item.mediaId), values, old != null && old.deleted));
     }
     for (Map.Entry<Long,State> entry : baseline.entrySet()) {
       State old = entry.getValue();
       if (!old.deleted && !seen.contains(entry.getKey()))
-        edits.add(new Edit(entry.getKey(), null, new State(old.scrap, old.order, old.hash, true), null, false));
+        edits.add(new Edit(entry.getKey(), null, new State(old.scrap, old.order, old.hash, true,old.mediaId), null, false));
     }
     return edits;
   }
@@ -143,6 +150,10 @@ public final class SketchPersistence {
         if (!c.moveToFirst() || !SketchCutover.usesRows(tx.db())) throw new StoreException("Sketch is no longer editable");
       }
       for (Edit edit : edits) {
+        if (edit.values != null && edit.values.containsKey("data")) {
+          TdrCodec.Item record = new TdrCodec.Item(codec,edit.state.scrap,edit.values.getAsByteArray("data"));
+          SketchMediaLinks.storeEdit(tx,edit.id,edit.values,record,edit.state.mediaId);
+        }
         if (edit.id == 0) edit.id = tx.insert("sketch_item", edit.values);
         else if (edit.state.deleted) tx.remove("sketch_item", edit.id);
         else {

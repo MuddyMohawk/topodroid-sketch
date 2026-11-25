@@ -9,12 +9,14 @@ interface SketchItemSource {
     final int scrap, codec;
     final byte[] bytes;
     final int mediaIdOffset;
+    final long referenceAsset;
 
     Item(int scrap, byte[] bytes, int mediaIdOffset) {
-      this(scrap,bytes,mediaIdOffset,0);
+      this(scrap,bytes,mediaIdOffset,0,0);
     }
 
-    Item(int scrap, byte[] bytes, int mediaIdOffset, int codec) {
+    Item(int scrap, byte[] bytes, int mediaIdOffset, int codec, long referenceAsset) {
+      this.referenceAsset = referenceAsset;
       this.codec = codec;
       this.scrap = scrap;
       this.bytes = bytes;

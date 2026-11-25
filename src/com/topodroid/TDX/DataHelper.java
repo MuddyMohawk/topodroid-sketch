@@ -5918,7 +5918,7 @@ public class DataHelper extends DataSetObservable
    * @param reftype   reference item type
    * @return content-value set
    */
-  private ContentValues makePhotoContentValues( long sid, long id, long shotid, long status, String title, String date, String comment, long camera, String code, long reftype, long format )
+  ContentValues makePhotoContentValues( long sid, long id, long shotid, long status, String title, String date, String comment, long camera, String code, long reftype, long format )
   {
     ContentValues cv = new ContentValues();
     cv.put( "surveyId",  sid );
@@ -6680,7 +6680,7 @@ public class DataHelper extends DataSetObservable
    */
   boolean needsSketchConversion(long sid) {
     try (ProjectRegistry.Connection project = db(sid)) {
-      return project.store != null && !com.topodroid.store.SketchCutover.usesRows(project.database);
+      return project.store != null && (!com.topodroid.store.SketchCutover.usesRows(project.database) || !SurveyAssets.ready(project.database));
     }
   }
 
@@ -6690,6 +6690,9 @@ public class DataHelper extends DataSetObservable
       java.io.File directory = new java.io.File(TDPath.getSurveyDir(name),"tdr");
       com.topodroid.store.SketchCutover.run(project.store,directory,name,
           () -> new SketchManagementService(this,sid).recoverInstalled(name),progress);
+      synchronized (project.store) {
+        SurveyAssets.convertLegacy(project.store,name);
+      }
     }
   }
 
@@ -6702,6 +6705,9 @@ public class DataHelper extends DataSetObservable
       long sid = registry.create(name,datamode);
       prepareSketches(sid,name,null);
       try (ProjectRegistry.Connection project = db(sid)) {
+        String missing = SurveyAssets.takeMissingNotice(project.store);
+        if (missing != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+            TDToast.makeWarn("Missing media in " + name + "\n" + missing));
         String changed = com.topodroid.store.SketchCutover.changedFileWarning(project.store,
             new java.io.File(TDPath.getSurveyDir(name),"tdr"));
         if (changed != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->

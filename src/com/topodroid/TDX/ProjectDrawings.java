@@ -51,7 +51,7 @@ public final class ProjectDrawings {
     }
   }
 
-  static void replace(Tx tx,long plot, List<TdrCodec.Item> items) {
+  static void replace(Tx tx,long plot, List<TdrCodec.Item> items) throws IOException {
     removeItems(tx,plot);
     Map<Integer,String> last = new HashMap<>();
     for (TdrCodec.Item item : items) {
@@ -61,7 +61,7 @@ public final class ProjectDrawings {
       ContentValues values = new ContentValues();
       values.put("plot_id",plot); values.put("scrap",item.scrap); values.put("ord",order);
       values.put("kind",(int)item.kind); values.put("codec",item.codec); values.put("symbol",item.symbol);
-      values.put("data",item.data);
+      com.topodroid.store.SketchMediaLinks.store(tx,values,item,item.mediaId());
       tx.insert("sketch_item",values);
     }
   }
@@ -129,10 +129,11 @@ public final class ProjectDrawings {
     drawing.projection = (int)plot.azimuth;
     RectF bounds = new RectF();
     Map<Integer,RectF> scrapBounds = new HashMap<>();
-    try (Cursor c = store.db().rawQuery("SELECT codec,scrap,data FROM sketch_item WHERE plot_id=? AND deleted=0"
+    try (Cursor c = store.db().rawQuery("SELECT codec,scrap,data,coalesce(link_photo_id,link_audio_id,0),link_asset_id FROM sketch_item WHERE plot_id=? AND deleted=0"
         + " ORDER BY scrap,ord,uuid",new String[]{Long.toString(plot.id)})) {
       while (c.moveToNext()) {
-        TdrCodec.Item item = new TdrCodec.Item(c.getInt(0), c.getInt(1), c.getBlob(2));
+        TdrCodec.Item item = new TdrCodec.Item(c.getInt(0), c.getInt(1), c.getBlob(2)).withMediaLink(c.getLong(3));
+        if (!c.isNull(4)) item = item.withReferenceLink();
         drawing.items.add(item);
         DrawingPath path = DrawingIO.decodeItem(item,0,0,survey);
         RectF scrap = scrapBounds.get(item.scrap);

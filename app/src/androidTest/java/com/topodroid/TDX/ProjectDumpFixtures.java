@@ -73,9 +73,21 @@ final class ProjectDumpFixtures {
           copy(in,drawing);
           write(file,drawing.toByteArray());
         } else {
-          out.putNextEntry(new ZipEntry(entry.getName()));
-          copy(in,out);
-          out.closeEntry();
+          ByteArrayOutputStream content = new ByteArrayOutputStream();
+          copy(in,content);
+          byte[] value = content.toByteArray();
+          String filename = entry.getName();
+          String folder = filename.endsWith(".wav") ? "audio" : filename.endsWith(".txt") ? "note"
+              : filename.endsWith(".jpg") || filename.endsWith(".png") ? "photo" : null;
+          if (folder != null) {
+            File legacy = new File(new File(TDPath.getSurveyDir(name),folder),filename);
+            if (!QaFixtureRule.owns(legacy)) throw new IOException("Expected QA media");
+            write(legacy,value);
+          } else {
+            out.putNextEntry(new ZipEntry(filename));
+            out.write(value);
+            out.closeEntry();
+          }
         }
       }
     }
@@ -84,7 +96,7 @@ final class ProjectDumpFixtures {
     assertTrue(Archiver.unArchive(app,new ByteArrayInputStream(zip)) >= 0);
     long sid = activate(name);
     try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
-      project.database.delete("meta","key='sketch_authority'",null);
+      project.database.delete("meta","key IN ('sketch_authority','media_authority','missing_media_notice')",null);
     }
     return sid;
   }
@@ -164,6 +176,7 @@ final class ProjectDumpFixtures {
     write(new File(TDPath.getSurveyNoteFile("Kitchen")),NOTE.getBytes(StandardCharsets.UTF_8));
     // Pin clock-generated fields so a second authoring run has the same semantic output.
     try (SQLiteDatabase db = writable()) {
+      db.delete("meta","key IN ('sketch_authority','media_authority')",null);
       db.execSQL("UPDATE surveys SET created=1700000000 WHERE id=?",new Object[]{sid});
       db.execSQL("UPDATE shots SET millis=1700000000 WHERE surveyId=?",new Object[]{sid});
     }
@@ -179,6 +192,7 @@ final class ProjectDumpFixtures {
   }
 
   private static void image(File file, boolean png, int color) throws IOException {
+    if (!file.getParentFile().isDirectory() && !file.getParentFile().mkdirs()) throw new IOException("Cannot create photo directory");
     Bitmap bitmap = Bitmap.createBitmap(12,8,Bitmap.Config.ARGB_8888);
     bitmap.eraseColor(color);
     bitmap.setPixel(2,3,0xffffffff);
@@ -236,29 +250,29 @@ final class ProjectDumpFixtures {
   }
 
   /** Author a v60 input from the isolated candidate projects, even after the production cutover. */
-  static void packLegacy(File root,ZipOutputStream out) throws IOException {
+  void packLegacy(File root,ZipOutputStream out) throws IOException {
     if (!QaFixtureRule.owns(root)) throw new IOException("Expected a QA work folder");
     File fixture = File.createTempFile("v60-",".sqlite",QaFixtureRule.root());
     try {
+      // The original project schema has the v60 survey columns, with one extra project meta table.
+      try (InputStream in = asset("fixtures/schema/kitchen-v1.sqlite"); OutputStream dest = new FileOutputStream(fixture)) {
+        copy(in,dest);
+      }
       try (SQLiteDatabase db = SQLiteDatabase.openDatabase(fixture.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
-        boolean schema = false;
+        String[] tables = {"surveys","shots","stations","plots","fixeds","photos","audios","sensors","originals","configs"};
+        db.execSQL("DROP TABLE meta");
+        for (String table : tables) db.delete(table,null,null);
         for (String survey : new String[]{"Demo","Kitchen"}) {
           db.execSQL("ATTACH DATABASE ? AS project",new Object[]{new File(root,survey+"/project.sqlite").getPath()});
-          try (android.database.Cursor tables = db.rawQuery("SELECT name,sql FROM project.sqlite_master "
-              + "WHERE type='table' AND name NOT IN ('meta','android_metadata') AND name NOT LIKE 'sqlite_%'",null)) {
-            while (tables.moveToNext()) {
-              String table=tables.getString(0);
-              if (!schema) db.execSQL(tables.getString(1));
-              java.util.List<String> columns = new java.util.ArrayList<>();
-              try (android.database.Cursor fields=db.rawQuery("PRAGMA project.table_info("+table+")",null)) {
-                while (fields.moveToNext()) columns.add("\""+fields.getString(1).replace("\"","\"\"")+"\"");
-              }
-              String names=android.text.TextUtils.join(",",columns);
-              db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+names+" FROM project."+table);
+          for (String table : tables) {
+            java.util.List<String> columns = new java.util.ArrayList<>();
+            try (android.database.Cursor fields = db.rawQuery("PRAGMA main.table_info("+table+")",null)) {
+              while (fields.moveToNext()) columns.add(fields.getString(1));
             }
+            String names = android.text.TextUtils.join(",",columns);
+            db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+names+" FROM project."+table);
           }
           db.execSQL("DETACH DATABASE project");
-          schema = true;
         }
         db.execSQL("ATTACH DATABASE ? AS catalog",new Object[]{new File(root,"catalog.sqlite").getPath()});
         db.execSQL("INSERT INTO configs (key,value) SELECT key,value FROM catalog.config");
@@ -268,24 +282,26 @@ final class ProjectDumpFixtures {
       out.putNextEntry(new ZipEntry("distox14.sqlite"));
       try (InputStream in = new FileInputStream(fixture)) { copy(in,out); }
       out.closeEntry();
-      pack(root,root,out);
-    } finally { SQLiteDatabase.deleteDatabase(fixture); }
-  }
-
-  private static void pack(File root,File dir,ZipOutputStream out) throws IOException {
-    File[] children = dir.listFiles();
-    if (children == null) throw new IOException("Cannot enumerate " + dir);
-    Arrays.sort(children);
-    for (File child : children) {
-      String name = root.toURI().relativize(child.toURI()).getPath();
-      if (dir.equals(root) && !child.isDirectory() || child.getName().startsWith("project.sqlite")) continue;
-      out.putNextEntry(new ZipEntry(name));
-      if (child.isFile()) {
-        try (InputStream in = new FileInputStream(child)) { copy(in,out); }
+      for (String survey : new String[]{"Demo","Kitchen"}) {
+        activate(survey);
+        File archive = File.createTempFile("fixture-", ".zip",QaFixtureRule.root());
+        try {
+          if (!new Archiver().archiveSurvey(app,Uri.fromFile(archive))) throw new IOException("Could not export QA fixture");
+          try (ZipInputStream input = new ZipInputStream(new FileInputStream(archive))) {
+            ZipEntry entry;
+            while ((entry = input.getNextEntry()) != null) {
+              String name = entry.getName();
+              String folder = name.endsWith(".tdr") ? "tdr" : name.endsWith(".wav") ? "audio"
+                  : name.equals(survey+".txt") ? "note" : name.endsWith(".jpg") || name.endsWith(".png") ? "photo" : null;
+              if (folder == null) continue;
+              out.putNextEntry(new ZipEntry(survey+"/"+folder+"/"+name));
+              copy(input,out);
+              out.closeEntry();
+            }
+          }
+        } finally { archive.delete(); }
       }
-      out.closeEntry();
-      if (child.isDirectory()) pack(root,child,out);
-    }
+    } finally { SQLiteDatabase.deleteDatabase(fixture); }
   }
 
   static void unpack(File root, InputStream input) throws IOException {

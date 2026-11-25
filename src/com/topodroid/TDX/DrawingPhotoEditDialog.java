@@ -61,7 +61,7 @@ class DrawingPhotoEditDialog extends MyDialog
     // mParent = parent;
     // mApp    = app;
     mPhoto    = photo;
-    mFilename = TDPath.getSurveyJpgFile( TDInstance.survey, Long.toString(mPhoto.mId) );
+    mFilename = SurveyAssets.mediaPath(TDInstance.sid,"photos","asset_id",mPhoto.mId);
     mGeoCode     = mPhoto.getCode();
     // TDLog.v( "DrawingPhotoEditDialog code <" + mGeoCode + ">" );
     
@@ -96,6 +96,7 @@ class DrawingPhotoEditDialog extends MyDialog
       iVimage.setOnClickListener( this );
     } else {
       iVimage.setVisibility( View.GONE );
+      if (mFilename == null) ((TextView)findViewById(R.id.photo_azimuth)).setText(R.string.media_pending);
     }
 
     buttonOK.setOnClickListener( this );

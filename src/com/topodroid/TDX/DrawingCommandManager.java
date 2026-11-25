@@ -2846,8 +2846,12 @@ public class DrawingCommandManager
   void loadSketchRows(ProjectStore store, long plot, String survey) {
     List<DrawingPath> paths = new ArrayList<>();
     SymbolsPalette palette = BrushManager.preparePalette();
-    SketchPersistence loaded = SketchPersistence.load(store, plot, TDVersion.compatCode(), (id, item) -> {
+    SketchPersistence loaded = SketchPersistence.load(store, plot, TDVersion.compatCode(), (id, item, referenceAsset) -> {
       DrawingPath path = DrawingIO.decodeItem(item, 0, 0, survey);
+      if (path instanceof DrawingReferencePath) {
+        java.io.File file = referenceAsset == 0 ? null : new com.topodroid.store.AssetStore(store).file(referenceAsset);
+        ((DrawingReferencePath)path).bindAsset(file);
+      }
       if (path.mScrap != item.scrap) throw new java.io.IOException("Drawing scrap differs from saved item");
       path.setItemId(id);
       paths.add(path);
@@ -2856,7 +2860,7 @@ public class DrawingCommandManager
         else if (item.kind == 'A') palette.addAreaFilename(item.symbol);
         else palette.addPointFilename(item.symbol);
       }
-      return DrawingIO.encodeItem(path, -1);
+      return DrawingIO.captureItem(path, -1);
     });
     for (DrawingPath path : paths) {
       if (path instanceof DrawingStationUser) addUserStation((DrawingStationUser)path);
@@ -2882,7 +2886,9 @@ public class DrawingCommandManager
             DrawingPath path = (DrawingPath)cmd;
             // A picture is part of its owning photo's Y record.
             if (path.mType == DrawingPath.DRAWING_PATH_STATION || path instanceof DrawingPicturePath) continue;
-            result.add(new SketchPersistence.Capture(path, scrap.mScrapIdx, DrawingIO.encodeItem(path, -1)));
+            long mediaId = path instanceof DrawingPhotoPath ? ((DrawingPhotoPath)path).getId()
+                : path instanceof DrawingAudioPath ? ((DrawingAudioPath)path).getId() : 0;
+            result.add(new SketchPersistence.Capture(path, scrap.mScrapIdx, DrawingIO.captureItem(path,-1), mediaId));
           }
         }
         synchronized (TDPath.mStationsLock) {

@@ -192,10 +192,9 @@ public class DrawingPhotoPath extends DrawingPointPath
   @Override
   void toTCsurvey( PrintWriter pw, String survey, String cave, String branch, String bind /* , DrawingUtil mDrawingUtil */ )
   { 
-    String subdir = survey + "/photo"; // "photo/" + survey;
-    String name   = mId + ".jpg"; // Long.toString(mId) + ".jpg";
-    if ( TDFile.hasMSfile( subdir, name ) ) {
-      byte[] buf = TDExporter.readFileBytes( subdir, name );
+    String path = SurveyAssets.photoPath(TopoDroidApp.mData.getSurveyId(survey),mId);
+    if (path != null) {
+      byte[] buf = TDExporter.readFileBytes(path);
       if ( buf != null ) {
         pw.format("<item type=\"point\" name=\"photo\" cave=\"%s\" branch=\"%s\" text=\"%s\" ", cave, branch, ((mPointText == null)? "" : mPointText) );
         if ( bind != null ) pw.format(" bind=\"%s\" ", bind );
@@ -217,6 +216,11 @@ public class DrawingPhotoPath extends DrawingPointPath
   @Override
   void toDataStream( DataOutputStream dos, int scrap )
   {
+    toDataStream(dos,scrap,mId);
+  }
+
+  void toDataStream(DataOutputStream dos, int scrap, long mediaId)
+  {
     try {
       dos.write( 'Y' );
       dos.writeFloat( cx );
@@ -231,7 +235,7 @@ public class DrawingPhotoPath extends DrawingPointPath
         dos.writeInt( (scrap >= 0)? scrap : mScrap );
       dos.writeUTF( ( mPointText != null )? mPointText : "" );
       dos.writeUTF( ( mOptions != null )? mOptions : "" );
-      dos.writeInt( ((int)mId) );
+      dos.writeInt((int)mediaId);
       dos.writeUTF( (mGeoCode != null)? mGeoCode : "" );
       // TDLog.v( "PHOTO id " + mId + " (" + cx + " " + cy + ") geocode <" + mGeoCode + ">");
       if ( mPicture != null ) {
@@ -256,11 +260,6 @@ public class DrawingPhotoPath extends DrawingPointPath
   void destructor()
   {
     TopoDroidApp.mData.deletePhotoRecord( TDInstance.sid, mId );
-    TDFile.deleteFile( TDPath.getSurveyJpgFile( TDInstance.survey, Long.toString( mId ) ) );
-    String png = TDPath.getSurveyPngFile( TDInstance.survey, Long.toString( mId ) );
-    if ( TDFile.hasTopoDroidFile( png ) ) {
-      TDFile.deleteFile( png );
-    }
-    
+
   }
 }

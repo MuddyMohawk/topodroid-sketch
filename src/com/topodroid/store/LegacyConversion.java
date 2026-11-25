@@ -211,8 +211,13 @@ public final class LegacyConversion {
     StringBuilder sourceColumns = new StringBuilder();
     try (Cursor c = db.rawQuery("PRAGMA main.table_info(" + table + ")",null)) {
       while (c.moveToNext()) {
+        String field = c.getString(1);
+        // These columns belong to the project schema and have no v60 source.
+        if ((table.equals("surveys") && field.equals("note"))
+            || ((table.equals("photos") || table.equals("audios")) && field.equals("asset_id"))
+            || (table.equals("plots") && (field.equals("section_jpg_asset_id") || field.equals("section_png_asset_id")))) continue;
         if (columns.length() > 0) { columns.append(','); sourceColumns.append(','); }
-        String column = c.getString(1).replace("\"","\"\"");
+        String column = field.replace("\"","\"\"");
         columns.append('"').append(column).append('"');
         sourceColumns.append("src.\"").append(column).append('"');
       }

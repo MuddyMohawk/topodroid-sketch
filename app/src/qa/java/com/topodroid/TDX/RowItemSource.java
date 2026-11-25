@@ -25,12 +25,12 @@ final class RowItemSource implements SketchItemSource {
       version = c.isNull(2) ? 0 : c.getInt(2);
     }
     List<Item> items = new ArrayList<>();
-    try (Cursor c = db.rawQuery("SELECT scrap,codec,data FROM sketch_item WHERE plot_id=? AND deleted=0"
+    try (Cursor c = db.rawQuery("SELECT scrap,codec,data,coalesce(link_photo_id,link_audio_id,0),link_asset_id FROM sketch_item WHERE plot_id=? AND deleted=0"
         + " ORDER BY scrap,ord,uuid", new String[]{id})) {
       while (c.moveToNext()) {
         int codec = c.getInt(1);
-        TdrCodec.Item item = new TdrCodec.Item(codec, c.getInt(0), c.getBlob(2));
-        items.add(new Item(item.scrap, item.data, item.mediaIdOffset, codec));
+        TdrCodec.Item item = new TdrCodec.Item(codec, c.getInt(0), c.getBlob(2)).withMediaLink(c.getLong(3));
+        items.add(new Item(item.scrap, item.data, item.mediaIdOffset, codec,c.getLong(4)));
       }
     }
     if (version == 0 && !hasItems) return null;

@@ -92,7 +92,7 @@ public class ProjectDumpInstrumentedTest {
     try (ProjectStore store = ProjectStore.open(project);
          Cursor c = store.db().rawQuery("SELECT (SELECT count(*) FROM sketch_item),"
              + "(SELECT count(*) FROM sketch_import),(SELECT count(*) FROM meta WHERE key='sketch_authority')", null)) {
-      assertEquals(3, store.db().getVersion());
+      assertEquals(com.topodroid.store.Migrations.VERSION, store.db().getVersion());
       assertTrue(c.moveToFirst());
       assertEquals(0, c.getInt(0)); assertEquals(0, c.getInt(1)); assertEquals(0, c.getInt(2));
     }
@@ -214,8 +214,7 @@ public class ProjectDumpInstrumentedTest {
     // The active survey is Kitchen while the first dump resolves Demo's files.
     assertEquals(golden("Demo"),dumpTwice(demo));
     assertEquals(golden("Kitchen"),dumpTwice(kitchen));
-    File note = new File(TDPath.getSurveyNoteFile("Kitchen"));
-    assertEquals(ProjectDumpFixtures.NOTE,new String(LegacySketchJournalFixture.read(note),StandardCharsets.UTF_8));
+    assertEquals(ProjectDumpFixtures.NOTE,SurveyAssets.readNote("Kitchen"));
   }
 
   @Test public void legacyFolderMatchesBothGoldensAtStoredPrecision() throws Exception {
@@ -298,7 +297,8 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(fixtures.app.renameCurrentSurvey(sid,"Renamed"));
     assertFalse(previous.exists());
     assertEquals(sid,TopoDroidApp.mData.getSurveyId("Renamed"));
-    assertArrayEquals(note,LegacySketchJournalFixture.read(new File(renamed,"note/Renamed.txt")));
+    assertArrayEquals(note,LegacySketchJournalFixture.read(new File(renamed,"note/Kitchen.txt")));
+    assertEquals(new String(note,StandardCharsets.UTF_8),SurveyAssets.readNote("Renamed"));
     for (File drawing : drawings) {
       assertArrayEquals(originals.get(drawing.getName()),LegacySketchJournalFixture.read(new File(new File(renamed,"tdr"),drawing.getName())));
       String newName = "Renamed-"+drawing.getName().substring("Kitchen-".length());
@@ -339,9 +339,8 @@ public class ProjectDumpInstrumentedTest {
     String precise = dumpTwice(kitchen);
     assertPrecision(precise);
     writeGolden(out,"legacy-Kitchen",precise);
-    TopoDroidApp.mData.closeDatabase();
     try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(new File(out,"legacy-workdir-v60.zip")))) {
-      ProjectDumpFixtures.packLegacy(legacy,zip);
+      fixtures.packLegacy(legacy,zip);
     }
     if ("true".equals(InstrumentationRegistry.getArguments().getString("project_fixture_output"))) {
       File dest = new File(fixtures.app.getExternalFilesDir(null),"project-dump-" + System.currentTimeMillis());
@@ -546,29 +545,18 @@ public class ProjectDumpInstrumentedTest {
     List<SketchSummary> order = new SketchManagementService(TopoDroidApp.mData,sid).list();
     List<Long> newOrder = new ArrayList<>();
     for (SketchSummary sketch : order) newOrder.add(sketch.id()+offsets.get("plots"));
-    for (long id : before.get("photos")) {
-      File folder = new File(TDPath.getSurveyPhotoDir("Kitchen"));
-      File old = new File(folder,id + ".jpg");
-      String ext = old.exists() ? ".jpg" : ".png";
-      assertTrue(new File(folder,id+ext).renameTo(new File(folder,(id+offsets.get("photos"))+ext)));
-    }
-    for (long id : before.get("audios")) {
-      File folder = new File(TDPath.getSurveyAudioDir("Kitchen"));
-      assertTrue(new File(folder,id+"p.wav").renameTo(new File(folder,(id+offsets.get("audios"))+"p.wav")));
-    }
     List<PlotInfo> plots = TopoDroidApp.mData.selectAllPlots(sid);
     try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
       project.store.write(tx -> {
-        try (Cursor c = tx.db().rawQuery("SELECT id,plot_id,codec,scrap,data FROM sketch_item ORDER BY id",null)) {
+        try (Cursor c = tx.db().rawQuery("SELECT id,plot_id,codec,scrap,data,link_photo_id,link_audio_id FROM sketch_item ORDER BY id",null)) {
           while (c.moveToNext()) {
             android.content.ContentValues values = new android.content.ContentValues();
             byte[] bytes = c.getBlob(4);
             com.topodroid.store.TdrCodec.Item item = new com.topodroid.store.TdrCodec.Item(c.getInt(2),c.getInt(3),bytes);
             if (item.mediaIdOffset >= 0) {
-              ByteBuffer record = ByteBuffer.wrap(bytes);
-              int ref = record.getInt(item.mediaIdOffset);
-              record.putInt(item.mediaIdOffset,ref + offsets.get(item.kind == 'Y' ? "photos" : "audios"));
-              values.put("data",bytes);
+              assertEquals(0,item.mediaId());
+              if (item.kind == 'Y') values.put("link_photo_id",c.getLong(5)+offsets.get("photos"));
+              else values.put("link_audio_id",c.getLong(6)+offsets.get("audios"));
             }
             values.put("plot_id",c.getLong(1)+offsets.get("plots"));
             tx.update("sketch_item",c.getLong(0),values);
@@ -616,11 +604,10 @@ public class ProjectDumpInstrumentedTest {
   @Test public void fileBytesPrecisionAttachmentsAndShotOrderEachChangeTheDump() throws Exception {
     long sid = fixtures.importAsset("Kitchen");
     String baseline = ProjectDump.dump(sid);
-    File photos = new File(TDPath.getSurveyPhotoDir("Kitchen"));
     try (SQLiteDatabase db = ProjectDumpFixtures.writable()) {
       long photo = ids(db,"photos",sid).get(0);
-      for (String file : new String[]{photo+".jpg","reference-grid.png"}) {
-        try (RandomAccessFile rw = new RandomAccessFile(new File(photos,file),"rw")) {
+      for (String file : new String[]{SurveyAssets.mediaPath(sid,"photos","asset_id",photo),ReferencePointHelper.getSurveyAssetPath("reference-grid.png")}) {
+        try (RandomAccessFile rw = new RandomAccessFile(file,"rw")) {
           int value = rw.readUnsignedByte();
           rw.seek(0); rw.write(value ^ 1);
           assertNotEquals(file,baseline,ProjectDump.dump(sid));

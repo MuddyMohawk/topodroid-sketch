@@ -2368,7 +2368,10 @@ selection.mHotItem.getHandleRole() );
 
   File getSurveyPhotoFile( String surveyName, String sourceName )
   {
-    return new File( new File( getSurveyDir( surveyName ), "photo" ), sourceName );
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(TopoDroidApp.mData.getSurveyId(surveyName))) {
+      long asset = com.topodroid.store.AssetStore.namedAsset(project.database,sourceName,com.topodroid.store.AssetStore.REFERENCE_IMAGE);
+      return new com.topodroid.store.AssetStore(project.store).file(asset);
+    }
   }
 
   File createReferenceFixtureInDownloads( String filename, boolean jpeg ) throws Exception

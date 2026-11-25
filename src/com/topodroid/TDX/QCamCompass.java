@@ -63,7 +63,6 @@ class QCamCompass extends Dialog
 
   private Activity mParent; // parent activity;
   private IPhotoInserter mInserter;
-  private MediaManager   mMediaManager;
   private QCamDrawingSurface mSurface = null;
   private QCamDrawingTexture mTexture = null; // TEXTURE
   private PhotoSurface       mPhotoSurface = null;
@@ -113,7 +112,6 @@ class QCamCompass extends Dialog
    * @param with_box   ...
    * @param with_delay ...
    * @param camera     camera API (1 or 2)
-   * @param media_manager media manager (can be null)
    *
    * @note QCamCompass is used by
    *   - DrawingWindow to take photo (with old Camera API)
@@ -124,8 +122,7 @@ class QCamCompass extends Dialog
    *   - 2: Camera2: QCamDrawingTexture
    *   - 3: Android camera (intent) UNUSED
    */
-  QCamCompass( Context context, Activity parent, IBearingAndClino callback, IPhotoInserter inserter, boolean with_box, boolean with_delay, int camera,
-               MediaManager media_manager )
+  QCamCompass( Context context, Activity parent, IBearingAndClino callback, IPhotoInserter inserter, boolean with_box, boolean with_delay, int camera )
   {
     super( context );
     StylusOnlyInputController.guardWindow( getWindow() );
@@ -138,7 +135,6 @@ class QCamCompass extends Dialog
     mWithBox   = with_box;
     mWithDelay = with_delay;
     mCamera    = camera;
-    mMediaManager = media_manager;
     // TDLog.v( "QCAM compass. Box " + mWithBox + " Delay " + mWithDelay + " Camera " + mCamera );
   }
 
@@ -246,7 +242,7 @@ class QCamCompass extends Dialog
     ll_buttons.setMinimumHeight( size + 20 );
     buttonClick  = MyButton.getButton( mContext, this, R.drawable.iz_camera_red );
     ll_buttons.addView( buttonClick, lp );
-    if ( mCamera != PhotoInfo.CAMERA_TOPODROID && TDLevel.overExpert ) {
+    if (mInserter != null && mCamera != PhotoInfo.CAMERA_TOPODROID && TDLevel.overExpert) {
       buttonEdit   = MyButton.getButton( mContext, this, R.drawable.iz_edit_off );
       ll_buttons.addView( buttonEdit, lp );
     }
@@ -429,16 +425,7 @@ class QCamCompass extends Dialog
               mHasSaved = mCallback.setJpegData( mTexture.getJpegData() );
               // TDLog.v( "QCAM compass: Texture set jpeg data returns " + mHasSaved );
             }
-            if ( mHasSaved ) {
-              if ( mMediaManager != null && mMediaManager.getRefType() == MediaInfo.TYPE_XSECTION ) {
-                // TDLog.v("QCAM comapss: insert or update photo record in database: id " + mMediaManager.getPhotoId() + " item_id " + mMediaManager.getItemId() );
-                TopoDroidApp.mData.insertOrUpdatePhoto( TDInstance.sid, mMediaManager.getPhotoId(), mMediaManager.getItemId(),
-                  mMediaManager.getTitle(), TDUtil.currentDateTime(), 
-                  mMediaManager.getComment(), mMediaManager.getCamera(), "",  // geocode=""
-                  (int)(mMediaManager.getRefType()) /* MediaInfo.TYPE_XSECTION */ , PhotoInfo.FORMAT_JPEG );
-                mHasInserted = true;
-              }
-            } else {
+            if (!mHasSaved) {
               // if ( mSurface != null ) {
                 TDToast.makeBad( getString( R.string.photo_not_ready ) );
               // } else if ( mTexture != null ) {
@@ -467,7 +454,12 @@ class QCamCompass extends Dialog
         }
       } else if ( mMode == MODE_EDIT ) {
         // TDLog.v( "QCAM compass. Button save/edit, mode EDIT ");
-        if ( mPhotoSurface != null ) {
+        if (mPhotoSurface != null && mInserter != null) {
+          // Publish the original before allocating the annotated image's photo ID.
+          if (!mHasInserted) {
+            mHasInserted = mInserter.insertPhoto();
+            if (!mHasInserted) return;
+          }
           mInserter.insertPhotoBitmap( mPhotoSurface.getDrawnBitmap() );
         }
         dismiss();

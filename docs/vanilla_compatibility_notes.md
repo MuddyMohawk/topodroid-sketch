@@ -4,6 +4,8 @@
 
 - A Sketch work folder stores each survey in its own `project.sqlite`. In schema v3, check `meta.sketch_authority`. After conversion (`rows`), live strokes are in `sketch_item` and any old TDRs are frozen. Native survey ZIPs still contain ordinary TDR entries and v60 `survey.sql`. A converter reading live Sketch data must open the project folder, since the retained `distox14.sqlite` holds the pre-conversion survey state.
 
+- With schema v4, live media bytes reside in UUID-named files under each project’s `assets/`, and the survey note lives in `surveys.note`. Native ZIPs emit the original media names and TDR media IDs. Section JPG and PNG entries follow the current section name, and unmatched attachments retain their filenames.
+
 - Native Sketch ZIPs carry sketch ordering in optional `sketch_order.json`, keyed by plan plot names and including deleted pairs. Import resolves names to local IDs; missing or invalid ordering falls back to ID order. A future Vanilla conversion may omit this presentation metadata.
 
 - Large PNG exports created before bounded raster rendering can omit area fills on older Android; regenerate affected PNGs from the original sketches before using them for interchange.

@@ -27,6 +27,7 @@ final class SurveyTransfer {
   private final boolean split;
   private final Map<String,List<Long>> copied = new HashMap<>();
   private final Map<File,File> files = new HashMap<>();
+  private final Map<Long,Long> transferredAssets = new HashMap<>();
   private final Set<String> stations = new HashSet<>();
   private final Set<Long> plots = new HashSet<>(), stationPhotos = new HashSet<>();
   private final File fromDir, toDir;
@@ -58,10 +59,8 @@ final class SurveyTransfer {
     String receipt = "pending_transfer:" + sourceUuid + ":" + first + ":" + split;
     fromStore.sketchSaves().flush();
     toStore.sketchSaves().flush();
-    if (split) {
-      TopoDroidApp.mData.prepareSketches(oldSid,fromDir.getName(),null);
-      TopoDroidApp.mData.prepareSketches(sid,toDir.getName(),null);
-    }
+    TopoDroidApp.mData.prepareSketches(oldSid,fromDir.getName(),null);
+    TopoDroidApp.mData.prepareSketches(sid,toDir.getName(),null);
     source.beginTransaction();
     try {
       target.beginTransaction();
@@ -114,11 +113,18 @@ final class SurveyTransfer {
       }
       source.setTransactionSuccessful();
     } finally { source.endTransaction(); }
-    for (Map.Entry<File,File> file : files.entrySet()) {
-      if (file.getKey().exists() && equalFiles(file.getKey(),file.getValue()) && !file.getKey().delete())
-        throw new IOException("Could not remove copied file " + file.getKey());
-    }
     target.delete("meta","key=?",new String[]{receipt});
+  }
+
+  private void translateAsset(ContentValues row, String column) throws IOException {
+    Long id = row.getAsLong(column);
+    if (id == null) return;
+    Long mapped = transferredAssets.get(id);
+    if (mapped == null) {
+      mapped = new com.topodroid.store.AssetStore(toStore).copyFrom(new com.topodroid.store.AssetStore(fromStore),id);
+      transferredAssets.put(id,mapped);
+    }
+    row.put(column,mapped);
   }
 
   /** Check the installed destination rows before the source transaction is allowed to remove anything. */
@@ -131,11 +137,12 @@ final class SurveyTransfer {
     toStore.write(tx -> {
       for (long plot : plots) {
         String[] args = {Long.toString(plot)};
-        String query = "SELECT scrap,ord,codec,kind,symbol,data FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid";
+        String query = "SELECT scrap,ord,codec,kind,symbol,data,link_photo_id,link_audio_id,link_asset_id FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid";
         try (Cursor original = source.rawQuery(query,args)) {
           if (!retry) {
             while (original.moveToNext()) {
               ContentValues row = values(original);
+              translateAsset(row,"link_asset_id");
               row.put("plot_id",plot);
               row.put("data",SketchDrawingRewrite.rewriteItem(original.getInt(2),original.getBlob(5),names,0,0));
               tx.insert("sketch_item",row);
@@ -147,8 +154,13 @@ final class SurveyTransfer {
           }
           try (Cursor installed = target.rawQuery(query,args)) {
             while (original.moveToNext()) {
+              ContentValues expected = values(original);
+              translateAsset(expected,"link_asset_id");
               if (!installed.moveToNext() || original.getInt(0)!=installed.getInt(0)
                   || !original.getString(1).equals(installed.getString(1)) || original.getInt(2)!=installed.getInt(2)
+                  || !java.util.Objects.equals(expected.getAsLong("link_asset_id"),installed.isNull(8) ? null : installed.getLong(8))
+                  || !java.util.Objects.equals(original.getString(6),installed.getString(6))
+                  || !java.util.Objects.equals(original.getString(7),installed.getString(7))
                   || original.getInt(3)!=installed.getInt(3) || !java.util.Objects.equals(original.getString(4),installed.getString(4))
                   || !java.util.Arrays.equals(SketchDrawingRewrite.rewriteItem(original.getInt(2),original.getBlob(5),names,0,0),installed.getBlob(5)))
                 throw new IOException("Destination drawing differs from the source");
@@ -200,6 +212,8 @@ final class SurveyTransfer {
       case "fixeds": return stations.contains(row.getAsString("station"));
       case "plots":
         if (!stations.contains(row.getAsString("start"))) return false;
+        translateAsset(row,"section_jpg_asset_id");
+        translateAsset(row,"section_png_asset_id");
         plots.add(row.getAsLong("id"));
         return true;
       default:
@@ -212,13 +226,7 @@ final class SurveyTransfer {
         } else if (type == MediaInfo.TYPE_PLOT || type == MediaInfo.TYPE_XSECTION) {
           if (!plots.contains(ref)) return false;
         } else if (!table.equals("photos") || !stationPhotos.contains(mediaId)) return false;
-        if (table.equals("photos")) {
-          String ext = row.getAsInteger("format") == PhotoInfo.FORMAT_PNG ? ".png" : ".jpg";
-          addFile("photo",mediaId+ext,mediaId+ext);
-        } else if (table.equals("audios")) {
-          String name=MediaInfo.getMediaName(mediaId,type)+".wav";
-          addFile("audio",name,name);
-        }
+        translateAsset(row,"asset_id");
         return true;
     }
   }

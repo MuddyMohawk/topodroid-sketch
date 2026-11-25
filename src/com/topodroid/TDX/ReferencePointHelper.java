@@ -23,11 +23,9 @@ import android.graphics.RectF;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
-import java.util.UUID;
 
 class ReferencePointHelper
 {
@@ -228,63 +226,31 @@ class ReferencePointHelper
     String ext = normalizeImageExtension( uri );
     if ( ext == null ) return null;
 
-    String source_name = UUID.randomUUID().toString().replace( "-", "" ) + ext;
-    String path = getSurveyAssetPath( source_name );
-    if ( path == null ) return null;
-
-    byte[] buffer = new byte[8192];
-    ContentResolver resolver = TDInstance.getContentResolver();
-    try {
-      InputStream input = resolver.openInputStream( uri );
-      if ( input == null ) return null;
-      FileOutputStream output = TDFile.getFileOutputStream( path );
-      if ( output == null ) {
-        input.close();
-        return null;
-      }
-      try {
-        int read;
-        while ( ( read = input.read( buffer ) ) >= 0 ) {
-          if ( read > 0 ) output.write( buffer, 0, read );
-        }
-      } finally {
-        try { output.close(); } catch ( IOException e ) { TDLog.e( e.getMessage() ); }
-        try { input.close(); } catch ( IOException e ) { TDLog.e( e.getMessage() ); }
-      }
-    } catch ( IOException e ) {
-      TDLog.e( "reference image copy failed " + e.getMessage() );
-      TDFile.deleteFile( path );
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(TDInstance.sid);
+         InputStream input = TDInstance.getContentResolver().openInputStream(uri)) {
+      if (input == null || project.store == null) return null;
+      com.topodroid.store.AssetStore assets = new com.topodroid.store.AssetStore(project.store);
+      long id = assets.put(input,com.topodroid.store.AssetStore.REFERENCE_IMAGE,ext.substring(1),null);
+      java.io.File file = assets.file(id);
+      BitmapFactory.Options options = new BitmapFactory.Options();
+      options.inJustDecodeBounds = true;
+      BitmapFactory.decodeFile(file.getPath(),options);
+      if (options.outWidth <= 0 || options.outHeight <= 0) return null;
+      return new ImportedImage(file.getName(),options.outWidth,options.outHeight);
+    } catch (IOException | com.topodroid.store.StoreException e) {
+      TDLog.e("Reference image: " + e.getMessage());
       return null;
     }
+  }
 
-    BitmapFactory.Options options = new BitmapFactory.Options();
-    options.inJustDecodeBounds = true;
-    BitmapFactory.decodeFile( path, options );
-    if ( options.outWidth <= 0 || options.outHeight <= 0 ) {
-      TDFile.deleteFile( path );
-      return null;
+  static String getSurveyAssetPath(String source) {
+    if (source == null || TopoDroidApp.mData == null || TDInstance.sid < 0) return null;
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(TDInstance.sid)) {
+      if (project.store == null) return null;
+      long id = com.topodroid.store.AssetStore.namedAsset(project.database,source,com.topodroid.store.AssetStore.REFERENCE_IMAGE);
+      java.io.File file = id == 0 ? null : new com.topodroid.store.AssetStore(project.store).file(id);
+      return file == null ? null : file.getPath();
     }
-    return new ImportedImage( source_name, options.outWidth, options.outHeight );
-  }
-
-  static void deleteOwnedAsset( DrawingPointPath point )
-  {
-    deleteAssetByName( getSourceName( point ) );
-  }
-
-  static void deleteAssetByName( String source_name )
-  {
-    String path = getSurveyAssetPath( source_name );
-    if ( path != null ) TDFile.deleteFile( path );
-  }
-
-  static String getSurveyAssetPath( String source_name )
-  {
-    if ( source_name == null || source_name.length() == 0 || TDInstance.survey == null ) return null;
-    String lower = source_name.toLowerCase( Locale.US );
-    if ( lower.endsWith( ".png" ) ) return TDPath.getSurveyPngFile( TDInstance.survey, source_name.substring( 0, source_name.length() - 4 ) );
-    if ( lower.endsWith( ".jpg" ) ) return TDPath.getSurveyJpgFile( TDInstance.survey, source_name.substring( 0, source_name.length() - 4 ) );
-    return null;
   }
 
   private static float getOptionFloat( DrawingPointPath point, String key, float def_value )
