@@ -17,6 +17,8 @@ package com.topodroid.TDX;
 
 import com.topodroid.store.LegacyConversion;
 import com.topodroid.store.ProjectConfig;
+import com.topodroid.store.OrderKey;
+import com.topodroid.store.ShotOrder;
 import com.topodroid.store.ProjectRegistry;
 import com.topodroid.util.TDMath;
 import com.topodroid.util.TDLog;
@@ -82,16 +84,16 @@ public class DataHelper extends DataSetObservable
   private final static String WHERE_SID         = "surveyId=?";
   private final static String WHERE_SID_ID      = "surveyId=? AND id=?";
   // private final static String WHERE_SID_ID_LEGTYPE = "surveyId=? AND id=? AND leg=?";
-  private final static String WHERE_SID_ID_MORE = "surveyId=? AND id>=?";
+  private final static String WHERE_SID_FROM_SHOT = "surveyId=? AND (ord,id) >= " + ShotOrder.BOUNDARY;
   private final static String WHERE_SID_NAME    = "surveyId=? AND name=?";
   private final static String WHERE_SID_TYPE    = "surveyId=? AND type=?";
   private final static String WHERE_SID_STATUS  = "surveyId=? AND status=?";
-  private final static String WHERE_SID_STATUS_FROM  = "surveyId=? AND status=? AND id>=?";
+  private final static String WHERE_SID_STATUS_FROM  = "surveyId=? AND status=? AND (ord,id) >= " + ShotOrder.BOUNDARY;
   // private final static String WHERE_SID_STATUS_LEG   = "surveyId=? AND status=? AND leg=?";
   private final static String WHERE_SID_STATUS_LEG  = "surveyId=? AND status=? AND fStation > \"\" AND tStation > \"\"";
   private final static String WHERE_SID_LEG     = "surveyId=? AND fStation > \"\" AND tStation > \"\"";
   private final static String WHERE_SID_FROM    = "surveyId=? AND fStation > \"\"";
-  private final static String WHERE_ID_SID_LEG  = "id<=? AND surveyId=? AND fStation > \"\" AND tStation > \"\"";
+  private final static String WHERE_THROUGH_SHOT_SID_LEG  = "(ord,id) <= " + ShotOrder.BOUNDARY + " AND surveyId=? AND fStation > \"\" AND tStation > \"\"";
   private final static String WHERE_SID_SHOTID  = "surveyId=? AND shotId=?";
   private final static String WHERE_SID_START   = "surveyId=? AND start=?";
 
@@ -135,7 +137,6 @@ public class DataHelper extends DataSetObservable
   // private SQLiteStatement resetShotColorStmt = null;
   // private SQLiteStatement updateShotColorStmt = null;
   // private SQLiteStatement updateShotAMDRStmt = null;
-  // private SQLiteStatement shiftShotsIdStmt = null;
 
   // private SQLiteStatement updatePlotStmt     = null;
   // private SQLiteStatement updatePlotViewStmt = null;
@@ -172,7 +173,7 @@ public class DataHelper extends DataSetObservable
 
   static final private String[] mShotFullFields =
     { "id", "fStation", "tStation", "distance", "bearing", "clino", "acceleration", "magnetic", "dip",
-      "extend", "flag", "leg", "comment", "type", "millis", "color", "stretch", "idx", "time", "address", "status"
+      "extend", "flag", "leg", "comment", "type", "millis", "color", "stretch", "idx", "time", "address", "status", "ord"
     };
   static final private String[] mShotFields =
     { "id", "fStation", "tStation", "distance", "bearing", "clino", "acceleration", "magnetic", "dip",  // 0 .. 8
@@ -346,6 +347,7 @@ public class DataHelper extends DataSetObservable
   private void fullFillBlock( long sid, DBlock blk, Cursor cursor )
   {
     fillBlock( sid, blk, cursor );
+    blk.mOrd = cursor.getString(21);
     blk.setAddress( cursor.getString(19) );
   }
 
@@ -999,7 +1001,6 @@ public class DataHelper extends DataSetObservable
       // updateShotNameStmt    = myDB.compileStatement( "UPDATE shots SET fStation=?, tStation=? WHERE surveyId=? AND id=?" );
       // updateShotExtendStmt  = myDB.compileStatement( "UPDATE shots SET extend=?, stretch=? WHERE surveyId=? AND id=?" );
       // updateShotCommentStmt = myDB.compileStatement( "UPDATE shots SET comment=? WHERE surveyId=? AND id=?" );
-      // shiftShotsIdStmt   = myDB.compileStatement( "UPDATE shots SET id=id+1 where surveyId=? and id>=?" );
       // updateShotLegStmt  = myDB.compileStatement( "UPDATE shots SET leg=? WHERE surveyId=? AND id=?" );
       // updateShotFlagStmt = myDB.compileStatement( "UPDATE shots SET flag=? WHERE surveyId=? AND id=?" );
       // updateShotLegFlagStmt = myDB.compileStatement( "UPDATE shots SET leg=?, flag=? WHERE surveyId=? AND id=?" );
@@ -1664,7 +1665,7 @@ public class DataHelper extends DataSetObservable
   {
     StringWriter sw = new StringWriter();
     PrintWriter pw = new PrintWriter( sw );
-    pw.format( Locale.US, "UPDATE shots SET idx=%d WHERE surveyId=%d AND id=%d", sid, id );
+    pw.format( Locale.US, "UPDATE shots SET idx=%d WHERE surveyId=%d AND id=%d", idx, sid, id );
     doExecShotSQL( sid, id, sw );
   }
 
@@ -1684,108 +1685,32 @@ public class DataHelper extends DataSetObservable
   
 
 
-  /** @return the ID value at the end (one past the last) of a scan set
-   * @param id      id of first block of the scan set
-   * @param sid     survey ID
-   * @param idx     scan-set first block ID
-   * @note return -1 if old_leg is not a "scan" leg-type
-   */
-  private long getScanSetEnd( long id0, long sid, long idx )
-  {
+  private boolean updateScanSet(long id, long sid, ContentValues changes) {
+    if (!isSurveyMutable(sid, "update scan set")) return false;
     try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      long id = id0 + 1;
-      // Cursor cursor = database.rawQuery( qScanShotsMax, new String[] { Long.toString( sid ), Long.toString( id0 ), Long.toString(status), Long.toString(idx) } );
-      Cursor cursor = database.rawQuery( qScanShotsMax, new String[] { Long.toString( sid ), Long.toString( id0 ), Long.toString(idx) } );
-      if (cursor.moveToFirst()) {
-        id = cursor.getLong( 0 ) + 1;
-      }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      TDLog.v("Scan set end block of " + id0 + " : " + id );
-      return id;
+      if (connection.store == null) return false;
+      return connection.store.write(tx -> {
+        // Other instruments also store indexes here. Only a scan row can own a scan set.
+        String scan = "leg BETWEEN " + LegType.SCAN + " AND " + LegType.VSCAN;
+        String members = "surveyId=? AND " + scan + " AND idx>0"
+            + " AND idx=(SELECT idx FROM shots WHERE id=? AND " + scan + ")";
+        return tx.db().update(SHOT_TABLE, changes, members,
+            new String[]{Long.toString(sid), Long.toString(id)}) > 0;
+      });
     }
   }
 
-  // get the intervals of bearing and of clino
-  // boolean getScanSetAngles( long idx, long sid, TDRange azimuth, TDRange clino )
-  // {  
-  //   Cursor cursor = myDB.rawQuery( qScanShotsAngles, new String[] { Long.toString( sid ), Long.toString( idx ), Long.toString(TDStatus.NORMAL) } );
-  //   if (cursor.moveToFirst()) {
-  //     double a = cursor.getDouble( 0 );
-  //     azimuth.min = azimuth.max = a;
-  //     if ( a < 180 ) a += 360;
-  //     TDRange a360 = new TDRange( a );
-  //     clino.min   = clino.max   = cursor.getDouble( 1 );
-  //     if ( cursor.moveToNext() ) {
-  //       do {
-  //         a = cursor.getDouble( 0 );
-  //         azimuth.update( a );
-  //         if ( a < 180 ) a += 360; 
-  //         a360.update( a );
-  //         clino.update( cursor.getDouble( 1 ) );
-  //       } while (cursor.moveToNext());
-  //     }
-  //     if ( a360.span() < 180 && a360.span() < azimuth.span() && a360.max > 360 && a360.min < 360 ) {
-  //       azimuth.min = a360.max - 360;
-  //       azimuth.max = a360.min;
-  //     }
-  //   } else { 
-  //     return false;
-  //   }
-  //   if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-  //   return true;
-  // }
- 
-
-  /** update the station and leg-type of a scan-set
-   * @param id      id of first block of the scan set
-   * @param sid     survey ID
-   * @param old_st  old station name
-   * @param new_st  new station name
-   * @param old_leg old leg type
-   * @param new_leg new leg type
-   * @note the scan-set must be in status "normal"
-   */
-  void updateScanSetName(  long id, long sid, String old_st, String new_st, long old_leg, long new_leg )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return;
-      long id0 = getShotIdx( id, sid );
-      if  (id0 == -1L ) return;
-      long id1 = getScanSetEnd( id, sid, id );
-      if ( id1 == -1L ) return;
-      // TDLog.v("Update scan from " + id0 + " to " + id + " station " + new_st + " leg type " + new_leg );
-      StringWriter sw = new StringWriter();
-      PrintWriter pw = new PrintWriter( sw );
-      pw.format( "UPDATE shots SET fStation=\"%s\", leg=%d WHERE surveyId=%d AND id>=%d AND id<%d", new_st, new_leg, sid, id0, id1 );
-      TDLog.v("Scan set: " + sw.toString() );
-      doExecShotSQL( sid, id0, sw );
-    }
+  void updateScanSetName(long id, long sid, String oldStation, String station, long oldLeg, long leg) {
+    ContentValues changes = new ContentValues();
+    changes.put("fStation", station);
+    changes.put("leg", leg);
+    updateScanSet(id, sid, changes);
   }
 
-  /** mark as deleted the scan shots of a scan set
-   * @param id      id of first block of the scan set
-   * @param sid     survey ID
-   * @param new_status new status
-   * @return true if success
-   * @note the scan-set is deleted or recovered as a whole
-   */ 
-  boolean updateScanSetStatus( long id, long sid, int new_status )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false;
-      long id0 = getShotIdx( id, sid );
-      if  (id0 == -1L ) return false;
-      long id1 = getScanSetEnd( id, sid, id );
-      if ( id1 == -1L ) return false;
-      StringWriter sw = new StringWriter();
-      PrintWriter pw = new PrintWriter( sw );
-      pw.format( "UPDATE shots SET status=%d WHERE surveyId=%d AND id>=%d AND id<%d", new_status, sid, id0, id1 );
-      TDLog.v("Scan set: " + sw.toString() );
-      return doExecShotSQL( sid, id0, sw );
-    }
+  boolean updateScanSetStatus(long id, long sid, int status) {
+    ContentValues changes = new ContentValues();
+    changes.put("status", status);
+    return updateScanSet(id, sid, changes);
   }
 
   /** update shot name and data
@@ -1815,14 +1740,6 @@ public class DataHelper extends DataSetObservable
     } catch (SQLiteDiskIOException e) { handleDiskIOError(e);
     } catch (SQLiteException e) { logError("update shot " + id, e); }
     return -1;
-  }
-
-  private boolean shiftShotsId( long sid, long id )
-  {
-    StringWriter sw = new StringWriter();
-    PrintWriter pw = new PrintWriter( sw );
-    pw.format( Locale.US, "UPDATE shots SET id=id+1 where surveyId=%d and id>=%d", sid, id );
-    return doExecShotSQL( sid, id, sw );
   }
 
   // public boolean makesCycle( long id, long sid, String f, String t )
@@ -2064,8 +1981,8 @@ public class DataHelper extends DataSetObservable
   private List<DBlock> selectLegRepeats(SQLiteDatabase database, long sid, long headId)
   {
     List<DBlock> repeats = new ArrayList<>();
-    try ( Cursor cursor = database.query( SHOT_TABLE, mShotFullFields, "surveyId=? AND id>?",
-        new String[]{ Long.toString(sid), Long.toString(headId) }, null, null, "id" ) ) {
+    try ( Cursor cursor = database.query( SHOT_TABLE, mShotFullFields, "surveyId=? AND (ord,id) > " + ShotOrder.BOUNDARY,
+        new String[]{ Long.toString(sid), Long.toString(headId) }, null, null, ShotOrder.ASC ) ) {
       int leg = cursor.getColumnIndexOrThrow( "leg" );
       int status = cursor.getColumnIndexOrThrow( "status" );
       while ( cursor.moveToNext() && cursor.getInt( leg ) == LegType.EXTRA ) {
@@ -2133,36 +2050,11 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       // isMutable checked in child
       // if ( database == null ) return;
-      String station = null;
-      long leg_type = -1;
-      Cursor cursor = database.rawQuery( qShotLegType, new String[] { Long.toString( sid ), Long.toString( id ) } );
-      if (cursor.moveToFirst()) {
-        leg_type = cursor.getLong( 0 );
-        station = cursor.getString(1);
-        TDLog.v("undelete ID " + id + " station " + station + " leg type " + leg_type );
-      }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      if ( leg_type >= LegType.SCAN && leg_type <= LegType.VSCAN ) { // this is like updateScanSetStatus( ... TDStatus.NORMAL )
-        long id0 = getShotIdx( id, sid );
-        if ( id0 == -1L ) {
-          updateStatus( SHOT_TABLE, id, sid, TDStatus.NORMAL );
-        } else {
-          long id1 = getScanSetEnd( id0, sid, id0 );
-          if ( id1 == -1L ) {
-            updateStatus( SHOT_TABLE, id, sid, TDStatus.NORMAL );
-          } else {
-            // for ( id = id0; id < id1; ++id ) {
-            //   updateStatus( SHOT_TABLE, id, sid, TDStatus.NORMAL );
-            // }
-            StringWriter sw = new StringWriter();
-            PrintWriter pw = new PrintWriter( sw );
-            pw.format( "UPDATE shots SET status=%d WHERE surveyId=%d AND id>=%d AND id<%d", TDStatus.NORMAL, sid, id, id1 );
-            TDLog.v("Scan set: " + sw.toString() );
-            doExecShotSQL( sid, id0, sw );
-          }
-        }
+      DBlock shot = selectShot(database, id, sid);
+      if (shot != null && shot.isScan() && shot.mIndex > 0) {
+        updateScanSetStatus(id, sid, TDStatus.NORMAL);
       } else {
-        updateStatus( SHOT_TABLE, id, sid, TDStatus.NORMAL );
+        updateStatus(SHOT_TABLE, id, sid, TDStatus.NORMAL);
       }
     }
   }
@@ -2199,7 +2091,10 @@ public class DataHelper extends DataSetObservable
       values.put( "rawGz", 0 );
       database.beginTransaction();
       try {
+        String order = ShotOrder.append(database);
         for ( ParserShot shot : shots ) {
+          values.put("ord", order);
+          order = OrderKey.after(order);
           values.put( "id", id );
           // InsertHelper used a column's declared default when its bound value was null.
           if ( shot.from == null ) values.remove( "fStation" ); else values.put( "fStation", shot.from );
@@ -2412,6 +2307,7 @@ public class DataHelper extends DataSetObservable
                              blk.mLength, blk.mBearing, blk.mClino, blk.mRoll, blk.mMagnetic, blk.mAcceleration, blk.mDip,
                              blk.mExtend, blk.getStretch(), blk.getFlagFully(), blk.getLegType(), 0, blk.getShotType(), blk.mComment, blk.getAddress(),
                              blk.mRawMx, blk.mRawMy, blk.mRawMz, blk.mRawGx, blk.mRawGy, blk.mRawGz, blk.mIndex, blk.mDeviceTime );
+        cv.put("ord", ShotOrder.append(database));
         if ( ! doInsert( sid, SHOT_TABLE, cv, "dblock insert" ) ) return -1L;
         database.setTransactionSuccessful();
         return id;
@@ -2597,10 +2493,11 @@ public class DataHelper extends DataSetObservable
       // TDLog.v("DB manual insert shot at " + at + " d " + d + " b " + b + " c " + c );
       database.beginTransaction();
       try {
-        if (!shiftShotsId(sid,at)) return -1L;
+        long id = maxId(SHOT_TABLE,sid);
         ContentValues cv = new ContentValues();
         cv.put( "surveyId", sid );
-        cv.put( "id",       at );
+        cv.put( "id",       id );
+        cv.put( "ord", ShotOrder.before(database, at) );
         cv.put( "fStation", "" ); // from );
         cv.put( "tStation", "" ); // to );
         cv.put( "distance", d );
@@ -2631,7 +2528,7 @@ public class DataHelper extends DataSetObservable
 
         if ( ! doInsert( sid, SHOT_TABLE, cv, "insert at" ) ) return -1L;
         database.setTransactionSuccessful();
-        return at;
+        return id;
       } finally { database.endTransaction(); }
     }
   }
@@ -2738,6 +2635,7 @@ public class DataHelper extends DataSetObservable
         // ContentValues cv = makeShotContentValues( sid, id, millis, color, "", "", d, b, c, r, 0.0, 0.0, 0.0, extend, stretch, DBlock.FLAG_SURVEY, leg, status, shot_type, "", addr,
         ContentValues cv = makeShotContentValues( sid, id, millis, color, "", "", d, b, c, r, 0.0, 0.0, 0.0, extend, stretch, flag, leg, status, shot_type, "", addr,
           0, 0, 0, 0, 0, 0, idx, time );
+        cv.put("ord", ShotOrder.append(database));
         if ( ! doInsert( sid, SHOT_TABLE, cv, "simple insert" ) ) return -1L;
         database.setTransactionSuccessful();
         return id;
@@ -2759,6 +2657,7 @@ public class DataHelper extends DataSetObservable
         if (addr == null) addr = "";
         ContentValues cv = makeShotContentValues( sid, id, millis, color, "", "", d, b, c, r, mag, acc, dip,
                                               extend, stretch, DBlock.FLAG_SURVEY, leg, status, shot_type, comment, addr, 0, 0, 0, 0, 0, 0, idx, time );
+        cv.put("ord", ShotOrder.append(database));
         if ( ! doInsert( sid, SHOT_TABLE, cv, "bric insert" ) ) return -1L;
         database.setTransactionSuccessful();
         return id;
@@ -2787,6 +2686,7 @@ public class DataHelper extends DataSetObservable
         if (addr == null) addr = "";
         ContentValues cv = makeShotContentValues( sid, id, millis, color, "", "", d, b, c, r, mag, acc, dip,
                     extend, stretch, flag, leg, status, shot_type, comment, addr, rawMx, rawMy, rawMz, rawGx, rawGy, rawGz, idx, time );
+        cv.put("ord", ShotOrder.append(database));
         if ( ! doInsert( sid, SHOT_TABLE, cv, "cavway insert" ) ) return -1L;
         database.setTransactionSuccessful();
         return id;
@@ -3068,12 +2968,7 @@ public class DataHelper extends DataSetObservable
 
   private static final String qShotStations = "select fStation, tStation from shots where surveyId=? AND id=? ";
   private static final String qShotsByStations = "select id, distance, bearing, clino from shots where surveyId=? AND status=0 AND fStation=? AND tStation=? ";
-  // private static final String qScanShotsMax    = "select max(id) from shots where surveyId=? AND id>=? AND status=? AND idx=? ";
-  private static final String qScanShotsMax    = "select max(id) from shots where surveyId=? AND id>=? AND idx=? ";
-  private static final String qScanShotsAngles = "select bearing, clino from shots where surveyId=? AND idx=? AND status=? ";
-  // private static final String qScanShotsBefore = "select id from shots where surveyId=? AND id<=? AND status=? AND fStation=? AND leg=? ORDER BY id ";
-  private static final String qShotIdx = "select idx from shots where surveyId=? AND id>=? ";
-  private static final String qShotLegType = "select leg, fStation from shots where surveyId=? AND id>=? ";
+  private static final String qShotIdx = "select idx from shots where surveyId=? AND id=? ";
 
   // FIXME TODO these can be improved with a JOIN select on sensors and shots
   private static final String qSensors1     = "select id, shotId, title, date, comment, type, value, reftype from sensors where surveyId=? AND status=? ";
@@ -3129,14 +3024,14 @@ public class DataHelper extends DataSetObservable
   // private static final String cntShotPhotos      =
   //   "select count(p.id) from photos as p join shots as s on p.shotId=s.id where p.surveyId=? and s.surveyId=? and p.status=? AND p.reftype=1";
 
-  private static final String qFirstStation = "select fStation from shots where surveyId=? AND fStation!=\"\" AND tStation!=\"\" limit 1 ";
-  private static final String qHasStation   = "select id, fStation, tStation from shots where surveyId=? and ( fStation=? or tStation=? ) order by id ";
+  private static final String qFirstStation = "select fStation from shots where surveyId=? AND fStation!=\"\" AND tStation!=\"\" ORDER BY " + ShotOrder.ASC + " LIMIT 1";
+  private static final String qHasStation   = "select id, fStation, tStation from shots where surveyId=? and ( fStation=? or tStation=? ) ORDER BY " + ShotOrder.ASC;
   private static final String qHasPlot      = "select id, name from plots where surveyId=? AND name=? order by id ";
   private static final String qMaxPlotIndex = "select id, name from plots where surveyId=? AND type=? order by id ";
   private static final String qHasShot      = "select fStation, tStation from shots where surveyId=? AND ( ( fStation=? AND tStation=? ) OR ( fStation=? AND tStation=? ) )";
   private static final String qHasShotId    = "select surveyId, id from shots where surveyId=? AND id=?";
-  private static final String qNextStation  = "select tStation from shots where surveyId=? AND fStation=? ";
-  private static final String qLastStation  = "select fStation, tStation from shots where surveyId=? order by id DESC ";
+  private static final String qNextStation  = "select tStation from shots where surveyId=? AND fStation=? ORDER BY " + ShotOrder.ASC;
+  private static final String qLastStation  = "select fStation, tStation from shots where surveyId=? ORDER BY " + ShotOrder.DESC;
   private static final String qHasFixedStation = "select id from fixeds where surveyId=? and station=? and id!=? and status=0 ";
   private static final String qjShots       =
     "select s.flag, s.distance, s.fStation, s.tStation, s.clino, z.clino, s.extend from shots as s join shots as z on z.fStation=s.tStation where s.surveyId=? AND z.surveyId=? AND s.fStation!=\"\" AND s.tStation!=\"\" AND s.status=0 ";
@@ -3996,7 +3891,7 @@ public class DataHelper extends DataSetObservable
         //     new String[]{ "id", "fStation", "tStation" },
         //     "surveyId=? and ( fStation=? or tStation=? )",
         //     new String[]{ Long.toString( sid ), start, start },
-        //     null, null, "id" );
+        //     null, null, ShotOrder.ASC );
         Cursor cursor = database.rawQuery( qHasStation, new String[]{ Long.toString( sid ), start, start } );
         if (cursor.moveToFirst()) ret = true;
         if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
@@ -4581,7 +4476,7 @@ public class DataHelper extends DataSetObservable
    * @param sid    survey ID
    * @param id     shot ID
    */
-  private boolean hasShotId( long sid, long id )
+  boolean hasShotId( long sid, long id )
   {
     try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
@@ -4631,8 +4526,8 @@ public class DataHelper extends DataSetObservable
       String comment = TDString.EMPTY;
       if ( database == null ) return ret;
       Cursor cursor = database.query( SHOT_TABLE, new String[] { "id", "fStation", "tStation", "extend", "flag", "leg", "comment" },
-                                  WHERE_SID_ID_MORE, new String[] { Long.toString(sid), Long.toString(blk.mId) },
-                                  null, null, "id ASC" );
+                                  WHERE_SID_FROM_SHOT, new String[] { Long.toString(sid), Long.toString(blk.mId) },
+                                  null, null, ShotOrder.ASC );
                                   // null, null, "id ASC", "LIMIT 1" );  // cannot limit
       if (cursor.moveToFirst()) {
         for ( int k = 0; k < 3; ++ k ) {
@@ -4719,7 +4614,7 @@ public class DataHelper extends DataSetObservable
       if ( database == null ) return null;
       Cursor cursor = database.query( SHOT_TABLE, mShotFullFields,
                                   WHERE_SID_FROM, new String[] { Long.toString(sid) },
-                                  null, null, null );
+                                  null, null, ShotOrder.ASC );
       DBlock block = null;
       if (cursor.moveToLast()) {
         block = new DBlock();
@@ -4761,41 +4656,16 @@ public class DataHelper extends DataSetObservable
    * @param sid    survey ID
    * @note called by DrawingWindow incrementalUpdateDisplay and before a manual add f a shot
    */
-  DBlock selectLastLegShot( long sid )
-  {
-    return selectPreviousLegShot( maxId(SHOT_TABLE,sid), sid );
-  }
-
-  /** @return the data block of the leg before a given shot
-   * @param shot_id  shot ID
-   * @param sid      survey ID
-   * @note called only by selectLastLegShot
-   */
-  private DBlock selectPreviousLegShot( long shot_id, long sid )
-  {
+  DBlock selectLastLegShot(long sid) {
     try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // TDLog.Log( TDLog.LOG_DB, "select previous leg shot " + shot_id + "/" + sid );
-      // TDLog.v("DATA " + "select previous leg shot " + shot_id + "/" + sid );
-      if ( database == null ) return null;
-      Cursor cursor = database.query( SHOT_TABLE, mShotFullFields,
-                                  "surveyId=? and id<?",
-                                  new String[] { Long.toString(sid), Long.toString(shot_id) },
-                                  null, null, "id DESC" );
-                                  // null, null, "id DESC", "LIMIT 1" ); // cannot limit
-      DBlock block = null;
-      if (cursor.moveToFirst()) {
-        do {
-          String str0 = cursor.getString(0);
-          String str1 = cursor.getString(1);
-          if ( str0 != null && str1 != null && str0.length() > 0 && str1.length() > 0 ) {
-            block = new DBlock();
-            fullFillBlock( sid, block, cursor ); // FIXME FULL_FILL
-          }
-        } while (block == null && cursor.moveToNext());
+      if (connection.database == null) return null;
+      try (Cursor cursor = connection.database.query(SHOT_TABLE, mShotFullFields, WHERE_SID_LEG,
+          new String[]{Long.toString(sid)}, null, null, ShotOrder.DESC, "1")) {
+        if (!cursor.moveToFirst()) return null;
+        DBlock block = new DBlock();
+        fullFillBlock(sid, block, cursor);
+        return block;
       }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      return block;
     }
   }
 
@@ -4886,9 +4756,9 @@ public class DataHelper extends DataSetObservable
       List< DBlock > list = new ArrayList<>();
       if ( database == null ) return list;
       Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
-                      "surveyId=? and status=? and id>?",
+                      "surveyId=? and status=? and (ord,id) > " + ShotOrder.BOUNDARY,
                       new String[] { Long.toString(sid), TDStatus.NORMAL_STR, Long.toString(id) },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           DBlock block = new DBlock();
@@ -4919,7 +4789,7 @@ public class DataHelper extends DataSetObservable
       Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
                       "surveyId=? and status=? and (fStation=? or tStation=?)",
                       new String[] { Long.toString(sid), TDStatus.NORMAL_STR, station, station },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           String fs = cursor.getString(1);
@@ -5008,7 +4878,7 @@ public class DataHelper extends DataSetObservable
       Cursor cursor = database.query( SHOT_TABLE, mShotFullFields,
         "surveyId=? and status=? and ( fStation=? or tStation=? or fStation=? or tStation=? )",
         new String[] { Long.toString(sid), TDStatus.NORMAL_STR, station1, station2, station2, station1 },
-        null, null, "id" );
+        null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           int leg = (int)( cursor.getLong(11) );
@@ -5086,7 +4956,7 @@ public class DataHelper extends DataSetObservable
         Cursor cursor = database.query( SHOT_TABLE, mShotFullFields,
           "surveyId=? and status=? and fStation=? and tStation=\"\"",
           new String[] { Long.toString(sid), TDStatus.NORMAL_STR, station },
-          null, null, "id" );
+          null, null, ShotOrder.ASC );
         if (cursor.moveToFirst()) {
           do {
             // if ( cursor.getLong(11) == 0 ) { // non-leg blocks
@@ -5118,7 +4988,7 @@ public class DataHelper extends DataSetObservable
       Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
                       "surveyId=? and status=? and fStation=?",
                       new String[] { Long.toString(sid), TDStatus.NORMAL_STR, station },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           if ( cursor.getLong(11) == 0 ) { // skip leg-blocks
@@ -5169,9 +5039,9 @@ public class DataHelper extends DataSetObservable
       Set< String > set = new TreeSet<String>();
       if ( database == null ) return set;
       Cursor cursor = database.query(SHOT_TABLE, new String[] { "fStation", "tStation" },
-                      WHERE_ID_SID_LEG, // "id<=? and surveyId=? and fStation ", // and status=?",
+                      WHERE_THROUGH_SHOT_SID_LEG,
                       new String[] { Long.toString(id), Long.toString(sid) /*, Long.toString(status) */ },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           String f = cursor.getString( 0 );
@@ -5201,9 +5071,9 @@ public class DataHelper extends DataSetObservable
       List< DBlock > list = new ArrayList<>();
       if ( database == null ) return list;
       Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
-                      "id>=? and surveyId=? ",
+                      "(ord,id) >= " + ShotOrder.BOUNDARY + " and surveyId=? ",
                       new String[] { Long.toString(id), Long.toString(sid) },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           DBlock block = new DBlock();
@@ -5231,9 +5101,9 @@ public class DataHelper extends DataSetObservable
       List< DBlock > list = new ArrayList<>();
       if ( database == null ) return list;
       Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
-                      "id>=? and surveyId=? and status=?",
+                      "(ord,id) >= " + ShotOrder.BOUNDARY + " and surveyId=? and status=?",
                       new String[] { Long.toString(id), Long.toString(sid), Long.toString(status) },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           DBlock block = new DBlock();
@@ -5327,7 +5197,7 @@ public class DataHelper extends DataSetObservable
       // TDLog.v( "B3 select shots all");
       List< RawDBlock > list = new ArrayList<>();
       if ( database == null ) return list;
-      Cursor cursor = database.query(SHOT_TABLE, mShotRawDataFields, WHERE_SID, new String[]{ Long.toString(sid) }, null, null, "id" );
+      Cursor cursor = database.query(SHOT_TABLE, mShotRawDataFields, WHERE_SID, new String[]{ Long.toString(sid) }, null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           RawDBlock block = new RawDBlock();
@@ -5354,9 +5224,9 @@ public class DataHelper extends DataSetObservable
       List< RawDBlock > list = new ArrayList<>();
       if ( database == null ) return list;
       Cursor cursor = database.query(SHOT_TABLE, mShotRawDataFields,
-                      "id>=? and surveyId=?",
+                      "(ord,id) >= " + ShotOrder.BOUNDARY + " and surveyId=?",
                       new String[] { Long.toString(id), Long.toString(sid) },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           RawDBlock block = new RawDBlock();
@@ -5384,7 +5254,7 @@ public class DataHelper extends DataSetObservable
       if ( database == null ) return list;
       Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
                       WHERE_SID_STATUS, new String[]{ Long.toString(sid), Long.toString(status) },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           DBlock block = new DBlock();
@@ -5417,7 +5287,7 @@ public class DataHelper extends DataSetObservable
       return connection.store.read(database -> {
         List< DBlock > shots = new ArrayList<>();
         try ( Cursor cursor = database.query( SHOT_TABLE, mShotFullFields, "surveyId=?",
-            new String[]{ Long.toString(sid) }, null, null, "id" ) ) {
+            new String[]{ Long.toString(sid) }, null, null, ShotOrder.ASC ) ) {
           int status = cursor.getColumnIndexOrThrow( "status" );
           int leg = cursor.getColumnIndexOrThrow( "leg" );
           boolean hiddenBlock = false;
@@ -5444,6 +5314,7 @@ public class DataHelper extends DataSetObservable
    */
   List< DBlock > selectExportShots( long sid, long status, long first )
   {
+    if (first < 0) return selectAllShots(sid, status);
     try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
       // TDLog.v( "B3 select shots all");
@@ -5451,7 +5322,7 @@ public class DataHelper extends DataSetObservable
       if ( database == null ) return list;
       Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
                       WHERE_SID_STATUS_FROM, new String[]{ Long.toString(sid), Long.toString(status), Long.toString(first) },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           DBlock block = new DBlock();
@@ -5480,7 +5351,7 @@ public class DataHelper extends DataSetObservable
       Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
                       // WHERE_SID_STATUS_LEG, new String[]{ Long.toString(sid), Long.toString(status) },
                       WHERE_SID_LEG, new String[]{ Long.toString(sid) },
-                      null, null, "id desc", TDString.ONE );
+                      null, null, ShotOrder.DESC, TDString.ONE );
       if (cursor.moveToFirst()) {
         // TDLog.v( "got the last leg " + cursor.getLong(0) + " " + cursor.getString(1) + " - " + cursor.getString(2) );
         DBlock block = new DBlock();
@@ -5511,7 +5382,7 @@ public class DataHelper extends DataSetObservable
       if ( database == null ) return list;
       Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
                       WHERE_SID_STATUS, new String[]{ Long.toString(sid), Long.toString(status) },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           if ( cursor.getString(1).length() > 0 && cursor.getString(2).length() > 0 ) {
@@ -6400,14 +6271,6 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  /** @return the max shot id of a survey (max = one past the largest)
-   * @param sid   survey id
-   */
-  long maxShotId( long sid )
-  {
-    return maxId( SHOT_TABLE, sid );
-  }
-  
   /** move all shots records, starting with a given ID, from one survey to another
    * @param old_sid   survey ID of source survey
    * @param old_id    ID of starting shot
@@ -7053,7 +6916,7 @@ public class DataHelper extends DataSetObservable
    // 12 FIXEDS   { "id", "station", "longitude", "latitude", "altitude", "altimetric", "comment", "status",
    //               "cs_name", "cs_longitude", "cs_latitude", "cs_altitude" }
 
-   boolean dumpToFile( String filename, long sid )
+   boolean dumpToFile( String filename, long sid, ShotIdMap shots )
    {
     try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
@@ -7101,7 +6964,7 @@ public class DataHelper extends DataSetObservable
              pw.format(Locale.US, "INSERT into %s values( %d, %d, %.3f, %.2f, %.2f, %.2f, %d );\n",
                ORIGINALS,
                sid,
-               cursor.getLong(0),   // shotId
+               shots.reference(cursor.getLong(0)),   // shotId
                cursor.getDouble(1),
                cursor.getDouble(2),
                cursor.getDouble(3),
@@ -7125,7 +6988,7 @@ public class DataHelper extends DataSetObservable
                        AUDIO_TABLE,
                        sid,
                        cursor.getLong(0),   // id
-                       cursor.getLong(1),   // itemid
+                       shots.mediaOwner(cursor.getLong(1), cursor.getInt(3)),   // itemid
                        TDString.escape( cursor.getString(2) ), // date
                        cursor.getLong(3)    // reftype
                       );
@@ -7146,7 +7009,7 @@ public class DataHelper extends DataSetObservable
                        PHOTO_TABLE,
                        sid,
                        cursor.getLong(0),   // id
-                       cursor.getLong(1),   // itemid
+                       shots.mediaOwner(cursor.getLong(1), cursor.getInt(8)),   // itemid
                        cursor.getLong(2),   // status
                        TDString.escape( cursor.getString(3) ), // title
                        TDString.escape( cursor.getString(4) ), // date
@@ -7175,7 +7038,7 @@ public class DataHelper extends DataSetObservable
                TDString.escape( cursor.getString(1) ),  // name
                cursor.getLong(2),    // plot_type
                cursor.getLong(3),    // status
-               TDString.escape( cursor.getString(4) ),  // start
+               TDString.escape(shots.plotStart(cursor.getLong(2), cursor.getString(5), cursor.getString(4))),  // start
                TDString.escape( cursor.getString(5) ),  // view
                cursor.getDouble(6),  // X offset
                cursor.getDouble(7),
@@ -7238,7 +7101,7 @@ public class DataHelper extends DataSetObservable
                                              "extend", "flag", "leg", "status", "comment", "type", "millis", "color", "stretch", "address", // 10 - 19
                                              "rawMx", "rawMy", "rawMz", "rawGx", "rawGy", "rawGz", "idx", "time" }, // 20 - 27
                               "surveyId=?", new String[] { Long.toString( sid ) },
-                              null, null, null );
+                              null, null, ShotOrder.ASC );
          if (cursor.moveToFirst()) {
            // TDLog.v("dump SHOT cols " + cursor.getColumnCount() + " rows " + cursor.getCount() );
            do {
@@ -7247,7 +7110,7 @@ public class DataHelper extends DataSetObservable
               "INSERT into %s values( %d, %d, \"%s\", \"%s\", %.3f, %.2f, %.2f, %.2f, %.2f, %.2f, %.2f, %d, %d, %d, %d, \"%s\", %d, %d, %d, %.2f, \"%s\", %d, %d, %d, %d, %d, %d, %d, %d );\n",
                        SHOT_TABLE,
                        sid,
-                       cursor.getLong(0),
+                       shots.reference(cursor.getLong(0)),
                        TDString.escape( cursor.getString(1) ),
                        TDString.escape( cursor.getString(2) ),
                        cursor.getDouble(3),
@@ -7273,7 +7136,7 @@ public class DataHelper extends DataSetObservable
                        cursor.getLong(23),    // rawGx
                        cursor.getLong(24),
                        cursor.getLong(25),
-                       cursor.getLong(26),    // idx
+                       shots.scanIndex(cursor.getLong(26), cursor.getLong(12)),    // idx
                        cursor.getLong(27)     // time [s]
              );
              pw.flush();
@@ -7353,7 +7216,7 @@ public class DataHelper extends DataSetObservable
                        SENSOR_TABLE,
                        sid,
                        cursor.getLong(0),
-                       cursor.getLong(1),
+                       shots.mediaOwner(cursor.getLong(1), cursor.getInt(8)),
                        cursor.getLong(2),
                        TDString.escape( cursor.getString(3) ),
                        TDString.escape( cursor.getString(4) ),
@@ -7721,6 +7584,7 @@ public class DataHelper extends DataSetObservable
                database.insertOrThrow( STATION_TABLE, null, cv );
              }
            }
+           ShotOrder.initializeLegacyOrder(database);
            database.setTransactionSuccessful();
 	   success = true;
          } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e );
@@ -7974,7 +7838,7 @@ public class DataHelper extends DataSetObservable
   // private final static String WHERE_SID_ID      = "surveyId=? AND id=?";
 
   static private String[] mReducedShotFields =
-    { "id", "fStation", "tStation", "distance", "bearing", "clino", "extend", "leg" };
+    { "id", "fStation", "tStation", "distance", "bearing", "clino", "extend", "leg", "ord" };
   // static private String[] mShotFullFields =
   //   { "id", "fStation", "tStation", "distance", "bearing", "clino", "acceleration", "magnetic", "dip", // 0 ..  8
   //     "extend", "flag", "leg", "comment", "type", "millis", "color", "stretch", "address"              // 9 .. 17
@@ -7995,7 +7859,7 @@ public class DataHelper extends DataSetObservable
       if ( database == null ) return list;
       Cursor cursor = database.query(SHOT_TABLE, mReducedShotFields, // { "id", "fStation", "tStation", "distance", "bearing", "clino", "extend", "leg" };
                       WHERE_SID_STATUS, new String[]{ Long.toString(sid), Long.toString(status) },
-                      null, null, "id" );
+                      null, null, ShotOrder.ASC );
       if (cursor.moveToFirst()) {
         do {
           if ( cursor.getString(1).length() > 0 && cursor.getString(2).length() > 0 ) {
@@ -8013,6 +7877,7 @@ public class DataHelper extends DataSetObservable
   private void reducedFillBlock( long sid, DBlock blk, Cursor cursor )
   {
     long leg = cursor.getLong(7);
+    blk.mOrd = cursor.getString(8);
     blk.setId( cursor.getLong(0), sid );
     blk.setBlockName( cursor.getString(1), cursor.getString(2), (leg == LegType.BACK) );  // from - to
     blk.mLength       = (float)( cursor.getDouble(3) );  // distance [meters]

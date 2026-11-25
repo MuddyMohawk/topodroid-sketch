@@ -102,7 +102,7 @@ public class DataHelper extends DataSetObservable implements java.io.Closeable
     if ( myDB == null ) return list;
     Cursor cursor = myDB.query(SHOT_TABLE, mReducedShotFields, // { "id", "millis", "fStation", "tStation", "distance", "bearing", "clino", "flag"};
                     WHERE_SID_STATUS, new String[]{ Long.toString(sid), Long.toString(status) },
-                    null, null, "id" );
+                    null, null, com.topodroid.store.ShotOrder.ASC );
     if (cursor.moveToFirst()) {
       do {
         if ( cursor.getString(1).length() > 0 && cursor.getString(2).length() > 0 ) {

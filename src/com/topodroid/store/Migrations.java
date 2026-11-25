@@ -6,7 +6,7 @@ import io.requery.android.database.sqlite.SQLiteDatabase;
 
 /** Each numbered change runs in its own transaction. */
 public final class Migrations {
-  public static final int VERSION = 4;
+  public static final int VERSION = 5;
 
   private Migrations() { }
 
@@ -22,7 +22,8 @@ public final class Migrations {
           if (version == 0) createVersionOne(db);
           else if (version == 1) createVersionTwo(db);
           else if (version == 2) createVersionThree(db);
-          else createVersionFour(db);
+          else if (version == 3) createVersionFour(db);
+          else createVersionFive(db);
           db.setVersion(++version);
         }
         db.setTransactionSuccessful();
@@ -30,6 +31,15 @@ public final class Migrations {
         db.endTransaction();
       }
     }
+  }
+
+  private static void createVersionFive(SQLiteDatabase db) {
+    db.execSQL("ALTER TABLE shots ADD COLUMN ord TEXT NOT NULL DEFAULT ''");
+    // This backfill records the existing list. Preserve the project's edit watermark.
+    long revision = WriteTransaction.meta(db, "revision");
+    ShotOrder.initializeLegacyOrder(db);
+    db.execSQL("UPDATE meta SET value=? WHERE key='revision'", new Object[]{revision});
+    db.execSQL("CREATE INDEX shots_order ON shots(ord,id)");
   }
 
   private static void createVersionFour(SQLiteDatabase db) {

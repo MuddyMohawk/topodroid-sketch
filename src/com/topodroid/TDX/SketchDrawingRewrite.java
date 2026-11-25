@@ -12,6 +12,7 @@ public final class SketchDrawingRewrite {
   private final DataInputStream in;
   private final TreeMap<Integer,Patch> patches = new TreeMap<>();
   private int version;
+  private ShotIdMap shots;
   private int plotType;
   private String origin;
   private int bounds = -1;
@@ -123,6 +124,16 @@ public final class SketchDrawingRewrite {
     return parser.patchedBytes();
   }
 
+  static byte[] translateShotReferences(int version, byte[] record, ShotIdMap shots) throws IOException {
+    if (record[0] != 'P') return record;
+    SketchDrawingRewrite parser = new SketchDrawingRewrite(record, Collections.emptyMap(), 0, 0);
+    parser.shots = shots;
+    parser.version = version;
+    parser.checkVersion();
+    parser.readItem(parser.in.readUnsignedByte());
+    return parser.patches.isEmpty() ? record : parser.patchedBytes();
+  }
+
   private void checkVersion() throws IOException {
     if (version < 207038 || version > 604028) throw new IOException("Unsupported drawing version: " + version);
   }
@@ -134,7 +145,15 @@ public final class SketchDrawingRewrite {
         int coordinates = position(); skip(8); String symbol = string(false);
         if (version >= 401147) string(false);
         skip(8); levelScrap(); if (version >= 303066) string(false);
-        options(section(symbol));
+        if (shots != null && (BeddingAttitudePointBehavior.THERION_NAME.equals(symbol)
+            || BeddingAttitudePointBehavior.FULL_THERION_NAME.equals(symbol))) {
+          int at = position();
+          String options = in.readUTF();
+          String updated = SpecialPointEnvelope.translateBeddingShots(options, shots);
+          if (!options.equals(updated)) replaceString(at, position(), updated);
+        } else {
+          options(section(symbol));
+        }
         if (section(symbol) && (dx != 0 || dy != 0)) {
           DataInputStream coords = new DataInputStream(new ByteArrayInputStream(source, coordinates, 8));
           float x = coords.readFloat()+dx, y = coords.readFloat()+dy;

@@ -2249,16 +2249,16 @@ public class ShotWindow extends Activity
   public DBlock getNextBlankLegShot( DBlock blk )
   {
     DBlock ret = null;
-    long id = 0;
-    for ( int k=0; k<mDataAdapter.getCount(); ++k ) {
-      DBlock b = mDataAdapter.get(k);
-      if ( b == null ) return null;
-      if ( b.isTypeBlank() ) {
-        id = b.mId - 1;
+    List<DBlock> list = null;
+    for (int k = 0; k < mDataAdapter.getCount(); ++k) {
+      DBlock first = mDataAdapter.get(k);
+      if (first == null) return null;
+      if (first.isTypeBlank()) {
+        list = mApp_mData.selectAllShotsAfter(first.mId, TDInstance.sid, TDStatus.NORMAL);
         break;
       }
     }
-    List< DBlock > list = mApp_mData.selectShotsAfterId( TDInstance.sid, id , 0 );
+    if (list == null) list = mApp_mData.selectAllShots(TDInstance.sid, TDStatus.NORMAL);
     for ( DBlock b : list ) {
       if ( b.isTypeBlank() ) {
         // TDLog.v( TAG + "BLANK " + b.mLength + " " + b.mBearing + " " + b.mClino );
@@ -2480,7 +2480,7 @@ public class ShotWindow extends Activity
     //   TDToast.make( R.string.makes_cycle );
     } else {
       // update same shots of the given block
-      List< DBlock > blk_list = mApp_mData.selectShotsAfterId( blk.mId, TDInstance.sid, 0L );
+      List< DBlock > blk_list = mApp_mData.selectShotsAfterId( TDInstance.sid, blk.mId, TDStatus.NORMAL );
       for ( DBlock blk1 : blk_list ) {
         if ( ! blk1.isRelativeDistance( blk ) ) break;
         mApp_mData.updateShotLeg( blk1.mId, TDInstance.sid, LegType.EXTRA );
@@ -2969,7 +2969,7 @@ public class ShotWindow extends Activity
         //   TDToast.make( R.string.makes_cycle );
         // } else {
           // // update same shots of the given block: SHOULD NOT HAPPEN
-          // List< DBlock > blk_list = mApp_mData.selectShotsAfterId( blk.mId, TDInstance.sid, 0L );
+          // List< DBlock > blk_list = mApp_mData.selectShotsAfterId( TDInstance.sid, blk.mId, TDStatus.NORMAL );
           // for ( DBlock blk1 : blk_list ) {
           //   if ( ! blk1.isRelativeDistance( blk ) ) break;
           //   mApp_mData.updateShotLeg( blk1.mId, TDInstance.sid, LegType.Extra );

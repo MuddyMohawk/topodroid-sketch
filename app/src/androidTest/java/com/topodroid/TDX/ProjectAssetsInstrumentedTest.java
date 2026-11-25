@@ -303,7 +303,7 @@ public class ProjectAssetsInstrumentedTest {
          FileOutputStream out = new FileOutputStream(database)) { ProjectDumpFixtures.copy(in, out); }
     try (SQLiteDatabase old = ProjectStore.openReader(database)) { assertEquals(3, old.getVersion()); }
     try (ProjectStore project = ProjectStore.open(database)) {
-      assertEquals(4, project.db().getVersion());
+      assertEquals(com.topodroid.store.Migrations.VERSION, project.db().getVersion());
       assertEquals(0, rowCount(project));
       try (Cursor c = project.db().rawQuery("PRAGMA foreign_key_check", null)) { assertFalse(c.moveToFirst()); }
     }

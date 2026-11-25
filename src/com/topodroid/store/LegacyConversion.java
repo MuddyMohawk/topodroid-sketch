@@ -213,7 +213,8 @@ public final class LegacyConversion {
       while (c.moveToNext()) {
         String field = c.getString(1);
         // These columns belong to the project schema and have no v60 source.
-        if ((table.equals("surveys") && field.equals("note"))
+        if ((table.equals("shots") && field.equals("ord"))
+            || (table.equals("surveys") && field.equals("note"))
             || ((table.equals("photos") || table.equals("audios")) && field.equals("asset_id"))
             || (table.equals("plots") && (field.equals("section_jpg_asset_id") || field.equals("section_png_asset_id")))) continue;
         if (columns.length() > 0) { columns.append(','); sourceColumns.append(','); }
@@ -246,6 +247,7 @@ public final class LegacyConversion {
           db.execSQL("ATTACH DATABASE ? AS legacy",new Object[]{snapshot.getPath()});
           copyTable(db,"surveys",sid);
           for (String table : ProjectRegistry.CHILD_TABLES) copyTable(db,table,sid);
+          ShotOrder.initializeLegacyOrder(db);
           configs = copyConfigs(legacy,db,sid);
           if (hook != null) hook.reached("copied",name);
           db.setTransactionSuccessful();

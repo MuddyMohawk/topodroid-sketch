@@ -79,6 +79,37 @@ public class ProjectDumpInstrumentedTest {
     return first;
   }
 
+  @Test public void versionFourKeepsShotIdsAndOrdersEveryStatusAtStoredPrecision() throws Exception {
+    fixtures.importFileProject("Kitchen");
+    File file = new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME);
+    TopoDroidApp.mData.closeDatabase();
+    assertTrue(QaFixtureRule.owns(file));
+    assertTrue(SQLiteDatabase.deleteDatabase(file));
+    try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v4.sqlite");
+         OutputStream out = new FileOutputStream(file)) { ProjectDumpFixtures.copy(in, out); }
+    List<Long> ids = new ArrayList<>();
+    List<Double> lengths = new ArrayList<>();
+    try (SQLiteDatabase old = ProjectStore.openReader(file);
+         Cursor rows = old.rawQuery("SELECT id,distance FROM shots ORDER BY id", null)) {
+      assertEquals(4, old.getVersion());
+      while (rows.moveToNext()) { ids.add(rows.getLong(0)); lengths.add(rows.getDouble(1)); }
+    }
+    try (ProjectStore migrated = ProjectStore.open(file);
+         Cursor rows = migrated.db().rawQuery("SELECT id,distance,ord FROM shots ORDER BY ord,id", null)) {
+      assertEquals(ids.size(), rows.getCount());
+      String key = com.topodroid.store.OrderKey.first();
+      for (int i = 0; rows.moveToNext(); ++i) {
+        assertEquals(ids.get(i).longValue(), rows.getLong(0));
+        assertEquals(lengths.get(i), rows.getDouble(1), 0);
+        assertEquals(key, rows.getString(2));
+        key = com.topodroid.store.OrderKey.after(key);
+      }
+    }
+    assertTrue(SQLiteDatabase.deleteDatabase(new File(file.getParentFile().getParentFile(), "catalog.sqlite")));
+    fixtures.open();
+    assertEquals(golden("Kitchen"), ProjectDump.dump(fixtures.activate("Kitchen")));
+  }
+
   @Test public void versionTwoProjectMigratesWithoutImportingDrawings() throws Exception {
     fixtures.importFileProject("Kitchen");
     File project = new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME);
@@ -617,14 +648,18 @@ public class ProjectDumpInstrumentedTest {
       }
       List<Long> shots = ids(db,"shots",sid);
       long a = shots.get(0), b = shots.get(1);
+      String firstKey = TopoDroidApp.mData.selectShot(a,sid).mOrd;
+      String secondKey = TopoDroidApp.mData.selectShot(b,sid).mOrd;
+      String orderUpdate = "UPDATE shots SET ord=CASE WHEN id="+a+" THEN '%s' ELSE '%s' END WHERE id IN ("+a+","+b+")";
       String[] changes = {
         "UPDATE shots SET distance=distance+0.0000000001 WHERE id="+a,
         "UPDATE photos SET shotId="+b+" WHERE id="+photo,
-        "UPDATE shots SET id=CASE id WHEN "+a+" THEN "+b+" ELSE "+a+" END WHERE id IN ("+a+","+b+")"
+        String.format(Locale.US,orderUpdate,secondKey,firstKey)
       };
       String[] reversals = {
         "UPDATE shots SET distance=6.25 WHERE id="+a,
-        "UPDATE photos SET shotId="+a+" WHERE id="+photo,changes[2]
+        "UPDATE photos SET shotId="+a+" WHERE id="+photo,
+        String.format(Locale.US,orderUpdate,firstKey,secondKey)
       };
       for (int i=0; i<changes.length; i++) {
         db.execSQL(changes[i]+" AND surveyId=?",new Object[]{sid});

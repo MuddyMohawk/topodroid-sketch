@@ -6,6 +6,8 @@
 
 - With schema v4, live media bytes reside in UUID-named files under each project’s `assets/`, and the survey note lives in `surveys.note`. Native ZIPs emit the original media names and TDR media IDs. Section JPG and PNG entries follow the current section name, and unmatched attachments retain their filenames.
 
+- From project schema v5, native ZIPs number shots from 1 in survey-list order. Shot attachments, original measurements, scan heads, multi-leg section definitions and fitted bedding sources use the corresponding archive numbers. Raw CSV retains the project shot IDs.
+
 - Native Sketch ZIPs carry sketch ordering in optional `sketch_order.json`, keyed by plan plot names and including deleted pairs. Import resolves names to local IDs; missing or invalid ordering falls back to ID order. A future Vanilla conversion may omit this presentation metadata.
 
 - Large PNG exports created before bounded raster rendering can omit area fills on older Android; regenerate affected PNGs from the original sketches before using them for interchange.

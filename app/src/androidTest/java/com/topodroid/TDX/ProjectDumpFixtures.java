@@ -134,8 +134,9 @@ final class ProjectDumpFixtures {
     instrument(sid,0.8,10,55,TDStatus.DELETED,"B","");
     instrument(sid,55,75,60,TDStatus.OVERSHOOT,"B","");
     // Insert a right-wall LRUD splay before the existing backsight, before attaching media.
-    assertEquals(back,data.insertManualShotAt(sid,back,1700000000,0,1.75,115.37,0,0,0,0,0,LegType.XSPLAY,1));
-    data.updateShotName(back,sid,"B","");
+    long crossSplay = data.insertManualShotAt(sid,back,1700000000,0,1.75,115.37,0,0,0,0,0,LegType.XSPLAY,1);
+    assertTrue(crossSplay > 0 && crossSplay != back);
+    data.updateShotName(crossSplay,sid,"B","");
     long nextLeg = instrument(sid,4.25,31.5,1.25,0,"B","E");
     data.updateShotComment(leg,sid,"Café \"entrée\"");
     data.saveShotDistanceBearingClino(sid,data.selectShot(leg,sid));

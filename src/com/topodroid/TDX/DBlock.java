@@ -44,6 +44,7 @@ public class DBlock
 
   // shot data:
   public long   mId;
+  public String mOrd = "";
   public long   mTime;     // database time
   private long  mSurveyId;
   // private String mName;

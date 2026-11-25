@@ -40,10 +40,13 @@ public class ParserShotInsertInstrumentedTest {
       InsertHelper helper = new InsertHelper(old, "shots");
       try {
         long id = 40;
+        String order = com.topodroid.store.OrderKey.first();
         for (ParserShot shot : shots) {
           ContentValues row = new ContentValues();
           row.put("surveyId", sid);
           row.put("id", id++);
+          row.put("ord", order);
+          order = com.topodroid.store.OrderKey.after(order);
           row.put("fStation", shot.from);
           row.put("tStation", shot.to);
           row.put("distance", shot.len);

@@ -123,6 +123,11 @@ public final class ProjectDrawings {
   }
 
   static void write(ProjectStore store, String survey, PlotInfo plot, OutputStream stream, boolean stationReferences) throws IOException {
+    write(store, survey, plot, stream, stationReferences, null);
+  }
+
+  static void write(ProjectStore store, String survey, PlotInfo plot, OutputStream stream,
+                    boolean stationReferences, ShotIdMap shots) throws IOException {
     TdrCodec.Drawing drawing = new TdrCodec.Drawing(TDVersion.compatCode());
     drawing.name = survey + "-" + plot.name;
     drawing.type = (int)plot.type;
@@ -134,6 +139,11 @@ public final class ProjectDrawings {
       while (c.moveToNext()) {
         TdrCodec.Item item = new TdrCodec.Item(c.getInt(0), c.getInt(1), c.getBlob(2)).withMediaLink(c.getLong(3));
         if (!c.isNull(4)) item = item.withReferenceLink();
+        if (shots != null && (BeddingAttitudePointBehavior.THERION_NAME.equals(item.symbol)
+            || BeddingAttitudePointBehavior.FULL_THERION_NAME.equals(item.symbol))) {
+          byte[] data = SketchDrawingRewrite.translateShotReferences(item.codec, item.data, shots);
+          item = new TdrCodec.Item(item.codec, item.scrap, data);
+        }
         drawing.items.add(item);
         DrawingPath path = DrawingIO.decodeItem(item,0,0,survey);
         RectF scrap = scrapBounds.get(item.scrap);
@@ -166,7 +176,8 @@ public final class ProjectDrawings {
     out.writeByte('D');
     out.writeFloat(plot.xoffset); out.writeFloat(plot.yoffset); out.writeFloat(plot.azimuth);
     out.writeFloat(plot.clino); out.writeFloat(plot.intercept);
-    for (String field : new String[]{plot.start,plot.view,plot.hide,plot.nick}) out.writeUTF(field == null ? "" : field);
+    String start = shots == null ? plot.start : shots.plotStart(plot.type, plot.view, plot.start);
+    for (String field : new String[]{start,plot.view,plot.hide,plot.nick}) out.writeUTF(field == null ? "" : field);
     drawing.plotInfo = record.toByteArray();
     TdrCodec.write(stream,drawing,TDVersion.compatCode(),DrawingIO::encodeCurrentItem);
   }

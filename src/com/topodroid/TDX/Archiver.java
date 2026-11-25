@@ -336,15 +336,30 @@ public class Archiver
     // if ( app_data == null ) return false;
     
     // File temp = null;
+    long sid = TDInstance.sid;
     String survey = TDInstance.survey;
+    try (com.topodroid.store.ProjectRegistry.Connection project = app_data.db(sid)) {
+      if (project.store == null) return false;
+      app_data.prepareSketches(sid, survey, null);
+      project.store.sketchSaves().flush();
+      // Pin the source while numbering the SQL rows and writing references into drawings.
+      project.database.beginTransactionDeferred();
+      try {
+        ShotIdMap shots = ShotIdMap.forArchive(project.database);
+        return writeArchive(app, uri, app_data, sid, survey, shots);
+      } finally { project.database.endTransaction(); }
+    } catch (IOException | RuntimeException e) {
+      TDLog.e("ZIP export failed: " + e.getMessage());
+      return false;
+    }
+  }
+
+  private boolean writeArchive(TopoDroidApp app, Uri uri, DataHelper app_data, long sid,
+                               String survey, ShotIdMap shots) {
     boolean ret = true;
-
-    TDLog.v( "ZIP export survey " + survey );
-
     ParcelFileDescriptor pfd = null;
     ZipOutputStream zos = null;
     try {
-      app_data.prepareSketches(TDInstance.sid,survey,null);
       String pathname;
       if ( uri == null ) {
         if ( TDSetting.mZipOverwrite ) {
@@ -370,12 +385,12 @@ public class Archiver
       TDLog.v("ZIP archive post-manifest returns " + ret );
 
       pathname = TDPath.getSqlFile( );
-      ret &= app_data.dumpToFile( pathname, TDInstance.sid );
+      ret &= app_data.dumpToFile( pathname, sid, shots );
       TDLog.v("ZIP sqlite file " + pathname );
       if ( ret ) ret &= addEntry( zos, TDFile.getTopoDroidFile(pathname), pathname );
       TDLog.v("ZIP archive post-sqlite returns " + ret );
 
-      String section_choices = SectionReferenceRepository.exportArchive( app_data, TDInstance.sid );
+      String section_choices = SectionReferenceRepository.exportArchive( app_data, sid );
       if ( section_choices != null ) {
         zos.putNextEntry( new ZipEntry( SectionReferenceRepository.ARCHIVE_ENTRY ) );
         zos.write( section_choices.getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
@@ -383,10 +398,10 @@ public class Archiver
       }
 
       zos.putNextEntry(new ZipEntry(SketchManagementService.ARCHIVE_ENTRY));
-      zos.write(SketchManagementService.exportArchive(app_data,TDInstance.sid).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      zos.write(SketchManagementService.exportArchive(app_data,sid).getBytes(java.nio.charset.StandardCharsets.UTF_8));
       zos.closeEntry();
 
-      try (com.topodroid.store.ProjectRegistry.Connection project = app_data.db(TDInstance.sid)) {
+      try (com.topodroid.store.ProjectRegistry.Connection project = app_data.db(sid)) {
         if (project.store == null) throw new IOException("Survey unavailable");
         String note = SurveyAssets.note(project.database);
         if (note != null) {
@@ -397,27 +412,26 @@ public class Archiver
       }
 
 /* FIXME_SKETCH_3D *
-      List< Sketch3dInfo > sketches  = app_data.selectAllSketches( TDInstance.sid, TDStatus.NORMAL );
+      List< Sketch3dInfo > sketches  = app_data.selectAllSketches( sid, TDStatus.NORMAL );
       for ( Sketch3dInfo skt : sketches ) {
         ret &= addEntry( zos, TDFile.getTopoDroidFile( TDPath.getSurveySketchOutFile( survey, skt.name ) ) );
       }
-      sketches  = app_data.selectAllSketches( TDInstance.sid, TDStatus.DELETED );
+      sketches  = app_data.selectAllSketches( sid, TDStatus.DELETED );
       for ( Sketch3dInfo skt : sketches ) {
         ret &= addEntry( zos, TDFile.getTopoDroidFile( TDPath.getSurveySketchOutFile( survey, skt.name ) ) );
       }
 /* END_SKETCH_3D */
 
-      try (com.topodroid.store.ProjectRegistry.Connection project = app_data.db(TDInstance.sid)) {
-        project.store.sketchSaves().flush();
-        for (PlotInfo plot : app_data.selectAllPlots(TDInstance.sid)) {
+      try (com.topodroid.store.ProjectRegistry.Connection project = app_data.db(sid)) {
+        for (PlotInfo plot : app_data.selectAllPlots(sid)) {
           if (!ProjectDrawings.hasDrawing(project.store,plot.id)) continue;
           zos.putNextEntry(new ZipEntry(survey + "-" + plot.name + ".tdr"));
-          ProjectDrawings.write(project.store,survey,plot,zos,true);
+          ProjectDrawings.write(project.store,survey,plot,zos,true,shots);
           zos.closeEntry();
         }
       }
 
-      try (com.topodroid.store.ProjectRegistry.Connection project = app_data.db(TDInstance.sid)) {
+      try (com.topodroid.store.ProjectRegistry.Connection project = app_data.db(sid)) {
         byte[] buffer = new byte[BUF_SIZE];
         for (java.util.Map.Entry<String,File> entry : SurveyAssets.archiveEntries(project.store).entrySet()) {
           zos.putNextEntry(new ZipEntry(entry.getKey()));

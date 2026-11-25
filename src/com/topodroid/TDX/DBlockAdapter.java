@@ -498,14 +498,10 @@ class DBlockAdapter extends ArrayAdapter< DBlock >
   {
     // TDLog.v( "Data Adapter items size " + getCount() + " block id " + id );
     if ( id < START ) return false;
-    int size = getCount();
-    if ( size == 0 ) return false;
-    DBlock last_blk = (DBlock)( getItem( size-1 ) );
-    // TDLog.v( "Data Adapter ID " + id + " last_blk " + last_blk.mId + " scan " + last_blk.isScan() );
-    if ( last_blk.isScan() ) return false;
-    return ( id <= last_blk.mId )? true : false;
-    // for ( DBlock b : mItems ) if ( b.mId == id ) return true;
-    // return false;
+    for (int i = START; i < getCount(); ++i) {
+      if (get(i).mId == id) return true;
+    }
+    return false;
   }
 
   /** update the name, ie, from-to stations, of a block

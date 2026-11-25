@@ -470,7 +470,7 @@ public class ExportDialogShot extends MyDialog
             try {
               first = Integer.parseInt( index.getText().toString() ); // TRIM
             } catch ( NumberFormatException e ) { first = -1; }
-            if ( first >= mApp.mData.maxShotId( TDInstance.sid ) ) return false;
+            if ( first >= 0 && !mApp.mData.hasShotId(TDInstance.sid, first) ) return false;
           }
           mExportFirst = first;
           EditText name = (EditText) findViewById( R.id.trobot_name );

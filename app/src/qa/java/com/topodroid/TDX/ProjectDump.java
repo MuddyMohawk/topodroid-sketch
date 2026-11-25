@@ -91,7 +91,7 @@ final class ProjectDump {
       directory = new File(TDPath.getSurveyDir(survey));
       line("SURVEY" + fields(row, "name day team declination comment init_station xsections datamode extend created immutable"));
     }
-    try (Cursor row = rows("shots", "id")) {
+    try (Cursor row = rows("shots", com.topodroid.store.ShotOrder.ASC)) {
       while (row.moveToNext()) {
         int position = row.getPosition() + 1;
         shotPositions.put(number(row,"id"), position);

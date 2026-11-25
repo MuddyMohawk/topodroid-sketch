@@ -3,6 +3,9 @@ package com.topodroid.TDX;
 import android.content.ContentValues;
 import android.database.Cursor;
 import com.topodroid.store.ProjectStore;
+import com.topodroid.store.OrderKey;
+import com.topodroid.store.ShotOrder;
+import com.topodroid.types.LegType;
 import com.topodroid.util.TDLog;
 import io.requery.android.database.sqlite.SQLiteDatabase;
 import java.io.File;
@@ -31,7 +34,9 @@ final class SurveyTransfer {
   private final Set<String> stations = new HashSet<>();
   private final Set<Long> plots = new HashSet<>(), stationPhotos = new HashSet<>();
   private final File fromDir, toDir;
-  private long offset, last;
+  private final ShotIdMap shots = new ShotIdMap();
+  private final Map<Long,String> positions = new HashMap<>();
+  private final Map<Long,Long> splitScanHeads = new HashMap<>();
   private boolean retry;
 
   private SurveyTransfer(ProjectStore source, ProjectStore target,long oldSid,long sid,long first,boolean split) {
@@ -67,10 +72,16 @@ final class SurveyTransfer {
       try {
         String saved = scalar(target,"SELECT value FROM meta WHERE key=?",receipt);
         retry = saved != null;
+        JSONArray mapping = new JSONArray();
         if (retry) {
           JSONObject previous = new JSONObject(saved);
-          offset = previous.getLong("offset");
-          last = previous.getLong("last");
+          if (!previous.has("shots")) throw new IOException("Unrecognized survey transfer receipt; both surveys were preserved");
+          mapping = previous.getJSONArray("shots");
+          for (int i = 0; i < mapping.length(); ++i) {
+            JSONArray row = mapping.getJSONArray(i);
+            shots.ids.put(row.getLong(0), row.getLong(1));
+            positions.put(row.getLong(0), row.getString(2));
+          }
           JSONArray pending = previous.getJSONArray("files");
           for (int i=0;i<pending.length();++i) {
             JSONArray pair = pending.getJSONArray(i);
@@ -78,8 +89,28 @@ final class SurveyTransfer {
           }
         } else {
           long next = Long.parseLong(scalar(target,"SELECT coalesce(max(id),0)+1 FROM shots"));
-          offset = next - first;
-          last = Long.parseLong(scalar(source,"SELECT coalesce(max(id),-1) FROM shots"));
+          String key = ShotOrder.append(target);
+          String suffix = "SELECT id FROM shots WHERE (ord,id) >= " + ShotOrder.BOUNDARY + " ORDER BY " + ShotOrder.ASC;
+          try (Cursor rows = source.rawQuery(suffix, new String[]{Long.toString(first)})) {
+            while (rows.moveToNext()) {
+              long id = rows.getLong(0);
+              if (shots.ids.put(id, next) != null) throw new IOException("Duplicate source shot " + id);
+              positions.put(id, key);
+              mapping.put(new JSONArray().put(id).put(next++).put(key));
+              key = OrderKey.after(key);
+            }
+          }
+          if (mapping.length() == 0) throw new IOException("Missing transfer start shot " + first);
+        }
+        // When a split starts inside a scan, its moved members need a head in the new survey.
+        String scanRows = "SELECT id,idx FROM shots WHERE idx>0 AND leg BETWEEN ? AND ? ORDER BY " + ShotOrder.ASC;
+        String[] scanTypes = {Integer.toString(LegType.SCAN), Integer.toString(LegType.VSCAN)};
+        try (Cursor rows = source.rawQuery(scanRows, scanTypes)) {
+          while (rows.moveToNext()) {
+            Long member = shots.ids.get(rows.getLong(0));
+            long head = rows.getLong(1);
+            if (member != null && !shots.ids.containsKey(head)) splitScanHeads.putIfAbsent(head, member);
+          }
         }
         copyRows("shots");
         copyRows("originals");
@@ -93,7 +124,7 @@ final class SurveyTransfer {
             pending.put(new JSONArray().put(file.getKey().getParentFile().getName())
                 .put(file.getKey().getName()).put(file.getValue().getName()));
           }
-          String state = new JSONObject().put("offset",offset).put("last",last).put("files",pending).toString();
+          String state = new JSONObject().put("shots",mapping).put("files",pending).toString();
           target.execSQL("INSERT INTO meta (key,value) VALUES (?,?)",new Object[]{receipt,state});
         }
         target.setTransactionSuccessful();
@@ -144,7 +175,7 @@ final class SurveyTransfer {
               ContentValues row = values(original);
               translateAsset(row,"link_asset_id");
               row.put("plot_id",plot);
-              row.put("data",SketchDrawingRewrite.rewriteItem(original.getInt(2),original.getBlob(5),names,0,0));
+              row.put("data",transferredDrawing(original, names));
               tx.insert("sketch_item",row);
             }
             try (Cursor c = source.rawQuery("SELECT * FROM sketch_import WHERE plot_id=?",args)) {
@@ -162,7 +193,7 @@ final class SurveyTransfer {
                   || !java.util.Objects.equals(original.getString(6),installed.getString(6))
                   || !java.util.Objects.equals(original.getString(7),installed.getString(7))
                   || original.getInt(3)!=installed.getInt(3) || !java.util.Objects.equals(original.getString(4),installed.getString(4))
-                  || !java.util.Arrays.equals(SketchDrawingRewrite.rewriteItem(original.getInt(2),original.getBlob(5),names,0,0),installed.getBlob(5)))
+                  || !java.util.Arrays.equals(transferredDrawing(original, names),installed.getBlob(5)))
                 throw new IOException("Destination drawing differs from the source");
             }
             if (installed.moveToNext()) throw new IOException("Unexpected destination strokes");
@@ -189,21 +220,31 @@ final class SurveyTransfer {
     return result;
   }
 
-  private boolean shot(long id) { return first <= id && id <= last; }
+  private byte[] transferredDrawing(Cursor item, Map<String,String> names) throws IOException {
+    int codec = item.getInt(2);
+    byte[] renamed = SketchDrawingRewrite.rewriteItem(codec, item.getBlob(5), names, 0, 0);
+    return SketchDrawingRewrite.translateShotReferences(codec, renamed, shots);
+  }
 
   private boolean select(String table, ContentValues row) throws IOException {
     switch (table) {
       case "shots":
         long id = row.getAsLong("id");
-        if (!shot(id)) return false;
+        if (!shots.ids.containsKey(id)) return false;
         stations.add(row.getAsString("fStation")); stations.add(row.getAsString("tStation"));
         stations.remove(""); stations.remove(null);
-        row.put("id",id+offset);
+        row.put("id",shots.ids.get(id));
+        row.put("ord",positions.get(id));
+        Long index = row.getAsLong("idx"), leg = row.getAsLong("leg");
+        if (index != null && leg != null && leg >= LegType.SCAN && leg <= LegType.VSCAN && index > 0) {
+          Long head = splitScanHeads.get(index);
+          row.put("idx", head != null ? head : shots.reference(index));
+        }
         return true;
       case "originals":
         long original = row.getAsLong("shotId");
-        if (!shot(original)) return false;
-        row.put("shotId",original+offset); return true;
+        if (!shots.ids.containsKey(original)) return false;
+        row.put("shotId",shots.ids.get(original)); return true;
       case "stations":
         if (!stations.contains(row.getAsString("name"))) return false;
         Long photo = row.getAsLong("photoId");
@@ -211,7 +252,17 @@ final class SurveyTransfer {
         return true;
       case "fixeds": return stations.contains(row.getAsString("station"));
       case "plots":
-        if (!stations.contains(row.getAsString("start"))) return false;
+        String start = row.getAsString("start");
+        long plotType = row.getAsLong("type");
+        String view = row.getAsString("view");
+        if (com.topodroid.types.PlotType.isMultilegSection(plotType, view)) {
+          if (start == null || start.trim().isEmpty()) return false;
+          for (String token : start.trim().split("\\s+")) {
+            try { if (!shots.ids.containsKey(Long.parseLong(token))) return false; }
+            catch (NumberFormatException e) { return false; }
+          }
+          row.put("start", shots.plotStart(plotType, view, start));
+        } else if (!stations.contains(start)) return false;
         translateAsset(row,"section_jpg_asset_id");
         translateAsset(row,"section_png_asset_id");
         plots.add(row.getAsLong("id"));
@@ -221,8 +272,8 @@ final class SurveyTransfer {
         long ref = row.getAsLong("shotId");
         long mediaId = row.getAsLong("id");
         if (type == MediaInfo.TYPE_SHOT || type == MediaInfo.TYPE_UNDEFINED) {
-          if (!shot(ref)) return false;
-          row.put("shotId",ref+offset);
+          if (!shots.ids.containsKey(ref)) return false;
+          row.put("shotId",shots.ids.get(ref));
         } else if (type == MediaInfo.TYPE_PLOT || type == MediaInfo.TYPE_XSECTION) {
           if (!plots.contains(ref)) return false;
         } else if (!table.equals("photos") || !stationPhotos.contains(mediaId)) return false;

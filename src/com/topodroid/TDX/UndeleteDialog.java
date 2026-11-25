@@ -48,7 +48,7 @@ class UndeleteDialog extends MyDialog
   private final DataHelper mData;
   private final ShotWindow mParent;
   private DBlockBuffer mDBlockBuffer = null;
-  private CheckBox     mCBbufferSortByID;
+  private CheckBox     mCBbufferSorted;
 
   // private Button mBtnCancel;
   private Button mBtnStatus;
@@ -206,7 +206,7 @@ class UndeleteDialog extends MyDialog
   {
     // TDLog.v("Append buffer " + mDBlockBuffer.size() );
     if ( mDBlockBuffer == null || mDBlockBuffer.size() == 0 ) return;
-    if ( mCBbufferSortByID.isChecked() ) mDBlockBuffer.sort();
+    if ( mCBbufferSorted.isChecked() ) mDBlockBuffer.sort();
     long bid = -1L;
     for ( DBlock blk : mDBlockBuffer.getBuffer() ) {
       if ( bid == -1L ) {
@@ -302,7 +302,7 @@ class UndeleteDialog extends MyDialog
       ((Button) findViewById( R.id.button_ok )).setVisibility( View.GONE );
     }
 
-    mCBbufferSortByID = (CheckBox) findViewById( R.id.buffer_sorted );
+    mCBbufferSorted = (CheckBox) findViewById( R.id.buffer_sorted );
     LinearLayout layout_buffer = (LinearLayout)findViewById( R.id.buffer );
     if ( mDBlockBuffer != null ) {
       int buffer_size = mDBlockBuffer.size();

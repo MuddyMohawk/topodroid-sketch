@@ -86,12 +86,42 @@ public class SurveyReadingAccuracyInstrumentedTest
       assertEquals(name, databaseFile.getParentFile().getName());
       project.store.write(tx -> {
         SQLiteDatabase db = tx.db();
+        String key = com.topodroid.store.ShotOrder.append(db);
         for (String[] r : rows) {
-          db.execSQL("INSERT INTO shots (surveyId,id,fStation,tStation,distance,bearing,clino,leg,status,extend,flag,address,comment) "
-              + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", new Object[]{projectId,r[0],r[1],r[2],r[3],r[4],r[5],r[6],r[7],r[8],r[9],device(r),""});
+          db.execSQL("INSERT INTO shots (surveyId,id,fStation,tStation,distance,bearing,clino,leg,status,extend,flag,address,comment,ord) "
+              + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", new Object[]{projectId,r[0],r[1],r[2],r[3],r[4],r[5],r[6],r[7],r[8],r[9],device(r),"",key});
+          key = com.topodroid.store.OrderKey.after(key);
         }
         return null;
       });
+    }
+  }
+
+  @Test public void reversedIdentitiesPreserveEveryReadingAndExportAfterReopen() throws Exception {
+    List<String[]> shots = fixtureRows("shots");
+    for (String[] row : shots) row[0] = Integer.toString(10000 - Integer.parseInt(row[0]));
+    seed(shots);
+    reopen();
+    TDSetting.mLoopClosure = TDSetting.LOOP_NONE;
+    TDNum geometry = new TDNum(data.selectSurveyShots(sid), "S01", 0, null);
+    assertStationVector(geometry, "S15", "S17", -.79247, 1.84542, .64366);
+    List<String[]> traverse = fixtureRows("traverse");
+    List<String[]> compass = datTraverse(dat(false));
+    assertEquals(traverse.size(), compass.size());
+    for (int i = 0; i < traverse.size(); ++i) assertArrayEquals(traverse.get(i), Arrays.copyOf(compass.get(i), 9));
+    int leg = 0;
+    for (String[] row : csv(false)) if (!row[0].equals("-") && !row[1].equals("-")) {
+      String[] expected = traverse.get(leg++);
+      assertEquals(expected[0] + "@" + NAME, row[0]);
+      assertEquals(expected[1] + "@" + NAME, row[1]);
+      assertArrayEquals(Arrays.copyOfRange(expected, 2, 5), Arrays.copyOfRange(row, 2, 5));
+    }
+    assertEquals(traverse.size(), leg);
+    List<String[]> raw = csv(true);
+    assertEquals(shots.size(), raw.size());
+    for (int i = 0; i < raw.size(); ++i) {
+      assertEquals(shots.get(i)[0], raw.get(i)[0]);
+      assertEquals(shots.get(i)[7], raw.get(i)[16]);
     }
   }
 
@@ -323,7 +353,7 @@ public class SurveyReadingAccuracyInstrumentedTest
       int base = multi ? 100 : 0;
       String[] head = row(base+1,"B","A",10,270,-15,3);
       head[9] = "32";
-      String[] repeat = row(base+7,"","",12,271,-16,1);
+      String[] repeat = row(base+17,"","",12,271,-16,1);
       repeat[9] = "131072";
       String[] old = row(base+2,"","",98,1,2,1);
       old[7] = "1";
@@ -336,7 +366,7 @@ public class SurveyReadingAccuracyInstrumentedTest
       List<DBlock> selected = multi ? Arrays.asList(owner, data.selectShot(base+5,sid)) : Collections.singletonList(owner);
       assertEquals(selected.size(), data.deleteShotSelection(sid, selected, TDStatus.DELETED, false).size());
       reopen();
-      DBlock promoted = data.selectShot(base+7,sid);
+      DBlock promoted = data.selectShot(base+17,sid);
       assertTrue(promoted.isBackLeg());
       assertEquals("B", promoted.mFrom);
       assertEquals("A", promoted.mTo);
@@ -376,13 +406,13 @@ public class SurveyReadingAccuracyInstrumentedTest
     String[] old = row(4,"","",11,270,-15,1);
     old[7] = Long.toString(TDStatus.CHECK);
     seed(Arrays.asList(row(1,"B","A",10,270,-15,3),row(2,"","",10,270,-15,1),
-        old,row(6,"","",10,270,-15,1),row(9,"B","C",4,0,0,0),row(10,"","",4,0,0,1),
+        old,row(16,"","",10,270,-15,1),row(9,"B","C",4,0,0,0),row(10,"","",4,0,0,1),
         row(11,"C","D",5,60,0,0),row(12,"","",5,60,0,1)));
     List<DBlock> removed = data.deleteShotSelection(sid, Arrays.asList(data.selectShot(1,sid),
         data.selectShot(2,sid),data.selectShot(11,sid)), TDStatus.DELETED, true);
     List<Long> cutIds = new ArrayList<>();
     for (DBlock shot : removed) cutIds.add(shot.mId);
-    assertEquals(Arrays.asList(1L,2L,6L,11L,12L), cutIds);
+    assertEquals(Arrays.asList(1L,2L,16L,11L,12L), cutIds);
     reopen();
     assertEquals(5, data.selectAllShots(sid, TDStatus.DELETED).size());
     assertEquals(4, data.selectAllShots(sid, TDStatus.CHECK).get(0).mId);
