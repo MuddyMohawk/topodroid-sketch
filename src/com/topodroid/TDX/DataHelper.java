@@ -61,6 +61,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.Locale;
 import java.util.HashMap;
+import java.util.HashSet;
 
 
 public class DataHelper extends DataSetObservable
@@ -171,7 +172,7 @@ public class DataHelper extends DataSetObservable
 
   static final private String[] mShotFullFields =
     { "id", "fStation", "tStation", "distance", "bearing", "clino", "acceleration", "magnetic", "dip",
-      "extend", "flag", "leg", "comment", "type", "millis", "color", "stretch", "idx", "time", "address"
+      "extend", "flag", "leg", "comment", "type", "millis", "color", "stretch", "idx", "time", "address", "status"
     };
   static final private String[] mShotFields =
     { "id", "fStation", "tStation", "distance", "bearing", "clino", "acceleration", "magnetic", "dip",  // 0 .. 8
@@ -1799,28 +1800,16 @@ public class DataHelper extends DataSetObservable
    */
   int updateShotNameAndData( long id, long sid, String fStation, String tStation, long extend, long flag, long leg, String comment )
   {
-    return updateShotFields(id, sid, fStation, tStation, extend, flag, leg, comment, null);
-  }
-
-  int updateShotNameAndDataStatus( long id, long sid, String fStation, String tStation, long extend, long flag, long leg, String comment, int status )
-  {
-    return updateShotFields(id, sid, fStation, tStation, extend, flag, leg, comment, status);
-  }
-
-  private int updateShotFields(long id, long sid, String from, String to, long extend,
-                               long flag, long leg, String comment, Integer status)
-  {
     try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
       if (database == null) return -1;
       ContentValues values = new ContentValues();
-      values.put("fStation", from);
-      values.put("tStation", to == null ? TDString.EMPTY : to);
+      values.put("fStation", fStation);
+      values.put("tStation", tStation == null ? TDString.EMPTY : tStation);
       values.put("extend", extend);
       values.put("flag", flag);
       values.put("leg", leg);
       if (comment != null) values.put("comment", comment);
-      if (status != null) values.put("status", status);
       String[] row = {Long.toString(sid), Long.toString(id)};
       return database.update(SHOT_TABLE, values, WHERE_SID_ID, row) > 0 ? 0 : -1;
     } catch (SQLiteDiskIOException e) { handleDiskIOError(e);
@@ -2061,6 +2050,77 @@ public class DataHelper extends DataSetObservable
     // isMutable checked in child
     // if ( myDB == null ) return;
     updateStatus( SHOT_TABLE, id, sid, status );
+  }
+
+  /** Active consecutive repeat readings in stored order, including across gaps in shot IDs. */
+  List< DBlock > selectLegRepeats( long sid, long headId )
+  {
+    try (ProjectRegistry.Connection connection = db(sid)) {
+      if (connection.store == null) return new ArrayList<>();
+      return connection.store.read(database -> selectLegRepeats(database, sid, headId));
+    }
+  }
+
+  private List<DBlock> selectLegRepeats(SQLiteDatabase database, long sid, long headId)
+  {
+    List<DBlock> repeats = new ArrayList<>();
+    try ( Cursor cursor = database.query( SHOT_TABLE, mShotFullFields, "surveyId=? AND id>?",
+        new String[]{ Long.toString(sid), Long.toString(headId) }, null, null, "id" ) ) {
+      int leg = cursor.getColumnIndexOrThrow( "leg" );
+      int status = cursor.getColumnIndexOrThrow( "status" );
+      while ( cursor.moveToNext() && cursor.getInt( leg ) == LegType.EXTRA ) {
+        if ( cursor.getInt( status ) != TDStatus.NORMAL ) continue;
+        DBlock repeat = new DBlock();
+        fullFillBlock( sid, repeat, cursor );
+        repeats.add( repeat );
+      }
+    }
+    return repeats;
+  }
+
+  /** Delete the selection atomically and return the original readings for the cut buffer. */
+  List< DBlock > deleteShotSelection( long sid, List<DBlock> selected, int status, boolean wholeLeg )
+  {
+    if (selected.isEmpty() || !isSurveyMutable(sid, "delete shots")) return new ArrayList<>();
+    try (ProjectRegistry.Connection connection = db(sid)) {
+      if (connection.store == null) return new ArrayList<>();
+      return connection.store.write(tx -> {
+        SQLiteDatabase database = tx.db();
+        List<DBlock> removed = new ArrayList<>();
+        String survey = Long.toString(sid);
+        ContentValues deletion = new ContentValues();
+        deletion.put("status", status);
+        Set<Long> selectedIds = new HashSet<>();
+        for ( DBlock shot : selected ) selectedIds.add( shot.mId );
+        for ( DBlock selectedShot : selected ) {
+          String[] key = { survey, Long.toString(selectedShot.mId), Long.toString(TDStatus.NORMAL) };
+          DBlock shot = selectShot( database, selectedShot.mId, sid );
+          if ( shot == null || database.update( SHOT_TABLE, deletion, WHERE_SID_ID + " AND status=?", key ) == 0 ) continue;
+          removed.add( shot );
+          if ( !shot.isLeg() ) continue;
+          for ( DBlock repeat : selectLegRepeats( database, sid, shot.mId ) ) {
+            String[] repeatKey = { survey, Long.toString(repeat.mId) };
+            if ( wholeLeg ) {
+              database.update( SHOT_TABLE, deletion, WHERE_SID_ID, repeatKey );
+              removed.add( repeat );
+            } else {
+              if ( selectedIds.contains( repeat.mId ) ) continue;
+              ContentValues promotion = new ContentValues();
+              promotion.put( "fStation", shot.mFrom );
+              promotion.put( "tStation", shot.mTo );
+              promotion.put( "leg", shot.getLegType() );
+              promotion.put( "flag", shot.getFlag() | repeat.cavwayBits() );
+              promotion.put( "extend", shot.getIntExtend() );
+              promotion.put( "stretch", shot.getStretch() );
+              if ( shot.mComment != null ) promotion.put( "comment", shot.mComment );
+              database.update( SHOT_TABLE, promotion, WHERE_SID_ID, repeatKey );
+              break;
+            }
+          }
+        }
+        return removed;
+      });
+    }
   }
 
   /** undelete a shot, ie set its status to "normal"
@@ -4632,19 +4692,17 @@ public class DataHelper extends DataSetObservable
   DBlock selectShot( long id, long sid )
   {
     try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // TDLog.Log( TDLog.LOG_DB, "selectShot " + id + "/" + sid );
-      if ( database == null ) return null;
-      Cursor cursor = database.query( SHOT_TABLE, mShotFullFields,
-                                  WHERE_SID_ID, new String[] { Long.toString(sid), Long.toString(id) },
-                                  null, null, null );
-      DBlock block = null;
-      if (cursor.moveToFirst()) {
-        block = new DBlock();
-        fullFillBlock( sid, block, cursor );
-      }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      // TDLog.v( "A6 select one shot id " + id + " block leg " + block.getLegType() );
+      return connection.database == null ? null : selectShot(connection.database, id, sid);
+    }
+  }
+
+  private DBlock selectShot(SQLiteDatabase database, long id, long sid)
+  {
+    try (Cursor cursor = database.query(SHOT_TABLE, mShotFullFields, WHERE_SID_ID,
+        new String[]{Long.toString(sid), Long.toString(id)}, null, null, null)) {
+      if (!cursor.moveToFirst()) return null;
+      DBlock block = new DBlock();
+      fullFillBlock(sid, block, cursor);
       return block;
     }
   }
@@ -5348,24 +5406,32 @@ public class DataHelper extends DataSetObservable
    */
   List< DBlock > selectAllExportShots( long sid, long status )
   {
+    return status == TDStatus.NORMAL ? selectSurveyShots( sid ) : selectAllShots( sid, status );
+  }
+
+  /** Ordered input for survey geometry. A hidden block head still owns its stored repeats. */
+  List< DBlock > selectSurveyShots( long sid )
+  {
     try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // TDLog.v( "B3 select shots all");
-      List< DBlock > list = new ArrayList<>();
-      if ( database == null ) return list;
-      Cursor cursor = database.query(SHOT_TABLE, mShotFullFields,
-                      WHERE_SID_STATUS, new String[]{ Long.toString(sid), Long.toString(status) },
-                      null, null, "id" );
-      if (cursor.moveToFirst()) {
-        do {
-          DBlock block = new DBlock();
-          fullFillBlock( sid, block, cursor );
-          list.add( block );
-        } while (cursor.moveToNext());
-      }
-      // TDLog.Log( TDLog.LOG_DB, "select All Shots list size " + list.size() );
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      return list;
+      if (connection.store == null) return new ArrayList<>();
+      return connection.store.read(database -> {
+        List< DBlock > shots = new ArrayList<>();
+        try ( Cursor cursor = database.query( SHOT_TABLE, mShotFullFields, "surveyId=?",
+            new String[]{ Long.toString(sid) }, null, null, "id" ) ) {
+          int status = cursor.getColumnIndexOrThrow( "status" );
+          int leg = cursor.getColumnIndexOrThrow( "leg" );
+          boolean hiddenBlock = false;
+          while ( cursor.moveToNext() ) {
+            boolean active = cursor.getInt( status ) == TDStatus.NORMAL;
+            if ( cursor.getInt( leg ) != LegType.EXTRA ) hiddenBlock = !active;
+            if ( !active || hiddenBlock ) continue;
+            DBlock shot = new DBlock();
+            fullFillBlock( sid, shot, cursor );
+            shots.add( shot );
+          }
+        }
+        return shots;
+      });
     }
   }
 

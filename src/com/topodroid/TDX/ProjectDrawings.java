@@ -189,7 +189,7 @@ public final class ProjectDrawings {
       if (parent != null) origin = parent.start;
       else if (PlotType.isMultilegSection(plot.type,plot.view)) origin = data.getSurveyInitStation(sid);
     }
-    List<DBlock> blocks = data.selectAllShots(sid,TDStatus.NORMAL);
+    List<DBlock> blocks = data.selectSurveyShots(sid);
     TDNum num = origin == null || blocks.isEmpty() ? null : new TDNum(blocks,origin,0,null);
     if (section) {
       SectionReferenceBuilder geometry = new SectionReferenceBuilder(plot,blocks,num,
