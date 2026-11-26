@@ -27,24 +27,48 @@ public class ProjectRegistryInstrumentedTest {
     }
     assertTrue(new File(root,"Second").mkdir());
     try (ProjectStore store = ProjectStore.create(ProjectRegistry.file(root,"Second"),"qa",null)) {
-      store.db().execSQL("INSERT INTO surveys (id,name) VALUES (1,'Second')");
-      store.db().execSQL("INSERT INTO shots (surveyId,id) VALUES (1,13)");
+      store.db().execSQL("INSERT INTO meta(key,value) VALUES ('routing_sid',1)");
+      store.db().execSQL("INSERT INTO survey (id,name) VALUES (1,'Second')");
+      store.db().execSQL("INSERT INTO shots (surveyId,id,fStation,tStation,millis,status) VALUES (1,13,'A','B',NULL,0),(1,14,'B','',42,0)");
       store.db().execSQL("INSERT INTO configs VALUES ('section_refs:1:37','choice')");
     }
+    long renamedHandle;
     assertTrue(SQLiteDatabase.deleteDatabase(new File(root,"catalog.sqlite")));
     try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
       assertEquals(Arrays.asList("First","Second"),registry.names());
       long sid = registry.id("Second");
       assertTrue(sid > 1);
-      try (Cursor c = registry.db(sid).rawQuery("SELECT surveys.id,surveyId,key FROM surveys,configs,shots",null)) {
+      try (Cursor c = registry.db(sid).rawQuery("SELECT survey.id,surveyId,key FROM survey,configs,shots",null)) {
         assertTrue(c.moveToFirst());
-        assertEquals(sid,c.getLong(0));
+        assertEquals(1,c.getLong(0));
         assertEquals(sid,c.getLong(1));
         assertEquals("section_refs:"+sid+":37",c.getString(2));
       }
       try (Cursor c = registry.catalog().rawQuery("SELECT key FROM config",null)) { assertFalse(c.moveToFirst()); }
+      assertEquals(sid,com.topodroid.store.SurveySchema.routingId(registry.db(sid)));
+      try (com.topodroid.c3db.DataHelper viewer = new com.topodroid.c3db.DataHelper(ProjectRegistry.file(root,"Second"))) {
+        long handle = viewer.getSurveyInfo("Second").id;
+        assertEquals(sid,handle);
+        assertEquals(1,viewer.getSurveyShots(handle,0).size());
+      }
       assertTrue(registry.rename(sid,"Renamed"));
       assertEquals(sid,registry.id("Renamed"));
+      renamedHandle=sid;
+    }
+    assertTrue(SQLiteDatabase.deleteDatabase(new File(root,"catalog.sqlite")));
+    try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
+      long sid=registry.id("Renamed");
+      assertEquals(renamedHandle,sid);
+      assertEquals(sid,com.topodroid.store.SurveySchema.routingId(registry.db(sid)));
+      try (Cursor row = registry.db(sid).rawQuery("SELECT value FROM configs WHERE key=?",new String[]{"section_refs:"+sid+":37"})) {
+        assertTrue(row.moveToFirst());
+        assertEquals("choice",row.getString(0));
+      }
+      try (com.topodroid.c3db.DataHelper viewer = new com.topodroid.c3db.DataHelper(ProjectRegistry.file(root,"Renamed"))) {
+        java.util.List<com.topodroid.c3db.DBlock> legs = viewer.getSurveyShots(viewer.getSurveyInfo("Renamed").id,0);
+        assertEquals(1,legs.size());
+        assertEquals(13,legs.get(0).mId);
+      }
       registry.delete(sid);
       assertFalse(ProjectRegistry.file(root,"Renamed").exists());
     }

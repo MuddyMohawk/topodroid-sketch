@@ -835,7 +835,8 @@ public class TopoDroidApp extends Application
     // TDLog.v( "set Survey Extend: " + extend );
     if ( TDInstance.sid <= 0 ) return;
     if ( mData == null ) return;
-    mData.updateSurveyExtend( TDInstance.sid, extend );
+    try { mData.updateSurveyExtend(TDInstance.sid,extend); }
+    catch (com.topodroid.store.StoreException failure) { TDToast.makeBad(failure.getMessage()); }
   }
 
   /** @return the statistics of a survey
@@ -1327,7 +1328,7 @@ public class TopoDroidApp extends Application
   //
   static boolean done_init_env_first  = false;
   static boolean done_init_env_second = false;
-  static boolean done_loaded_palette  = false;
+  static volatile boolean done_loaded_palette = false; // The loader publishes completion to the UI thread.
 
   /** initialize the environment, first step
    *  - device DB helper, 

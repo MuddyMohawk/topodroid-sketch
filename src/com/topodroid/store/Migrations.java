@@ -6,29 +6,40 @@ import io.requery.android.database.sqlite.SQLiteDatabase;
 
 /** Each numbered change runs in its own transaction. */
 public final class Migrations {
-  public static final int VERSION = 5;
+  public static final int VERSION = 6;
 
   private Migrations() { }
 
-  static void apply(SQLiteDatabase db) {
-    int version = db.getVersion();
-    if (version > VERSION) throw new IllegalStateException("Project schema " + version + " requires a newer app");
-    while (version < VERSION) {
-      db.beginTransactionNonExclusive();
+  static void apply(SQLiteDatabase db) { apply(db, VERSION); }
+
+  static void apply(SQLiteDatabase db, int target) {
+    boolean newDatabase = db.getVersion() == 0;
+    while (true) {
+      int version = db.getVersion();
+      if (version > VERSION) throw new IllegalStateException("Project schema " + version + " requires a newer app");
+      if (version >= target) return;
+      boolean rebuild = version == 5;
+      if (rebuild) db.setForeignKeyConstraintsEnabled(false);
       try {
-        version = db.getVersion();
-        if (version > VERSION) throw new IllegalStateException("Project schema " + version + " requires a newer app");
-        if (version < VERSION) {
+        db.beginTransactionNonExclusive();
+        try {
+          if (db.getVersion() != version) continue;
           if (version == 0) createVersionOne(db);
           else if (version == 1) createVersionTwo(db);
           else if (version == 2) createVersionThree(db);
           else if (version == 3) createVersionFour(db);
-          else createVersionFive(db);
-          db.setVersion(++version);
-        }
-        db.setTransactionSuccessful();
+          else if (version == 4) createVersionFive(db);
+          else {
+            SurveySchema.rebuild(db,newDatabase);
+            try (android.database.Cursor rows = db.rawQuery("PRAGMA foreign_key_check",null)) {
+              if (rows.moveToFirst()) throw new StoreException("Foreign key violation in " + rows.getString(0));
+            }
+          }
+          db.setVersion(version + 1);
+          db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
       } finally {
-        db.endTransaction();
+        if (rebuild) db.setForeignKeyConstraintsEnabled(true);
       }
     }
   }

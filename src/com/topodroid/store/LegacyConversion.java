@@ -185,12 +185,13 @@ public final class LegacyConversion {
   private static long copyConfigs(SQLiteDatabase legacy, SQLiteDatabase target, long sid) {
     long count = 0;
     target.beginTransaction();
-    try (Cursor c = legacy.rawQuery("SELECT key,value FROM configs ORDER BY rowid",null)) {
+    try (Cursor c = legacy.rawQuery("SELECT key,value,rowid FROM configs ORDER BY rowid",null)) {
       while (c.moveToNext()) {
         String key = c.getString(0);
         if (ProjectConfig.owner(key) != sid) continue;
         target.execSQL(sid < 0 ? "INSERT OR IGNORE INTO config (key,value) VALUES (?,?)"
-            : "INSERT INTO configs (key,value) VALUES (?,?)",new Object[]{key,c.getString(1)});
+            : "INSERT INTO configs (key,value) SELECT key,value FROM legacy.configs WHERE rowid=?",
+          sid < 0 ? new Object[]{key,c.getString(1)} : new Object[]{c.getLong(2)});
         ++count;
       }
       target.setTransactionSuccessful();
@@ -239,7 +240,7 @@ public final class LegacyConversion {
     if (tmp.exists() && !SQLiteDatabase.deleteDatabase(tmp)) throw new IOException("Cannot remove interrupted conversion");
     String uuid;
     try {
-      try (ProjectStore store = ProjectStore.create(tmp,registry.appVersion,src.toString())) {
+      try (ProjectStore store = ProjectStore.createForLegacyCopy(tmp,registry.appVersion,src.toString())) {
         SQLiteDatabase db = store.db();
         long configs;
         db.beginTransaction();
@@ -261,6 +262,7 @@ public final class LegacyConversion {
           if (count(db,table,"",null) != count(legacy,table," WHERE surveyId=?",args))
             throw new IOException("Row count mismatch in " + table);
         }
+        Migrations.apply(db);
         try (Cursor c = db.rawQuery("SELECT hex(value) FROM meta WHERE key='project_uuid'",null)) {
           c.moveToFirst();
           uuid = c.getString(0);

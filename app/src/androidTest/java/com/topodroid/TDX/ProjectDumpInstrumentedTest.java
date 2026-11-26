@@ -28,6 +28,29 @@ public class ProjectDumpInstrumentedTest {
 
   @Before public void initialize() { fixtures = new ProjectDumpFixtures(); }
 
+  @Test public void createdAndImportedSurveyHeadersAreCompleteOrUnchanged() throws Exception {
+    DataHelper data = TopoDroidApp.mData;
+    long sid = data.createSurveyWithInfo("Header",0,"2026.01.01","crew",1.5,"original","A",1);
+    File file = com.topodroid.store.ProjectRegistry.file(com.topodroid.store.ProjectRegistry.workFolder(),"Header");
+    assertEquals(sid,data.getSurveyId("Header"));
+    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      db.execSQL("CREATE TRIGGER reject_import AFTER UPDATE OF init_station ON survey BEGIN SELECT RAISE(ABORT,'forced'); END");
+      try {
+        data.updateImportedSurveyInfo(sid,"2026.01.02","edited",2.0,"B","second");
+        fail("Import reported success");
+      } catch (com.topodroid.store.StoreException expected) { assertTrue(expected.getMessage().contains("forced")); }
+      try (Cursor row = db.rawQuery("SELECT day,team,declination,comment,init_station,xsections FROM survey",null)) {
+        assertTrue(row.moveToFirst());
+        assertEquals("2026.01.01",row.getString(0));
+        assertEquals("crew",row.getString(1));
+        assertEquals(1.5,row.getDouble(2),0.0);
+        assertEquals("original",row.getString(3));
+        assertEquals("A",row.getString(4));
+        assertEquals(1,row.getInt(5));
+      }
+    }
+  }
+
   @Test public void versionOneProjectMigratesWithGoldenIntact() throws Exception {
     fixtures.importFileProject("Kitchen"); // Supplies the drawing, media and note files for the fixture.
     File project = new File(TDPath.getSurveyDir("Kitchen"), "project.sqlite");
@@ -108,6 +131,51 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(SQLiteDatabase.deleteDatabase(new File(file.getParentFile().getParentFile(), "catalog.sqlite")));
     fixtures.open();
     assertEquals(golden("Kitchen"), ProjectDump.dump(fixtures.activate("Kitchen")));
+  }
+
+  @Test public void versionFiveProjectRetainsHeaderAndScopedSettingsAfterCatalogRebuild() throws Exception {
+    fixtures.importFileProject("Kitchen");
+    File database = new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME);
+    TopoDroidApp.mData.closeDatabase();
+    assertTrue(QaFixtureRule.owns(database));
+    assertTrue(SQLiteDatabase.deleteDatabase(database));
+    try (InputStream source = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v5.sqlite");
+         OutputStream target = new FileOutputStream(database)) {
+      ProjectDumpFixtures.copy(source,target);
+    }
+
+    String sectionChoices, sketchOrder;
+    try (SQLiteDatabase previous = ProjectStore.openReader(database)) {
+      assertEquals(5,previous.getVersion());
+      // This fixture originally had catalog handle 2, distinct from the new singleton header ID.
+      assertEquals("2",textValue(previous,"SELECT id FROM surveys"));
+      sectionChoices = textValue(previous,"SELECT value FROM configs WHERE key='section_refs:2:5'");
+      sketchOrder = textValue(previous,"SELECT value FROM configs WHERE key='sketch_order:2'");
+    }
+    assertTrue(SQLiteDatabase.deleteDatabase(new File(database.getParentFile().getParentFile(),"catalog.sqlite")));
+    fixtures.open();
+    DataHelper data = TopoDroidApp.mData;
+    long sid = data.getSurveyIdFromName("Kitchen");
+    assertTrue(sid > 0);
+    assertEquals(sid,data.getSurveyInfo("Kitchen").id);
+    assertEquals(sectionChoices,data.getValue(SectionReferenceRepository.key(sid,5)));
+    assertEquals(sketchOrder,data.getValue("sketch_order:"+sid));
+    assertFalse(data.selectAllPlotNames("Kitchen").isEmpty());
+    assertEquals(golden("Kitchen"),dumpTwice(sid));
+    try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid);
+         Cursor violations = project.database.rawQuery("PRAGMA foreign_key_check",null)) {
+      assertEquals(com.topodroid.store.Migrations.VERSION,project.database.getVersion());
+      assertFalse(violations.moveToFirst());
+    }
+  }
+
+  private static String textValue(SQLiteDatabase database, String sql) {
+    try (Cursor value = database.rawQuery(sql,null)) {
+      assertTrue(sql,value.moveToFirst());
+      String result = value.getString(0);
+      assertFalse(sql,value.moveToNext());
+      return result;
+    }
   }
 
   @Test public void versionTwoProjectMigratesWithoutImportingDrawings() throws Exception {

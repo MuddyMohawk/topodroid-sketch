@@ -46,10 +46,7 @@ public class ImportBricCsvTask extends ImportTask
       }
       sid = mApp.get().setSurveyFromName( parser.mName, SurveyInfo.DATAMODE_NORMAL, false, true ); // IMPORT CaveSniper no update
 
-      // app_data.updateSurveyDayAndComment( sid, parser.mDate, parser.mTitle );
-      // // app_data.updateSurveyDeclination( sid, parser.mDeclination );
-      // app_data.updateSurveyInitStation( sid, parser.initStation() );
-      updateSurveyMetadata( sid, parser );
+      if (!updateSurveyMetadata(sid,parser)) return -2L;
 
       ArrayList< ParserShot > shots  = parser.getShots();
       // ArrayList< ParserShot > splays = parser.getSplays();

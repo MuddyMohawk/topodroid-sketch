@@ -93,9 +93,9 @@ public class LegacyConversionInstrumentedTest {
       assertFalse(ProjectRegistry.file(root,"Kitchen").exists());
       assertFalse(new File(root,"Kitchen/project.sqlite.tmp").exists());
       long unrelated = r.create("Kitchen",0);
-      r.db(unrelated).execSQL("UPDATE surveys SET comment='untouched'");
+      r.db(unrelated).execSQL("UPDATE survey SET comment='untouched'");
       assertEquals(1,run(r,null).size());
-      try (android.database.Cursor c = r.db(unrelated).rawQuery("SELECT comment FROM surveys",null)) {
+      try (android.database.Cursor c = r.db(unrelated).rawQuery("SELECT comment FROM survey",null)) {
         assertTrue(c.moveToFirst()); assertEquals("untouched",c.getString(0));
       }
       r.delete(unrelated);

@@ -16,7 +16,6 @@ import com.topodroid.util.TDLog;
 import com.topodroid.util.TDString;
 import com.topodroid.util.TDUtil;
 import com.topodroid.TDX.SurveyInfo;
-import com.topodroid.TDX.DataHelper;
 
 // import java.io.File;
 import java.io.IOException;
@@ -109,18 +108,6 @@ class ImportParser
     mApplyDeclination = apply_declination;
   }
 
-  /** update survey metadata in the DB: data, title, declination, init_station
-   * @param sid           survey ID
-   * @param data_helper   database helper class
-   */
-  boolean updateSurveyMetadata( long sid, DataHelper data_helper ) 
-  {
-    boolean b1 = data_helper.updateSurveyDayAndComment( sid, mDate, mTitle );
-    boolean b2 = data_helper.updateSurveyDeclination( sid, mDeclination );
-    boolean b3 = data_helper.updateSurveyInitStation( sid, initStation() );
-    return b1 && b2 && b3; // try all the three actions
-  }
-  
   /** @return the next line of the input
    * @param br    input reader
    */

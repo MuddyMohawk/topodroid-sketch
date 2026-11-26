@@ -30,13 +30,22 @@ public final class ProjectStore implements Closeable {
   private ProjectStore(SQLiteDatabase database) { this.database = database; }
 
   public static ProjectStore create(File file, String appVersion, String legacySource) throws IOException {
+    return create(file,appVersion,legacySource,Migrations.VERSION);
+  }
+
+  static ProjectStore createForLegacyCopy(File file, String appVersion, String legacySource) throws IOException {
+    // Copy the original table shapes, then run the same strict migration as an existing project.
+    return create(file,appVersion,legacySource,5);
+  }
+
+  private static ProjectStore create(File file, String appVersion, String legacySource, int target) throws IOException {
     if (!file.createNewFile()) throw new IOException("Project file already exists: " + file);
     SQLiteDatabase db = null;
     try {
       int flags = SQLiteDatabase.OPEN_READWRITE;
       if (legacySource == null) flags |= SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING;
       db = configure(file, flags);
-      Migrations.apply(db);
+      Migrations.apply(db,target);
       ContentValues identity = new ContentValues();
       identity.put("key", "project_uuid");
       identity.put("value", Uuids.random());

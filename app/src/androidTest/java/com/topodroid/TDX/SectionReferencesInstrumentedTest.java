@@ -189,6 +189,38 @@ public class SectionReferencesInstrumentedTest
     assertFalse( refreshed.stations.containsKey( "E" ) );
   }
 
+  @Test public void failedSecondSettingWriteRollsBackAllSectionChoices() {
+    DataHelper data = TopoDroidApp.mData;
+    long sid = data.setSurvey("SectionBatch",0);
+    long a = data.insertPlot(sid,-1,"xx0",PlotType.PLOT_SECTION,0,"A","B",0,0,1,45,0,"","",0);
+    long b = data.insertPlot(sid,-1,"xx1",PlotType.PLOT_SECTION,0,"B","C",0,0,1,45,0,"","",0);
+    String first = SectionReferenceRepository.key(sid,a), last = SectionReferenceRepository.key(sid,b);
+    data.putSketchConfig(first,"original");
+    try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid)) {
+      long revision = project.store.revision();
+      project.database.execSQL("CREATE TRIGGER fail_section BEFORE INSERT ON configs WHEN NEW.key='"
+          + last + "' BEGIN SELECT RAISE(ABORT,'forced'); END");
+      java.util.Map<Long,String> batch = new java.util.LinkedHashMap<>();
+      batch.put(a,"changed");
+      batch.put(b,"new");
+      try { data.saveSectionReferenceValues(sid,batch); fail("Accepted a partial section update"); }
+      catch (com.topodroid.store.StoreException expected) { assertTrue(expected.getMessage().contains("forced")); }
+      assertEquals("original",data.getValue(first));
+      assertNull(data.getValue(last));
+      assertEquals(revision,project.store.revision());
+    }
+  }
+
+  @Test public void closedProjectCannotReportASuccessfulHeaderSave() {
+    DataHelper data = TopoDroidApp.mData;
+    long sid = data.setSurvey("ClosedHeader",0);
+    data.closeDatabase();
+    try { data.updateSurveyDeclination(sid,2.25); fail("Accepted a write after close"); }
+    catch (com.topodroid.store.StoreException expected) { assertTrue(expected.getMessage().contains("unavailable")); }
+    try { SurveyAssets.writeNote("ClosedHeader","note",false); fail("Accepted a note after close"); }
+    catch (com.topodroid.store.StoreException expected) { assertTrue(expected.getMessage().contains("unavailable")); }
+  }
+
   @Test public void persistenceArchiveRenameAndDeletionRespectSectionIdentity() throws Exception
   {
     DataHelper data = TopoDroidApp.mData;

@@ -46,6 +46,7 @@ public class SectionShotsDialogInstrumentedTest
     SectionReferenceSelection original = new SectionReferenceSelection(); original.setStation( "A", true );
     AtomicReference<SectionReferenceSelection> saved = new AtomicReference<>();
     try ( ActivityScenario<MainWindow> scenario = ActivityScenario.launch( MainWindow.class ) ) {
+      QaFixtureRule.awaitPaletteLoad();
       scenario.onActivity( activity -> {
         keepTestProcessAlive();
         DrawingSectionShotsDialog dialog = new DrawingSectionShotsDialog( activity, original, stations(), choices -> { saved.set( choices ); return true; } );
@@ -76,6 +77,7 @@ public class SectionShotsDialogInstrumentedTest
     SectionReferenceSelection original = new SectionReferenceSelection(); original.setStation( "A", true );
     AtomicReference<SectionReferenceSelection> saved = new AtomicReference<>();
     try ( ActivityScenario<MainWindow> scenario = ActivityScenario.launch( MainWindow.class ) ) {
+      QaFixtureRule.awaitPaletteLoad();
       scenario.onActivity( activity -> {
         keepTestProcessAlive();
         DrawingSectionShotsDialog dialog = new DrawingSectionShotsDialog( activity, original, stations(), choices -> { saved.set( choices ); return false; } );

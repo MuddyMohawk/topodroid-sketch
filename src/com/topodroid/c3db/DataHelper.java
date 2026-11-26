@@ -36,7 +36,7 @@ import java.util.List;
 // @SuppressWarnings("SyntaxError")
 public class DataHelper extends DataSetObservable implements java.io.Closeable
 {
-  private static final String SURVEY_TABLE = "surveys";
+  private static final String SURVEY_TABLE = "survey";
   private static final String SHOT_TABLE   = "shots";
 
   private final static String WHERE_NAME        = "name=?";
@@ -101,15 +101,13 @@ public class DataHelper extends DataSetObservable implements java.io.Closeable
     List< DBlock > list = new ArrayList<>();
     if ( myDB == null ) return list;
     Cursor cursor = myDB.query(SHOT_TABLE, mReducedShotFields, // { "id", "millis", "fStation", "tStation", "distance", "bearing", "clino", "flag"};
-                    WHERE_SID_STATUS, new String[]{ Long.toString(sid), Long.toString(status) },
+                    WHERE_SID_STATUS + " AND fStation!='' AND tStation!=''", new String[]{ Long.toString(sid), Long.toString(status) },
                     null, null, com.topodroid.store.ShotOrder.ASC );
     if (cursor.moveToFirst()) {
       do {
-        if ( cursor.getString(1).length() > 0 && cursor.getString(2).length() > 0 ) {
-          DBlock block = new DBlock();
-          reducedFillBlock( sid, block, cursor );
-          list.add( block );
-        }
+        DBlock block = new DBlock();
+        reducedFillBlock( sid, block, cursor );
+        list.add( block );
       } while (cursor.moveToNext());
     }
     if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
@@ -144,7 +142,7 @@ public class DataHelper extends DataSetObservable implements java.io.Closeable
                                null, null, null );
     if (cursor.moveToFirst()) {
       info = new SurveyInfo();
-      info.id      = cursor.getLong( 0 );
+      info.id      = com.topodroid.store.SurveySchema.routingId(myDB);
       info.name    = cursor.getString( 1 );
       info.date    = cursor.getString( 2 );
       info.team    = cursor.getString( 3 );

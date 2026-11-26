@@ -59,12 +59,7 @@ public class ImportTherionTask extends ImportTask
       sid = mApp.get().setSurveyFromName( str[1], SurveyInfo.DATAMODE_NORMAL, false, true ); // IMPORT TH no update
 
       DataHelper app_data = TopoDroidApp.mData;
-      // app_data.updateSurveyDayAndComment( sid, parser.mDate, parser.mTitle );
-      // app_data.updateSurveyDeclination( sid, parser.surveyDeclination() );
-      // app_data.updateSurveyInitStation( sid, parser.initStation() );
-      updateSurveyMetadata( sid, parser );
-
-      app_data.updateSurveyTeam( sid, parser.mTeam ); // TODO check return ( boolean )
+      if (!updateSurveyMetadata(sid,parser,parser.initStation(),parser.mTeam)) return -2L;
 
       ArrayList< ParserShot > shots  = parser.getShots();
       long id = insertImportShots( sid, 1, shots ); // start id = 1

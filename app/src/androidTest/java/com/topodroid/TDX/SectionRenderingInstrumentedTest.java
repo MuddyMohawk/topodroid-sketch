@@ -66,6 +66,7 @@ public class SectionRenderingInstrumentedTest
     boolean exitPolicy = TopoDroidApp.sayDialogR();
     int previousDisplayMode = DrawingCommandManager.getDisplayMode();
     try ( ActivityScenario<MainWindow> scenario = ActivityScenario.launch( MainWindow.class ) ) {
+      QaFixtureRule.awaitPaletteLoad();
       scenario.onActivity( activity -> TopoDroidApp.setSayDialogR( false ) );
     }
     AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -126,6 +127,7 @@ public class SectionRenderingInstrumentedTest
   {
     boolean exitPolicy = TopoDroidApp.sayDialogR();
     try ( ActivityScenario<MainWindow> scenario = ActivityScenario.launch( MainWindow.class ) ) {
+      QaFixtureRule.awaitPaletteLoad();
       scenario.onActivity( activity -> TopoDroidApp.setSayDialogR( false ) );
     }
     AtomicReference<Throwable> failure = new AtomicReference<>();

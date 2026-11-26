@@ -72,13 +72,7 @@ public class ImportTRobotTask extends ImportTask
       sid = mApp.get().setSurveyFromName( survey, SurveyInfo.DATAMODE_NORMAL, false, true );
 
       DataHelper app_data = TopoDroidApp.mData;
-      app_data.updateSurveyDayAndComment( sid, parser.mDate, parser.mTitle );
-      app_data.updateSurveyDeclination( sid, parser.mDeclination );
-      // app_data.updateSurveyInitStation( sid, parser.initStation() );
-      if ( parser.mTeam != null ) {
-        app_data.updateSurveyTeam( sid, parser.mTeam );
-      }
-      // updateSurveyMetadata( sid, parser );
+      if (!updateSurveyMetadata(sid,parser,null,parser.mTeam)) return -2L;
 
       ArrayList< ParserShot > shots  = parser.getShots();
       long id = insertImportShots( sid, 1, shots ); // start id = 1

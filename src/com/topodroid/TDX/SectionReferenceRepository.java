@@ -53,6 +53,7 @@ final class SectionReferenceRepository
   {
     try { return data.saveSectionReferenceValue( sid, pid, encode( selection ).toString() ); }
     catch ( JSONException e ) { TDLog.e( "Cannot encode section choices: " + e.getMessage() ); return false; }
+    catch (com.topodroid.store.StoreException failure) { return false; } // The dialog keeps the draft and reports the failure.
   }
 
   static JSONObject encode( SectionReferenceSelection selection ) throws JSONException

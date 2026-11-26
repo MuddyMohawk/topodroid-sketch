@@ -2851,6 +2851,12 @@ selection.mHotItem.getHandleRole() );
   void captureAndAssertScreen( String assetName ) throws Exception
   {
     enableDemoMode();
+    // A clean work folder's startup toast can still cover the toolbar in a system window.
+    long toastDeadline = SystemClock.uptimeMillis() + 5000;
+    while (runShellCommand("dumpsys window Toast").contains("Window #")) {
+      assertTrue("A toast still covers the screenshot", SystemClock.uptimeMillis() < toastDeadline);
+      SystemClock.sleep(100);
+    }
     File actualFile = new File( getCaseArtifactsDir(), assetName );
     assertTrue( "Failed to capture screenshot", takeScreenshotWithRetry( actualFile ) );
     Bitmap actual=BitmapFactory.decodeFile(actualFile.getAbsolutePath());

@@ -19,6 +19,8 @@ import com.topodroid.store.LegacyConversion;
 import com.topodroid.store.ProjectConfig;
 import com.topodroid.store.OrderKey;
 import com.topodroid.store.ShotOrder;
+import com.topodroid.store.StoreException;
+import com.topodroid.store.Tx;
 import com.topodroid.store.ProjectRegistry;
 import com.topodroid.util.TDMath;
 import com.topodroid.util.TDLog;
@@ -69,7 +71,8 @@ import java.util.HashSet;
 public class DataHelper extends DataSetObservable
 {
   private static final String CONFIG_TABLE = "configs";
-  private static final String SURVEY_TABLE = "surveys";
+  private static final String SURVEY_TABLE = "survey";
+  private static final String ARCHIVE_SURVEY_TABLE = "surveys";
   private static final String FIXED_TABLE  = "fixeds";
   private static final String SHOT_TABLE   = "shots";
   private static final String STATION_TABLE = "stations";
@@ -80,7 +83,6 @@ public class DataHelper extends DataSetObservable
   private static final String AUDIO_TABLE  = "audios";
   private static final String ORIGINALS    = "originals";
 
-  private final static String WHERE_ID          = "id=?";
   private final static String WHERE_SID         = "surveyId=?";
   private final static String WHERE_SID_ID      = "surveyId=? AND id=?";
   // private final static String WHERE_SID_ID_LEGTYPE = "surveyId=? AND id=? AND leg=?";
@@ -114,7 +116,8 @@ public class DataHelper extends DataSetObservable
   void checkpoint() { if (registry != null) registry.checkpoint(); }
 
   synchronized List<String> takeConversionProblems() {
-    List<String> result = conversionProblems;
+    List<String> result = new ArrayList<>(conversionProblems);
+    if (registry != null) result.addAll(registry.takeMigrationNotices());
     conversionProblems = java.util.Collections.emptyList();
     return result;
   }
@@ -354,16 +357,16 @@ public class DataHelper extends DataSetObservable
   // ----------------------------------------------------------------------
   // SURVEY DATA
 
-  // private static String qInitStation  = "select init_station from surveys where id=?";
-  // private static String qXSections    = "select xsections from surveys where id=?";
-  // private static String qSurveysField = "select ? from surveys where id=?";
-  private static final String qInitStation  = "select init_station from surveys where id=?";
-  private static final String qXSections    = "select xsections from surveys where id=?";
+  // private static String qInitStation  = "select init_station from survey where id=1";
+  // private static String qXSections    = "select xsections from survey where id=1";
+  // private static String qSurveysField = "select ? from survey where id=1";
+  private static final String qInitStation  = "select init_station from survey where id=1";
+  private static final String qXSections    = "select xsections from survey where id=1";
   private static final String qXSectionStations = "select start from plots where surveyId=? and (type=0 or type=7)";
-  private static final String qDatamode     = "select datamode from surveys where id=?";
-  private static final String qDeclination  = "select declination from surveys where id=?";
-  private static final String qExtend       = "select extend from surveys where id=?";
-  private static final String qCreated      = "select day, created, immutable from surveys where id=?";
+  private static final String qDatamode     = "select datamode from survey where id=1";
+  private static final String qDeclination  = "select declination from survey where id=1";
+  private static final String qExtend       = "select extend from survey where id=1";
+  private static final String qCreated      = "select day, created, immutable from survey where id=1";
   private static final String qSurveysStat1 = "select flag, acceleration, magnetic, dip, address from shots where surveyId=? AND status=0 AND acceleration > 1 ";
   private static final String qSurveysStat2 =
     "select flag, distance, fStation, tStation, clino, extend from shots where surveyId=? AND status=0 AND fStation!=\"\" AND tStation!=\"\" ";
@@ -396,7 +399,7 @@ public class DataHelper extends DataSetObservable
       //                             null,  // groupBy
       //                             null,  // having
       //                             null ); // order by
-      Cursor cursor = database.rawQuery( qInitStation, new String[] { Long.toString(sid) } );
+      Cursor cursor = database.rawQuery( qInitStation, null );
       if ( cursor != null ) {
         if (cursor.moveToFirst()) {
           ret = cursor.getString(0);
@@ -427,7 +430,7 @@ public class DataHelper extends DataSetObservable
       //                             null,  // groupBy
       //                             null,  // having
       //                             null ); // order by
-      Cursor cursor = database.rawQuery( qXSections, new String[] { Long.toString(sid) } );
+      Cursor cursor = database.rawQuery( qXSections, null );
       if ( cursor != null ) {
         if (cursor.moveToFirst()) {
           ret = (int)cursor.getLong(0);
@@ -474,7 +477,7 @@ public class DataHelper extends DataSetObservable
       //                             null,  // groupBy
       //                             null,  // having
       //                             null ); // order by
-      Cursor cursor = database.rawQuery( qDatamode, new String[] { Long.toString(sid) } );
+      Cursor cursor = database.rawQuery( qDatamode, null );
       if ( cursor != null ) {
         if (cursor.moveToFirst()) {
           ret = (int)cursor.getLong(0);
@@ -501,7 +504,7 @@ public class DataHelper extends DataSetObservable
       //                             null,  // groupBy
       //                             null,  // having
       //                             null ); // order by
-      Cursor cursor = database.rawQuery( qDeclination, new String[] { Long.toString(sid) } );
+      Cursor cursor = database.rawQuery( qDeclination, null );
       if (cursor.moveToFirst()) {
         ret = (float)(cursor.getDouble( 0 ));
       }
@@ -519,7 +522,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       if ( database == null ) return SurveyInfo.SURVEY_EXTEND_NORMAL;
       int ret = SurveyInfo.SURVEY_EXTEND_NORMAL;
-      Cursor cursor = database.rawQuery( qExtend, new String[] { Long.toString(sid) } );
+      Cursor cursor = database.rawQuery( qExtend, null );
       if (cursor.moveToFirst()) {
         ret = (int)(cursor.getLong( 0 ));
       }
@@ -534,20 +537,7 @@ public class DataHelper extends DataSetObservable
    */
   void updateSurveyExtend( long sid, int extend )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // if ( database == null ) return; checked by isSurveyMutable
-      if ( ! isSurveyMutable( sid, "updateSurveyExtend" ) ) return;
-      ContentValues cv = makeSurveyExtend( extend );
-      try {
-        database.beginTransaction();
-        database.update( SURVEY_TABLE, cv, "id=?", new String[]{ Long.toString(sid) } );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e );
-      } catch ( SQLiteException e1 )       { logError("survey set extend ", e1 );
-      } catch ( IllegalStateException e2 ) { logError("survey set extend ", e2 );
-      } finally { database.endTransaction(); }
-    }
+    if (isSurveyMutable(sid, "updateSurveyExtend")) doUpdateSurvey(sid, makeSurveyExtend(extend));
   }
 
   /** add a prefix to the station names of a survey
@@ -1125,14 +1115,10 @@ public class DataHelper extends DataSetObservable
    */
   private void makeSurveyInfoMutableValues( long sid, long created, boolean immutable )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // TDLog.v("SURVEY make mutable values: created " + created + " immutable " + immutable );
-      ContentValues cv = new ContentValues();
-      cv.put( "created", created );
-      cv.put( "immutable", (immutable? 1 : 0 ) );
-      database.update( SURVEY_TABLE, cv, "id=?", new String[]{ Long.toString(sid) } );
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("created", created);
+    cv.put("immutable", immutable ? 1 : 0);
+    doUpdateSurvey(sid, cv);
   }
 
   /** check if the survey record needs to be made immutable
@@ -1149,7 +1135,7 @@ public class DataHelper extends DataSetObservable
       long ret = 0;
       boolean immutable = false;
       String day = null;
-      Cursor cursor = database.rawQuery( qCreated, new String[] { Long.toString(sid) } );
+      Cursor cursor = database.rawQuery( qCreated, null );
       if (cursor.moveToFirst()) {
         day       = cursor.getString( 0 );
         ret       = cursor.getLong( 1 );
@@ -1188,20 +1174,8 @@ public class DataHelper extends DataSetObservable
                          String init_station, int xsections )
                          // FIXME int extend
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // if ( database == null ) return; checked by isSurveyMutable
-      if ( ! isSurveyMutable( sid, "updateSurveyInfo" ) ) return;
-      // TDLog.v("DB update survey, init station <" + init_station + ">" );
-      ContentValues cv = makeSurveyInfoContentValues( date, team, decl, comment, init_station, xsections );
-      try {
-        database.beginTransaction();
-        database.update( SURVEY_TABLE, cv, "id=?", new String[]{ Long.toString(sid) } );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e );
-      } catch ( SQLiteException e1 )       { logError("survey info", e1 );
-      } catch ( IllegalStateException e2 ) { logError("survey info", e2 );
-      } finally { database.endTransaction(); }
+    if (isSurveyMutable(sid, "updateSurveyInfo")) {
+      doUpdateSurvey(sid, makeSurveyInfoContentValues(date, team, decl, comment, init_station, xsections));
     }
   }
 
@@ -1217,29 +1191,52 @@ public class DataHelper extends DataSetObservable
     return sid > 0 && isSurveyMutable(sid,"updateSurveyDayAndComment " + name) && updateSurveyDayAndComment(sid,date,comment);
   }
 
+  long createSurveyWithInfo(String name, int dataMode, String date, String team, double decl,
+                            String comment, String station, int xsections) {
+    if (registry == null) throw StoreException.unavailable();
+    if (registry.reserved(name)) throw new StoreException("Survey already exists: " + name);
+    long sid = registry.beginNew(name,dataMode);
+    try {
+      doUpdateSurvey(sid,makeSurveyInfoContentValues(date,team,decl,comment,station,xsections));
+      return registry.finishNew(sid);
+    } finally { registry.abandonNew(sid); }
+  }
+
+  /** Store imported header fields in a single edit. Absent optional fields keep their current values. */
+  public boolean updateImportedSurveyInfo(long sid, String date, String comment, double declination,
+                                          String station, String team) {
+    if (date == null || !isSurveyMutable(sid,"updateImportedSurveyInfo")) return false;
+    ContentValues values = new ContentValues();
+    values.put("day",date);
+    values.put("comment",comment == null ? TDString.EMPTY : comment);
+    values.put("declination",declination);
+    if (station != null) values.put("init_station",station);
+    if (team != null) values.put("team",team);
+    return doUpdateSurvey(sid,values);
+  }
+
   /** perform a survey update
    * @param sid    survey ID
    * @param cv     content-value set of the update
-   * @param msg    message (for error reporting)
-   * @note called only is surevy is mutable
+   * @return true after the project write commits
    */
-  private boolean doUpdateSurvey( long sid, ContentValues cv, String msg )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false;
-      boolean ret = false;
-      try {
-        database.beginTransaction();
-        database.update( SURVEY_TABLE, cv, "id=?", new String[]{ Long.toString(sid) } );
-        database.setTransactionSuccessful();
-        ret = true;
-      } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e );
-      } catch ( SQLiteException e1 )       { logError(msg, e1 );
-      } catch ( IllegalStateException e2 ) { logError(msg, e2 );
-      } finally { database.endTransaction(); }
-      return ret;
+  private boolean doUpdateSurvey(long sid, ContentValues values) {
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.store == null) throw StoreException.unavailable();
+      return project.store.write(tx -> {
+        com.topodroid.store.SurveySchema.updateHeader(tx, values);
+        return true;
+      });
     }
+  }
+
+  private static long rowInsert(Tx tx, String table, ContentValues values) {
+    return tx.db().insertOrThrow(table,null,values);
+  }
+
+  private static void rowUpdate(Tx tx, String key, ContentValues values) {
+    if (tx.db().update(CONFIG_TABLE,values,"key=?",new String[]{key}) != 1)
+      throw new StoreException("Missing project setting: " + key);
   }
 
   /** perform a table update
@@ -1400,7 +1397,7 @@ public class DataHelper extends DataSetObservable
     ContentValues cv = new ContentValues();
     cv.put( "day", date );
     cv.put( "comment", (comment != null)? comment : TDString.EMPTY );
-    return doUpdateSurvey( id, cv, "survey day+cmt" );
+    return doUpdateSurvey(id, cv);
   }
 
   /** update the survey team
@@ -1414,7 +1411,7 @@ public class DataHelper extends DataSetObservable
     if ( ! isSurveyMutable( id, "updateSurveyTeam" ) ) return false;
     ContentValues cv = new ContentValues();
     cv.put( "team", team );
-    return doUpdateSurvey( id, cv, "survey team" );
+    return doUpdateSurvey(id, cv);
   }
 
   /** update the survey initial station
@@ -1424,15 +1421,9 @@ public class DataHelper extends DataSetObservable
    */
   public boolean updateSurveyInitStation( long id, String station )
   {
-    try (ProjectRegistry.Connection connection = db(id)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false; // checked by isSurveyMutable
-      // if ( ! isSurveyMutable( id, "updateSurveyInitStation" ) ) return false;
-      ContentValues cv = new ContentValues();
-      // TDLog.v("DB update survey init_station <" + station + ">" );
-      cv.put( "init_station", station );
-      return doUpdateSurvey( id, cv, "survey init_station" );
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("init_station", station);
+    return doUpdateSurvey(id, cv);
   }
   
   /** update the survey declination
@@ -1442,14 +1433,9 @@ public class DataHelper extends DataSetObservable
    */
   public boolean updateSurveyDeclination( long id, double decl )
   {
-    try (ProjectRegistry.Connection connection = db(id)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false; // checked by isSurveyMutable
-      // if ( ! isSurveyMutable( id, "updateSurveyDeclination" ) ) return false;
-      ContentValues cv = new ContentValues();
-      cv.put( "declination", decl );
-      return doUpdateSurvey( id, cv, "survey decl" );
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("declination", decl);
+    return doUpdateSurvey(id, cv);
   }
 
   // -----------------------------------------------------------------------
@@ -2877,7 +2863,7 @@ public class DataHelper extends DataSetObservable
         ProjectDrawings.removeItems(tx,pid);
         tx.db().delete("sketch_import","plot_id=?",new String[]{Long.toString(pid)});
         database.delete(PLOT_TABLE,WHERE_SID_ID,new String[]{Long.toString(sid),Long.toString(pid)});
-        database.delete(CONFIG_TABLE,"key=?",new String[]{SectionReferenceRepository.key(sid,pid)});
+        rowDelete(tx, SectionReferenceRepository.key(sid,pid));
         return null;
       });
     }
@@ -2927,14 +2913,32 @@ public class DataHelper extends DataSetObservable
   }
 
   void putSketchConfig(String key, String value) {
-    try (ProjectRegistry.Connection connection = configDatabase(key)) {
-      SQLiteDatabase database = connection.database;
-      database.delete(CONFIG_TABLE, "key=?", new String[] {key});
-      if (value != null) {
-        ContentValues cv = new ContentValues(); cv.put("key", key); cv.put("value", value);
-        database.insertOrThrow(CONFIG_TABLE, null, cv);
+    try (ProjectRegistry.Connection project = configDatabase(key)) {
+      if (project.store == null) throw StoreException.unavailable();
+      project.store.write(tx -> {
+        if (value == null) rowDelete(tx, key);
+        else putProjectSetting(tx, key, value);
+        return null;
+      });
+    }
+  }
+
+  // Package A settings use their text primary key. Later tables use numeric IDs.
+  private static void rowDelete(Tx tx, String key) {
+    tx.db().delete(CONFIG_TABLE, "key=?", new String[]{key});
+  }
+
+  private static void putProjectSetting(Tx tx, String key, String value) {
+    ContentValues cv = new ContentValues();
+    cv.put("value", value);
+    try (Cursor current = tx.db().query(CONFIG_TABLE,new String[]{"key"},"key=?",new String[]{key},null,null,null)) {
+      if (current.moveToFirst()) {
+        rowUpdate(tx,key,cv);
+        return;
       }
     }
+    cv.put("key", key);
+    rowInsert(tx,CONFIG_TABLE,cv);
   }
 
   /** Recovery must distinguish an absent commit token from an unreadable database. */
@@ -3035,7 +3039,7 @@ public class DataHelper extends DataSetObservable
   private static final String qHasFixedStation = "select id from fixeds where surveyId=? and station=? and id!=? and status=0 ";
   private static final String qjShots       =
     "select s.flag, s.distance, s.fStation, s.tStation, s.clino, z.clino, s.extend from shots as s join shots as z on z.fStation=s.tStation where s.surveyId=? AND z.surveyId=? AND s.fStation!=\"\" AND s.tStation!=\"\" AND s.status=0 ";
-  private static final String qFixeds = "select A.station, A.latitude, A.longitude, A.altitude, A.altimetric, A.cs_name, A.cs_latitude, A.cs_longitude, A.cs_altitude, A.convergence, A.accuracy, A.accuracy_v, A.m_to_units, A.m_to_vunits, A.status from fixeds as A join surveys as B where A.surveyId=B.id AND B.name=?";
+  private static final String qFixeds = "select A.station, A.latitude, A.longitude, A.altitude, A.altimetric, A.cs_name, A.cs_latitude, A.cs_longitude, A.cs_altitude, A.convergence, A.accuracy, A.accuracy_v, A.m_to_units, A.m_to_vunits, A.status from fixeds as A where A.surveyId=?";
   // private static final String qLength = "select count(), sum(A.distance) from shots as A, surveys as B where A.surveyId=B.id and B.name=? and A.fStation!=\"\" and A.tStation!=\"\"";
 
   /** @return the list of all sensor_info of a survey with a given status
@@ -3796,12 +3800,13 @@ public class DataHelper extends DataSetObservable
    */
   public FixedInfo selectSurveyFixed( String name, int status )
   {
-    try (ProjectRegistry.Connection connection = db(getSurveyId(name))) {
+    long sid = getSurveyId(name);
+    try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
       // ArrayList< FixedInfo > ret = new ArrayList<>();
       FixedInfo info = null;
       if (database == null) return null;
-      Cursor cursor = database.rawQuery( qFixeds, new String[]{ name } );
+      Cursor cursor = database.rawQuery( qFixeds, new String[]{ Long.toString(sid) } );
       if (cursor.moveToFirst()) {
         do {
           if ( cursor.getLong(14) == status ) {
@@ -4154,17 +4159,14 @@ public class DataHelper extends DataSetObservable
    */
   public List< String > selectAllPlotNames( String survey )
   {
-    try (ProjectRegistry.Connection connection = db(getSurveyId(survey))) {
+    long sid = getSurveyId(survey);
+    try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
       List< String > list = new ArrayList<>();
       if ( database == null ) return list;
 
-      Cursor cursor = database.query( SURVEY_TABLE, new String[] { "id" }, "name=?", new String[] { survey }, null, null, "id" );
-      if ( ! cursor.moveToFirst()) return list;
-      String sid = Long.toString( cursor.getLong(0) );
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-
-      cursor = database.query( PLOT_TABLE, new String[] { "name" }, "surveyId=?", new String[] { sid }, null, null, "id" );
+      Cursor cursor = database.query(PLOT_TABLE, new String[]{"name"}, "surveyId=?",
+          new String[]{Long.toString(sid)}, null, null, "id");
       if (cursor.moveToFirst()) {
         do {
           list.add( cursor.getString(0) );
@@ -5412,7 +5414,7 @@ public class DataHelper extends DataSetObservable
       boolean immutable = checkSurveyInfoImmutable( sid ); // possibly make survey immutable
       Cursor cursor = database.query( SURVEY_TABLE,
                                  new String[] { "name", "day", "team", "declination", "comment", "init_station", "xsections", "datamode", "extend" }, // columns
-                                 WHERE_ID, new String[] { Long.toString(sid) },
+                                 "id=1", null,
                                  null, null, "name" );
       if (cursor.moveToFirst()) {
         info = new SurveyInfo();
@@ -5492,37 +5494,21 @@ public class DataHelper extends DataSetObservable
   /** Report persistence failures to the dialog; keep imported choices atomic. */
   boolean saveSectionReferenceValues( long sid, java.util.Map<Long,String> values )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null || ! isSurveyMutable( sid, "section reference choices" ) ) return false;
-      if ( values.isEmpty() ) return true;
-      boolean success = false;
-      boolean started = false;
-      try {
-        database.beginTransaction();
-        started = true;
-        for ( java.util.Map.Entry<Long,String> entry : values.entrySet() ) {
-          Cursor plot = database.query( PLOT_TABLE, new String[] { "type" }, WHERE_SID_ID,
-            new String[] { Long.toString( sid ), Long.toString( entry.getKey() ) }, null, null, null );
-          try {
-            if ( ! plot.moveToFirst() || ! PlotType.isAnySection( plot.getInt( 0 ) ) ) return false;
-          } finally { plot.close(); }
-          ContentValues cv = new ContentValues();
-          String key = SectionReferenceRepository.key( sid, entry.getKey() );
-          cv.put( "key", key ); cv.put( "value", entry.getValue() );
-          if ( database.update( CONFIG_TABLE, cv, "key=?", new String[] { key } ) == 0
-            && database.insertOrThrow( CONFIG_TABLE, null, cv ) < 0 ) return false;
+    if (!isSurveyMutable(sid, "section reference choices")) return false;
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.store == null) throw StoreException.unavailable();
+      return project.store.write(tx -> {
+        for (long plotId : values.keySet()) {
+          String[] args = {Long.toString(sid), Long.toString(plotId)};
+          try (Cursor plot = tx.db().query(PLOT_TABLE, new String[]{"type"}, WHERE_SID_ID, args, null, null, null)) {
+            if (!plot.moveToFirst() || !PlotType.isAnySection(plot.getInt(0))) return false;
+          }
         }
-        database.setTransactionSuccessful();
-        success = true;
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch ( SQLiteException e ) { logError( "section reference choices", e );
-      } finally {
-        if ( started ) try { database.endTransaction(); }
-        catch ( SQLiteDiskIOException e ) { handleDiskIOError( e ); success = false; }
-        catch ( SQLiteException e ) { logError( "section reference choices commit", e ); success = false; }
-      }
-      return success;
+        for (java.util.Map.Entry<Long,String> entry : values.entrySet()) {
+          putProjectSetting(tx, SectionReferenceRepository.key(sid,entry.getKey()), entry.getValue());
+        }
+        return true;
+      });
     }
   }
 
@@ -5530,27 +5516,29 @@ public class DataHelper extends DataSetObservable
   private void renameSectionReferenceStations( long sid, java.util.Map<String,String> names, String prefix )
   {
     try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      String key_prefix = SectionReferenceRepository.surveyPrefix( sid );
-      Cursor cursor = database.query( CONFIG_TABLE, new String[] { "key", "value" }, "substr(key,1,?)=?",
-        new String[] { Integer.toString( key_prefix.length() ), key_prefix }, null, null, null );
-      try {
-        while ( cursor.moveToNext() ) {
-          try {
-            SectionReferenceSelection selection = SectionReferenceRepository.decode( new org.json.JSONObject( cursor.getString( 1 ) ) );
-            java.util.Map<String,String> mapping = names;
-            if ( prefix != null ) {
-              mapping = new java.util.LinkedHashMap<>();
-              for ( String station : selection.stations ) mapping.put( station, prefix + station );
-              for ( String station : selection.hiddenSplays ) mapping.put( station, prefix + station );
-            }
-            selection.rename( mapping );
-            ContentValues cv = new ContentValues();
-            cv.put( "value", SectionReferenceRepository.encode( selection ).toString() );
-            database.update( CONFIG_TABLE, cv, "key=?", new String[] { cursor.getString( 0 ) } );
-          } catch ( org.json.JSONException e ) { TDLog.e( "Cannot rename section choices: " + e.getMessage() ); }
-        }
-      } finally { cursor.close(); }
+      if (connection.store == null) throw StoreException.unavailable();
+      connection.store.write(tx -> {
+        SQLiteDatabase database = tx.db();
+        String key_prefix = SectionReferenceRepository.surveyPrefix( sid );
+        Cursor cursor = database.query( CONFIG_TABLE, new String[] { "key", "value" }, "substr(key,1,?)=?",
+          new String[] { Integer.toString( key_prefix.length() ), key_prefix }, null, null, null );
+        try {
+          while ( cursor.moveToNext() ) {
+            try {
+              SectionReferenceSelection selection = SectionReferenceRepository.decode( new org.json.JSONObject( cursor.getString( 1 ) ) );
+              java.util.Map<String,String> mapping = names;
+              if ( prefix != null ) {
+                mapping = new java.util.LinkedHashMap<>();
+                for ( String station : selection.stations ) mapping.put( station, prefix + station );
+                for ( String station : selection.hiddenSplays ) mapping.put( station, prefix + station );
+              }
+              selection.rename( mapping );
+              putProjectSetting(tx,cursor.getString(0),SectionReferenceRepository.encode(selection).toString());
+            } catch (org.json.JSONException e) { throw new StoreException("Cannot rename section choices: " + e.getMessage()); }
+          }
+        } finally { cursor.close(); }
+        return null;
+      });
     }
   }
 
@@ -5588,9 +5576,12 @@ public class DataHelper extends DataSetObservable
 
   void setValue( String key, String value )
   {
+    if (ProjectConfig.owner(key) > 0) {
+      if (!TDString.isNullOrEmpty(value)) putSketchConfig(key, value);
+      return;
+    }
     try (ProjectRegistry.Connection connection = configDatabase(key)) {
       SQLiteDatabase database = connection.database;
-      String configTable = ProjectConfig.owner(key) > 0 ? CONFIG_TABLE : "config";
       if ( database == null ) {
         // TDLog.e( "Data Helper::setValue null DB");
         return;
@@ -5608,7 +5599,7 @@ public class DataHelper extends DataSetObservable
       Cursor cursor = null;
       try {
         database.beginTransaction();
-        cursor = database.query( configTable,
+        cursor = database.query( "config",
                              new String[] { "value" }, // columns
                              "key = ?", new String[] { key },
                              null, null, null );
@@ -5620,10 +5611,10 @@ public class DataHelper extends DataSetObservable
             // updateConfig.bindString( 1, value );
             // updateConfig.bindString( 2, key );
             // updateConfig.execute();
-            database.update( configTable, cv, "key=?", new String[] { key } );
+            database.update( "config", cv, "key=?", new String[] { key } );
           } else {
             // cv.put( "key",     key );
-            database.insert( configTable, null, cv );
+            database.insert( "config", null, cv );
           }
         } else {
           TDLog.e( "DB config: cannot get cursor for " + key + " " + value );
@@ -5640,12 +5631,15 @@ public class DataHelper extends DataSetObservable
 
   void deleteValue( String key )
   {
+    if (ProjectConfig.owner(key) > 0) {
+      putSketchConfig(key, null);
+      return;
+    }
     try (ProjectRegistry.Connection connection = configDatabase(key)) {
       SQLiteDatabase database = connection.database;
-      String configTable = ProjectConfig.owner(key) > 0 ? CONFIG_TABLE : "config";
       if ( database == null || TDString.isNullOrEmpty( key ) ) return;
       try {
-        database.delete( configTable, "key=?", new String[] { key } );
+        database.delete( "config", "key=?", new String[] { key } );
       } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
       } catch ( SQLiteException e ) { logError( "config delete " + key, e ); }
     }
@@ -5660,7 +5654,14 @@ public class DataHelper extends DataSetObservable
     if (ProjectConfig.TOOLSET_SELECTION.equals(prefix)) {
       for (String name : registry.names()) {
         try (ProjectRegistry.Connection project = db(registry.id(name))) {
-          project.database.delete(CONFIG_TABLE,"substr(key,1,?)=?",args);
+          project.store.write(tx -> {
+            java.util.List<String> keys = new java.util.ArrayList<>();
+            try (Cursor rows = tx.db().rawQuery("SELECT key FROM configs WHERE substr(key,1,?)=?",args)) {
+              while (rows.moveToNext()) keys.add(rows.getString(0));
+            }
+            for (String key : keys) rowDelete(tx,key);
+            return null;
+          });
         }
       }
     }
@@ -6628,7 +6629,7 @@ public class DataHelper extends DataSetObservable
       String ret = null;
       if ( database != null ) {
         Cursor cursor = database.query( SURVEY_TABLE, new String[]{ attr },
-            "id=?", new String[]{ Long.toString( sid ) },
+            "id=1", null,
             null, null, null );
         if (cursor.moveToFirst()) {
           ret = cursor.getString( 0 );
@@ -6663,7 +6664,7 @@ public class DataHelper extends DataSetObservable
     try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
       if ( database == null ) return false;
-      Cursor cursor = database.query( SURVEY_TABLE, new String[]{ "immutable" }, "id=?", new String[]{ Long.toString( sid ) }, null, null, null );
+      Cursor cursor = database.query( SURVEY_TABLE, new String[]{ "immutable" }, "id=1", null, null, null, null );
       boolean ret = true;
       if (cursor.moveToFirst()) {
         ret = ( cursor.getLong( 0 ) == 0 );
@@ -6933,14 +6934,14 @@ public class DataHelper extends DataSetObservable
          PrintWriter pw = new PrintWriter( fw );
          Cursor cursor = database.query( SURVEY_TABLE,
                               new String[] { "name", "day", "team", "declination", "comment", "init_station", "xsections", "datamode", "extend", "created", "immutable" },
-                              "id=?", new String[] { Long.toString( sid ) },
+                              "id=1", null,
                               null, null, null );
          if (cursor.moveToFirst()) {
            TDLog.v("dump SURVEY created " + cursor.getLong(9) + " immutable " + cursor.getLong(10) );
            do {
              pw.format(Locale.US,
                        "INSERT into %s values( %d, \"%s\", \"%s\", \"%s\", %.4f, \"%s\", \"%s\", %d, %d, %d, %d %d );\n",
-                       SURVEY_TABLE,
+                       ARCHIVE_SURVEY_TABLE,
                        sid,
                        TDString.escape( cursor.getString(0) ),
                        TDString.escape( cursor.getString(1) ),
@@ -7286,7 +7287,7 @@ public class DataHelper extends DataSetObservable
        // pos = v.indexOf( '(' ) + 1;
        // len = v.lastIndexOf( ')' );
        // scanline0.skipSpaces( );
-       if ( table.equals(SURVEY_TABLE) ) { 
+       if ( table.equals(ARCHIVE_SURVEY_TABLE) ) {
          long skip_sid = scanline0.longValue( -1 );
          name          = TDString.unescape( scanline0.stringValue( ) );
          date          = TDString.unescape( scanline0.stringValue( ) );
@@ -7319,15 +7320,12 @@ public class DataHelper extends DataSetObservable
          SQLiteDatabase database = project.database;
          try {
            database.beginTransaction();
-           // success &= updateSurveyInfo( sid, date, team, decl, comment, init_station, xsections, false );
-           ContentValues cv = makeSurveyInfoContentValues( date, team, decl, comment, init_station, xsections );
-           database.update( SURVEY_TABLE, cv, "id=?", new String[]{ Long.toString(sid) } );
-           makeSurveyInfoMutableValues( sid, created, immutable );
-           // database.update( SURVEY_TABLE, cv, "id=?", new String[]{ Long.toString(sid) } );
-           // TDLog.v( "DB updateSurveyInfo: " + success );
-
-           cv = makeSurveyExtend( extend_ref );
-           database.update( SURVEY_TABLE, cv, "id=?", new String[]{ Long.toString(sid) } );
+           ContentValues header = makeSurveyInfoContentValues(date,team,decl,comment,init_station,xsections);
+           header.put("created",created);
+           header.put("immutable",immutable ? 1 : 0);
+           header.putAll(makeSurveyExtend(extend_ref));
+           doUpdateSurvey(sid,header);
+           ContentValues cv;
 
            while ( (line = br.readLine()) != null ) {
              // TDLog.v( "DB: " + line );
@@ -7911,7 +7909,8 @@ public class DataHelper extends DataSetObservable
 
   public SurveyInfo getSurveyInfo( String name )
   {
-    try (ProjectRegistry.Connection connection = db(getSurveyId(name))) {
+    long sid = getSurveyId(name);
+    try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
       SurveyInfo info = null;
       if ( database == null ) return null;
@@ -7922,7 +7921,7 @@ public class DataHelper extends DataSetObservable
                                  null, null, "name" );
       if (cursor.moveToFirst()) {
         info = new SurveyInfo();
-        info.id      = cursor.getLong( 0 );
+        info.id      = sid;
         info.name    = cursor.getString( 1 );
         info.date    = cursor.getString( 2 );
         info.team    = cursor.getString( 3 );

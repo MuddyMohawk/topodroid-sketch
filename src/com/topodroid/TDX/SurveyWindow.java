@@ -651,7 +651,12 @@ public class SurveyWindow extends Activity
     // /* if ( comment != null ) */ { comment = comment.trim(); } // else { comment = ""; }
 
     // TDLog.v( "UPDATE survey id " + TDInstance.sid + " team " + team + " date " + date + " comment " + comment );
-    mApp_mData.updateSurveyInfo( TDInstance.sid, date, team, decl, comment, mInitStation, mXSections );
+    try {
+      mApp_mData.updateSurveyInfo( TDInstance.sid, date, team, decl, comment, mInitStation, mXSections );
+    } catch (com.topodroid.store.StoreException failure) {
+      TDToast.makeBad(failure.getMessage());
+      return false;
+    }
     mWarnTeam = true;
     return true;
   }

@@ -30,6 +30,7 @@ public final class ProjectRegistry implements Closeable {
   private final Map<Long,File> creating = new HashMap<>();
   private final Set<Long> createdDirectories = new HashSet<>();
   final Map<String,String> legacySources = new LinkedHashMap<>(); // project UUID hex -> original identity
+  private final Set<Long> migrationNotices = new TreeSet<>();
   private final List<String> problems = new ArrayList<>();
   private final Set<String> failedLegacyNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
@@ -49,6 +50,26 @@ public final class ProjectRegistry implements Closeable {
   public SQLiteDatabase catalog() { return catalog; }
   public static File workFolder() { return new File(com.topodroid.TDX.TDPath.getPathBase()); }
   public List<String> problems() { return new ArrayList<>(problems); }
+  public synchronized List<String> takeMigrationNotices() {
+    List<String> notices = new ArrayList<>();
+    for (long sid : migrationNotices) {
+      try (Connection project = borrow(sid)) {
+        if (project.store == null) continue;
+        String message = project.store.write(tx -> {
+          try (Cursor row = tx.db().rawQuery("SELECT value FROM meta WHERE key='migration_notice:6'",null)) {
+            if (!row.moveToFirst()) return null;
+            String report = row.getString(0);
+            tx.db().delete("meta","key='migration_notice:6'",null);
+            return report;
+          }
+        });
+        if (message != null) notices.add(folder(sid) + ": " + message);
+      }
+    }
+    migrationNotices.clear();
+    return notices;
+  }
+
   void failedLegacy(String name) { failedLegacyNames.add(name); }
   void convertedLegacy(String name) { failedLegacyNames.remove(name); }
   public boolean reserved(String name) {
@@ -121,11 +142,11 @@ public final class ProjectRegistry implements Closeable {
       SQLiteDatabase db = store.db();
       byte[] uuid;
       String uuidHex, source, storedName;
-      long storedId;
+      long storedId = SurveySchema.routingId(db);
       try (Cursor c = db.rawQuery("SELECT id,name,value,hex(value),"
-          + "(SELECT value FROM meta WHERE key='legacy_source') FROM surveys,meta WHERE key='project_uuid'",null)) {
+          + "(SELECT value FROM meta WHERE key='legacy_source') FROM survey,meta WHERE key='project_uuid'",null)) {
         if (!c.moveToFirst()) throw new IllegalStateException("Missing survey or project identity");
-        storedId = c.getLong(0);
+        if (c.getLong(0) != 1) throw new IllegalStateException("Invalid singleton survey header");
         storedName = c.getString(1);
         uuid = c.getBlob(2);
         uuidHex = c.getString(3);
@@ -143,23 +164,24 @@ public final class ProjectRegistry implements Closeable {
       String occupant = folder(sid);
       if (occupant != null && !name.equals(occupant)) sid = nextId();
       if (storedId != sid || !name.equals(storedName)) {
-        db.beginTransaction();
-        try {
-          db.execSQL("UPDATE surveys SET id=?,name=?",new Object[]{sid,name});
-          if (storedId != sid) {
-            for (String table : CHILD_TABLES) db.execSQL("UPDATE " + table + " SET surveyId=?",new Object[]{sid});
+        final long newId = sid;
+        store.write(tx -> {
+          if (!name.equals(storedName)) setHeaderName(tx,name);
+          if (storedId != newId) {
+            SurveySchema.setRoutingId(db,newId);
+            for (String table : CHILD_TABLES) db.execSQL("UPDATE " + table + " SET surveyId=?",new Object[]{newId});
             Map<String,String> keys = new HashMap<>();
             try (Cursor c = db.rawQuery("SELECT DISTINCT key FROM configs",null)) {
               while (c.moveToNext()) {
                 String key = c.getString(0);
-                if (ProjectConfig.owner(key) == storedId) keys.put(key,ProjectConfig.rekey(key,storedId,sid));
+                if (ProjectConfig.owner(key) == storedId) keys.put(key,ProjectConfig.rekey(key,storedId,newId));
               }
             }
             for (Map.Entry<String,String> key : keys.entrySet())
               db.execSQL("UPDATE configs SET key=? WHERE key=?",new Object[]{key.getValue(),key.getKey()});
           }
-          db.setTransactionSuccessful();
-        } finally { db.endTransaction(); }
+          return null;
+        });
       }
       ContentValues values = new ContentValues();
       values.put("sid",sid);
@@ -171,6 +193,9 @@ public final class ProjectRegistry implements Closeable {
         catalog.insertOrThrow("project",null,values);
         catalog.setTransactionSuccessful();
       } finally { catalog.endTransaction(); }
+      try (Cursor pending = db.rawQuery("SELECT 1 FROM meta WHERE key='migration_notice:6'",null)) {
+        if (pending.moveToFirst()) migrationNotices.add(sid);
+      }
       if (source != null) legacySources.put(uuidHex,source);
       return sid;
     }
@@ -264,9 +289,13 @@ public final class ProjectRegistry implements Closeable {
     try {
       if (stage.exists() && !SQLiteDatabase.deleteDatabase(stage)) throw new IOException("Cannot remove interrupted creation");
       store = ProjectStore.create(stage,appVersion,null);
-      store.db().execSQL("INSERT INTO meta(key,value) VALUES ('sketch_authority','rows')");
-      store.db().execSQL("INSERT INTO surveys (id,name,day,comment,datamode) VALUES (?,?,'','',?)",
-          new Object[]{sid,name,dataMode});
+      store.write(tx -> {
+        SurveySchema.setRoutingId(tx.db(),sid);
+        tx.db().execSQL("INSERT INTO meta(key,value) VALUES ('sketch_authority','rows')");
+        tx.db().execSQL("INSERT INTO survey (id,name,day,comment,datamode) VALUES (1,?,'','',?)",
+            new Object[]{name,dataMode});
+        return null;
+      });
       creating.put(sid,file);
       if (madeDir) createdDirectories.add(sid);
       open.put(sid,store);
@@ -315,6 +344,12 @@ public final class ProjectRegistry implements Closeable {
     closeWhenIdle.remove(sid);
   }
 
+  private static void setHeaderName(Tx tx, String name) {
+    ContentValues values = new ContentValues();
+    values.put("name",name);
+    SurveySchema.updateHeader(tx,values);
+  }
+
   public synchronized boolean rename(long sid, String name) {
     String old = folder(sid);
     if (old == null || id(name) > 0) return false;
@@ -323,7 +358,9 @@ public final class ProjectRegistry implements Closeable {
     if (to.exists() || !from.renameTo(to)) return false;
     // The folder is authoritative. A scan repairs either interrupted database update.
     catalog.execSQL("UPDATE project SET folder=? WHERE sid=?",new Object[]{name,sid});
-    db(sid).execSQL("UPDATE surveys SET name=? WHERE id=?",new Object[]{name,sid});
+    try (Connection project = borrow(sid)) {
+      project.store.write(tx -> { setHeaderName(tx,name); return null; });
+    }
     return true;
   }
 

@@ -73,10 +73,7 @@ public class ImportVisualTopoTask extends ImportTask
       sid = mApp.get().setSurveyFromName( parser.mName, SurveyInfo.DATAMODE_NORMAL, false, true );
 
       // DataHelper app_data = TopoDroidApp.mData;
-      // app_data.updateSurveyDayAndComment( sid, parser.mDate, parser.mTitle );
-      // app_data.updateSurveyDeclination( sid, parser.mDeclination );
-      // app_data.updateSurveyInitStation( sid, parser.initStation() );
-      updateSurveyMetadata( sid, parser );
+      if (!updateSurveyMetadata(sid,parser)) return -2L;
 
       ArrayList< ParserShot > shots  = parser.getShots();
       long id = insertImportShots( sid, 1, shots ); // start id = 1

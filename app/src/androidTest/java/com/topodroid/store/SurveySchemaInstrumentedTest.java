@@ -1,0 +1,180 @@
+package com.topodroid.store;
+
+import android.content.ContentValues;
+import android.database.Cursor;
+import androidx.test.platform.app.InstrumentationRegistry;
+import com.topodroid.TDX.QaFixtureRule;
+import com.topodroid.TDX.QaJUnit4;
+import com.topodroid.TDX.TopoDroidApp;
+import com.topodroid.TDX.qa.TestTier;
+import com.topodroid.qa.TestFeatures;
+import io.requery.android.database.sqlite.SQLiteDatabase;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+@RunWith(QaJUnit4.class)
+@QaFixtureRule.Database
+@TestTier(TestTier.Tier.FAST)
+@TestFeatures({TestFeatures.Feature.DATA,TestFeatures.Feature.EXCHANGE})
+public class SurveySchemaInstrumentedTest {
+  @Rule public final QaFixtureRule fixture = new QaFixtureRule();
+
+  private static File previous(File root) throws Exception {
+    File file = ProjectRegistry.file(root,"Kitchen");
+    assertTrue(file.getParentFile().mkdirs());
+    try (InputStream in = InstrumentationRegistry.getInstrumentation().getContext().getAssets()
+             .open("fixtures/schema/kitchen-v5.sqlite");
+         FileOutputStream out = new FileOutputStream(file)) {
+      byte[] bytes = new byte[8192];
+      int n;
+      while ((n=in.read(bytes)) != -1) out.write(bytes,0,n);
+    }
+    return file;
+  }
+
+  private static String value(SQLiteDatabase db,String sql) {
+    try (Cursor row = db.rawQuery(sql,null)) {
+      assertTrue(sql,row.moveToFirst());
+      String result = row.getString(0);
+      assertFalse(sql,row.moveToNext());
+      return result;
+    }
+  }
+
+  private static void violates(SQLiteDatabase db,String sql) {
+    try { db.execSQL(sql); fail("Accepted " + sql); }
+    catch (android.database.sqlite.SQLiteConstraintException expected) { }
+  }
+
+  @Test public void defaultsAreCountedOnceAndOptionalFieldsRemainNull() throws Exception {
+    File root = new File(QaFixtureRule.root(),"default-report");
+    File file = previous(root);
+    String revision;
+    try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE surveys SET team=NULL,xsections=NULL,created=NULL,immutable=NULL,note=NULL");
+      revision = value(old,"SELECT value FROM meta WHERE key='revision'");
+    }
+    try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
+      long sid = registry.id("Kitchen");
+      SQLiteDatabase db = registry.db(sid);
+      assertEquals("1/0/0/1",value(db,"SELECT id||'/'||created||'/'||immutable||'/'||"
+          +"(team IS NULL AND xsections IS NULL AND note IS NULL) FROM survey"));
+      assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
+      assertEquals(2,SurveySchema.routingId(db));
+      List<String> messages = registry.takeMigrationNotices();
+      assertEquals(1,messages.size());
+      String report = value(db,"SELECT value FROM meta WHERE key='migration_report:6'");
+      assertTrue(report.contains("created: 1") && report.contains("immutable: 1"));
+      assertTrue(messages.get(0).contains(report));
+      assertTrue(registry.takeMigrationNotices().isEmpty());
+      assertEquals("1",value(db,"PRAGMA foreign_keys"));
+      violates(db,"INSERT INTO survey(id,name) VALUES(1,'duplicate')");
+      violates(db,"INSERT INTO survey(id,name) VALUES(2,'extra')");
+      violates(db,"INSERT INTO configs(key,value) SELECT key,value FROM configs LIMIT 1");
+      violates(db,"UPDATE survey SET created='unrecognized'");
+    }
+    try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) {
+      assertTrue(reopened.takeMigrationNotices().isEmpty());
+      assertEquals(2,SurveySchema.routingId(reopened.db(reopened.id("Kitchen"))));
+    }
+  }
+
+  @Test public void invalidHeadersAndSettingsLeaveTheOldProjectUntouched() throws Exception {
+    String[][] edits = {
+        {"INSERT INTO configs SELECT * FROM configs LIMIT 1"},
+        {"UPDATE surveys SET declination='bad'"},
+        {"INSERT INTO surveys SELECT * FROM surveys"},
+        {"UPDATE configs SET value=x'FF'"},
+        {"DELETE FROM surveys"},
+        {"DELETE FROM surveys","DELETE FROM meta WHERE key='project_uuid'"}
+    };
+    for (int i=0; i<edits.length; ++i) {
+      File file = previous(new File(QaFixtureRule.root(),"invalid-"+i));
+      String revision;
+      try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+        for (String edit : edits[i]) old.execSQL(edit);
+        revision = value(old,"SELECT value FROM meta WHERE key='revision'");
+      }
+      try (ProjectStore ignored = ProjectStore.open(file)) { fail(java.util.Arrays.toString(edits[i])); }
+      catch (StoreException expected) { assertFalse(expected.getMessage().isEmpty()); }
+      try (SQLiteDatabase old = ProjectStore.openReader(file)) {
+        assertEquals(5,old.getVersion());
+        assertEquals(revision,value(old,"SELECT value FROM meta WHERE key='revision'"));
+        assertEquals("1",value(old,"SELECT count(*) FROM sqlite_master WHERE name='surveys'"));
+        assertEquals("0",value(old,"SELECT count(*) FROM sqlite_master WHERE name IN ('new_configs','survey','new_survey')"));
+        assertEquals("0",value(old,"SELECT count(*) FROM meta WHERE key='routing_sid'"));
+      }
+    }
+  }
+
+  @Test public void noteAndAllFiveAssetOwnersSurviveWithTheirOriginalBytes() throws Exception {
+    File dir = new File(QaFixtureRule.root(),"media");
+    assertTrue(dir.mkdir());
+    File file = new File(dir,ProjectStore.FILE_NAME);
+    int[] kinds = {AssetStore.PHOTO,AssetStore.AUDIO,AssetStore.PHOTO,AssetStore.PHOTO,AssetStore.REFERENCE_IMAGE};
+    String[] exts = {"jpg","wav","jpg","png","png"};
+    long[] ids = new long[kinds.length];
+    String revision;
+    try (ProjectStore old = ProjectStore.createForLegacyCopy(file,"qa",null)) {
+      assertEquals(5,old.db().getVersion());
+      old.db().execSQL("INSERT INTO surveys(id,name,note) VALUES(43,'Media','Line one'||char(10)||'café')");
+      AssetStore assets = new AssetStore(old);
+      for (int i=0; i<ids.length; ++i) ids[i]=assets.put(new ByteArrayInputStream(new byte[]{(byte)(10+i)}),kinds[i],exts[i],null);
+      old.db().execSQL("INSERT INTO shots(surveyId,id,ord) VALUES(43,19,'V00000')");
+      old.db().execSQL("INSERT INTO photos(surveyId,id,shotId,reftype,asset_id) VALUES(43,2,19,1,?)",new Object[]{ids[0]});
+      old.db().execSQL("INSERT INTO audios(surveyId,id,shotId,reftype,asset_id) VALUES(43,3,19,1,?)",new Object[]{ids[1]});
+      old.db().execSQL("INSERT INTO plots(surveyId,id,name,section_jpg_asset_id,section_png_asset_id) VALUES(43,7,'xx0',?,?)",new Object[]{ids[2],ids[3]});
+      old.write(tx -> {
+        ContentValues row = new ContentValues();
+        row.put("plot_id",7); row.put("scrap",0); row.put("kind",80); row.put("ord","V00000"); row.put("codec",604027);
+        row.put("symbol","reference"); row.put("data",new byte[]{80}); row.put("link_asset_id",ids[4]);
+        tx.insert("sketch_item",row);
+        return null;
+      });
+      revision = value(old.db(),"SELECT value FROM meta WHERE key='revision'");
+    }
+    try (ProjectStore current = ProjectStore.open(file)) {
+      SQLiteDatabase db = current.db();
+      assertEquals(43,SurveySchema.routingId(db));
+      assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
+      assertEquals("Line one\ncafé",value(db,"SELECT note FROM survey WHERE id=1"));
+      assertEquals(""+ids[0],value(db,"SELECT asset_id FROM photos WHERE id=2 AND shotId=19 AND reftype=1"));
+      assertEquals(""+ids[1],value(db,"SELECT asset_id FROM audios WHERE id=3 AND shotId=19 AND reftype=1"));
+      assertEquals(""+ids[2],value(db,"SELECT section_jpg_asset_id FROM plots WHERE id=7"));
+      assertEquals(""+ids[3],value(db,"SELECT section_png_asset_id FROM plots WHERE id=7"));
+      assertEquals(""+ids[4],value(db,"SELECT link_asset_id FROM sketch_item WHERE plot_id=7 AND symbol='reference'"));
+      AssetStore assets = new AssetStore(current);
+      for (int i=0; i<ids.length; ++i) {
+        assertTrue(assets.verify(ids[i]));
+        try (java.io.FileInputStream in = new java.io.FileInputStream(assets.file(ids[i]))) {
+          assertEquals(10+i,in.read()); assertEquals(-1,in.read());
+        }
+      }
+    }
+  }
+
+  @Test public void failedPublicHeaderWriteRollsBackAndReportsTheSameError() throws Exception {
+    TopoDroidApp app = (TopoDroidApp)InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext();
+    long sid = app.setSurveyFromName("WriteFailure",0,false,true);
+    assertTrue(TopoDroidApp.mData.updateSurveyTeam(sid,"before"));
+    File file = ProjectRegistry.file(ProjectRegistry.workFolder(),"WriteFailure");
+    AtomicReference<StoreException> reported = new AtomicReference<>();
+    StoreFailureHandler.setHandler(reported::set);
+    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      String revision = value(db,"SELECT value FROM meta WHERE key='revision'");
+      db.execSQL("CREATE TRIGGER reject_team AFTER UPDATE OF team ON survey BEGIN SELECT RAISE(ABORT,'forced'); END");
+      try { TopoDroidApp.mData.updateSurveyTeam(sid,"after"); fail("Reported a successful save"); }
+      catch (StoreException expected) { assertSame(expected,reported.get()); }
+      assertEquals("before",value(db,"SELECT team FROM survey"));
+      assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
+    } finally { StoreFailureHandler.setHandler(null); }
+  }
+}

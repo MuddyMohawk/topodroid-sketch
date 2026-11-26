@@ -178,7 +178,7 @@ final class ProjectDumpFixtures {
     // Pin clock-generated fields so a second authoring run has the same semantic output.
     try (SQLiteDatabase db = writable()) {
       db.delete("meta","key IN ('sketch_authority','media_authority')",null);
-      db.execSQL("UPDATE surveys SET created=1700000000 WHERE id=?",new Object[]{sid});
+      db.execSQL("UPDATE survey SET created=1700000000 WHERE id=1");
       db.execSQL("UPDATE shots SET millis=1700000000 WHERE surveyId=?",new Object[]{sid});
     }
     assertTrue(new Archiver().archiveSurvey(app,Uri.fromFile(archive)));
@@ -271,7 +271,14 @@ final class ProjectDumpFixtures {
               while (fields.moveToNext()) columns.add(fields.getString(1));
             }
             String names = android.text.TextUtils.join(",",columns);
-            db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+names+" FROM project."+table);
+            String source = table;
+            String fields = names;
+            if ("surveys".equals(table)) {
+              source = "survey";
+              columns.set(columns.indexOf("id"),"(SELECT value FROM project.meta WHERE key='routing_sid')");
+              fields = android.text.TextUtils.join(",",columns);
+            }
+            db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+fields+" FROM project."+source);
           }
           db.execSQL("DETACH DATABASE project");
         }

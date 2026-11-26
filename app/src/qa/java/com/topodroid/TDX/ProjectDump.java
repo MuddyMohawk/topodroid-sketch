@@ -85,7 +85,7 @@ final class ProjectDump {
   private void line(String fact) { text.append(fact).append('\n'); }
 
   private String read() throws IOException {
-    try (Cursor row = db.query("surveys", null, "id=?", new String[]{Long.toString(sid)}, null, null, null)) {
+    try (Cursor row = db.query("survey", null, "id=1", null, null, null, null)) {
       if (!row.moveToFirst()) throw new IOException("Survey missing");
       survey = string(row, "name");
       directory = new File(TDPath.getSurveyDir(survey));

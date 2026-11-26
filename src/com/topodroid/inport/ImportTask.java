@@ -145,9 +145,18 @@ abstract class ImportTask extends AsyncTask< String, Integer, Long >
     return ((DataHelper)(TopoDroidApp.mData)).insertImportShotsDiving( sid, id, shots );
   }
     
-  protected void updateSurveyMetadata( long sid, ImportParser parser )
-  {
-    parser.updateSurveyMetadata( sid, (DataHelper)(TopoDroidApp.mData) );
+  protected boolean updateSurveyMetadata(long sid, ImportParser parser) {
+    return updateSurveyMetadata(sid,parser,parser.initStation(),null);
+  }
+
+  protected boolean updateSurveyMetadata(long sid, ImportParser parser, String station, String team) {
+    try {
+      return TopoDroidApp.mData.updateImportedSurveyInfo(sid,parser.mDate,parser.mTitle,
+          parser.mDeclination,station,team);
+    } catch (com.topodroid.store.StoreException failure) {
+      TDLog.e(failure.getMessage());
+      return false; // onPostExecute presents the import failure.
+    }
   }
     
 }

@@ -40,7 +40,7 @@ public class ProjectStoreInstrumentedTest {
       assertEquals("qa", scalar(db, "SELECT value FROM meta WHERE key='created_by'"));
       db.beginTransaction();
       try {
-        db.execSQL("INSERT INTO surveys (id,name) VALUES (17,'Kitchen')");
+        db.execSQL("INSERT INTO survey (id,name) VALUES (1,'Kitchen')");
         assertEquals("wal", scalar(db, "PRAGMA journal_mode"));
         assertEquals("2", scalar(db, "PRAGMA synchronous"));
         assertEquals("1", scalar(db, "PRAGMA foreign_keys"));
@@ -57,7 +57,7 @@ public class ProjectStoreInstrumentedTest {
     }
     try (ProjectStore store = ProjectStore.open(file)) {
       assertEquals(id, scalar(store.db(), "SELECT hex(value) FROM meta WHERE key='project_uuid'"));
-      assertEquals("Kitchen", scalar(store.db(), "SELECT name FROM surveys"));
+      assertEquals("Kitchen", scalar(store.db(), "SELECT name FROM survey"));
       store.db().setVersion(com.topodroid.store.Migrations.VERSION + 1);
     }
     byte[] saved = LegacySketchJournalFixture.read(file);
@@ -80,11 +80,11 @@ public class ProjectStoreInstrumentedTest {
       });
       db.beginTransaction();
       try {
-        db.execSQL("INSERT INTO surveys (id,name) VALUES (1,'pending')");
+        db.execSQL("INSERT INTO survey (id,name) VALUES (1,'pending')");
         Future<String> held = other.submit(() -> scalar(db,"SELECT coalesce(hold_reader(),0)"));
         assertTrue(readerActive.await(5,TimeUnit.SECONDS));
         Future<String> read = other.submit(() -> scalar(db,
-            "SELECT (SELECT count(*) FROM surveys) || '/' || foreign_keys || '/' || synchronous "
+            "SELECT (SELECT count(*) FROM survey) || '/' || foreign_keys || '/' || synchronous "
             + "FROM pragma_foreign_keys, pragma_synchronous"));
         assertEquals("0/1/2", read.get(5, TimeUnit.SECONDS));
         releaseReader.countDown();

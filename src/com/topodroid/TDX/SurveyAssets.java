@@ -181,7 +181,7 @@ public final class SurveyAssets {
     String text = note == null ? null : readNote(note);
     project.write(tx -> {
       if (ready(tx.db())) return null;
-      if (text != null) tx.db().execSQL("UPDATE surveys SET note=?",new Object[]{text});
+      if (text != null) setNote(tx,text);
       if (!missing.isEmpty()) tx.db().execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('missing_media_notice',?)",
           new Object[]{android.text.TextUtils.join("\n",missing)});
       tx.db().execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('media_authority','assets')");
@@ -328,17 +328,25 @@ public final class SurveyAssets {
   }
 
   static void writeNote(String survey, String text, boolean append) {
-    try (ProjectRegistry.Connection p = project(TopoDroidApp.mData.getSurveyId(survey))) {
+    DataHelper data = TopoDroidApp.mData;
+    try (ProjectRegistry.Connection p = data.db(data.getSurveyId(survey))) {
+      if (p.store == null) throw StoreException.unavailable();
       p.store.write(tx -> {
-        tx.db().execSQL(append ? "UPDATE surveys SET note=coalesce(note,'')||?" : "UPDATE surveys SET note=?",
-            new Object[]{text});
+        String previous = append && text != null ? note(tx.db()) : null;
+        setNote(tx,previous == null ? text : previous + text);
         return null;
       });
     }
   }
 
+  private static void setNote(com.topodroid.store.Tx tx, String text) {
+    android.content.ContentValues values = new android.content.ContentValues();
+    values.put("note",text);
+    com.topodroid.store.SurveySchema.updateHeader(tx,values);
+  }
+
   static String note(SQLiteDatabase db) {
-    try (Cursor c = db.rawQuery("SELECT note FROM surveys",null)) { return c.moveToFirst() ? c.getString(0) : null; }
+    try (Cursor c = db.rawQuery("SELECT note FROM survey",null)) { return c.moveToFirst() ? c.getString(0) : null; }
   }
 
   static Map<String,File> archiveEntries(ProjectStore project) throws IOException {

@@ -41,6 +41,15 @@ public final class QaFixtureRule implements TestRule {
     BrushManager.reloadAreaLibrary(context.getResources());
     symbolsReady=true;
   }
+  /** A short-lived MainWindow can otherwise leave its background loader reading a closed test catalog. */
+  static void awaitPaletteLoad() {
+    long deadline = SystemClock.uptimeMillis() + 10000;
+    while (!TopoDroidApp.done_loaded_palette) {
+      if (SystemClock.uptimeMillis() >= deadline) throw new AssertionError("Startup palette did not finish loading");
+      SystemClock.sleep(25);
+    }
+  }
+
   public static File root() {
     if (root == null) throw new IllegalStateException("No active QA fixture");
     return root;
