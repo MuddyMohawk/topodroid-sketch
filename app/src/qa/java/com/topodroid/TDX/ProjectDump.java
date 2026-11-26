@@ -47,7 +47,7 @@ final class ProjectDump {
   }
 
   private Cursor rows(String table, String order) {
-    return db.query(table, null, null, null, null, null, order);
+    return db.query(table+"_live", null, null, null, null, null, order);
   }
 
   static String escape(String value) {
@@ -85,13 +85,13 @@ final class ProjectDump {
   private void line(String fact) { text.append(fact).append('\n'); }
 
   private String read() throws IOException {
-    try (Cursor row = db.query("survey", null, "id=1", null, null, null, null)) {
+    try (Cursor row = db.query("survey_live", null, "id=1", null, null, null, null)) {
       if (!row.moveToFirst()) throw new IOException("Survey missing");
       survey = string(row, "name");
       directory = new File(TDPath.getSurveyDir(survey));
       line("SURVEY" + fields(row, "name day team declination comment init_station xsections datamode extend created immutable"));
     }
-    try (Cursor row = db.query("shot",null,null,null,null,null, com.topodroid.store.ShotOrder.ASC)) {
+    try (Cursor row = db.query("shot_live",null,null,null,null,null, com.topodroid.store.ShotOrder.ASC)) {
       while (row.moveToNext()) {
         int position = row.getPosition() + 1;
         shotPositions.put(number(row,"id"), position);
@@ -103,7 +103,7 @@ final class ProjectDump {
             + " raw=" + raw + fields(row, "idx time comment"));
       }
     }
-    try (Cursor row = db.query("shot_original",null,null,null,null,null, "shot_id, distance, bearing, clino, depth, datamode")) {
+    try (Cursor row = db.query("shot_original_live",null,null,null,null,null, "shot_id, distance, bearing, clino, depth, datamode")) {
       while (row.moveToNext()) line("ORIGINAL shot=" + shot(number(row,"shot_id")) + fields(row,"d=distance b=bearing c=clino depth datamode"));
     }
     try (Cursor row = db.query("plot_live",null,null,null,null,null,"name")) {
@@ -203,7 +203,7 @@ final class ProjectDump {
   private List<String> media(String table) throws IOException {
     boolean photo = table.equals("photo"), audio = table.equals("audio");
     List<String[]> entries = new ArrayList<>();
-    try (Cursor row = db.query(table,null,null,null,null,null,null)) {
+    try (Cursor row = db.query(table+"_live",null,null,null,null,null,null)) {
       while (row.moveToNext()) {
         long id = number(row,"id");
         int type = (int)number(row,"reftype");

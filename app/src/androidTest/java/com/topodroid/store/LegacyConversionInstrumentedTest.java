@@ -93,7 +93,10 @@ public class LegacyConversionInstrumentedTest {
       assertFalse(ProjectRegistry.file(root,"Kitchen").exists());
       assertFalse(new File(root,"Kitchen/project.sqlite.tmp").exists());
       long unrelated = r.create("Kitchen",0);
-      r.db(unrelated).execSQL("UPDATE survey SET comment='untouched'");
+      try (ProjectRegistry.Connection project = r.borrow(unrelated)) {
+        project.store.write(tx -> { android.content.ContentValues row = new android.content.ContentValues();
+          row.put("comment","untouched"); tx.update("survey",1,row); return null; });
+      }
       assertEquals(1,run(r,null).size());
       try (android.database.Cursor c = r.db(unrelated).rawQuery("SELECT comment FROM survey",null)) {
         assertTrue(c.moveToFirst()); assertEquals("untouched",c.getString(0));
@@ -142,7 +145,7 @@ public class LegacyConversionInstrumentedTest {
       long assigned = r.id("Replacement");
       assertTrue(assigned > 0 && assigned != original);
       assertEquals(original,r.id("Kitchen"));
-      try (android.database.Cursor c = r.db(assigned).rawQuery("SELECT value FROM meta WHERE key='routing_sid' AND EXISTS(SELECT 1 FROM shot)",null)) {
+      try (android.database.Cursor c = r.catalog().rawQuery("SELECT sid FROM project WHERE folder='Replacement'",null)) {
         assertTrue(c.moveToFirst()); assertEquals(assigned,c.getLong(0)); assertFalse(c.moveToNext());
       }
       try (android.database.Cursor c = r.db(assigned).rawQuery("SELECT value FROM meta WHERE key='legacy_source'",null)) {

@@ -88,8 +88,10 @@ public class SurveyReadingAccuracyInstrumentedTest
         SQLiteDatabase db = tx.db();
         String key = com.topodroid.store.ShotOrder.append(db);
         for (String[] r : rows) {
-          db.execSQL("INSERT INTO shot (id,fStation,tStation,distance,bearing,clino,leg,status,extend,flag,address,comment,ord) "
-              + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", new Object[]{r[0],r[1],r[2],r[3],r[4],r[5],r[6],r[7],r[8],r[9],device(r),"",key});
+          tx.insertWithId("shot",Long.parseLong(r[0]),FixtureRows.values(
+              "fStation,tStation,distance,bearing,clino,leg,status,extend,flag,address,comment,ord",
+              r[1],r[2],Double.parseDouble(r[3]),Double.parseDouble(r[4]),Double.parseDouble(r[5]),
+              Integer.parseInt(r[6]),Integer.parseInt(r[7]),Integer.parseInt(r[8]),Integer.parseInt(r[9]),device(r),"",key));
           key = com.topodroid.store.OrderKey.after(key);
         }
         return null;

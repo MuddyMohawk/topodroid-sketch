@@ -69,7 +69,7 @@ class DBlockBuffer
   {
     java.util.Collections.sort(mBuffer, (left, right) -> {
       int position = left.mOrd.compareTo(right.mOrd);
-      return position == 0 ? Long.compare(left.mId, right.mId) : position;
+      return position == 0 ? left.mOrderUuid.compareTo(right.mOrderUuid) : position;
     });
   }
 

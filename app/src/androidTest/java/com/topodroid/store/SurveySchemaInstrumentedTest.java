@@ -53,9 +53,30 @@ public class SurveySchemaInstrumentedTest {
     }
   }
 
+  /** Supply valid sync metadata so a rejected insert actually exercises the payload constraint. */
+  private static void rejectsRow(SQLiteDatabase db,String table,String columns,String values) {
+    violates(db,"INSERT INTO "+table+"(uuid,lamport,writer,local_seq,"+columns+") VALUES(randomblob(16),1,"
+        +"(SELECT value FROM meta WHERE key='self_replica'),1,"+values+")");
+  }
+
   private static void violates(SQLiteDatabase db,String sql) {
     try { db.execSQL(sql); fail("Accepted " + sql); }
     catch (android.database.sqlite.SQLiteConstraintException expected) { }
+  }
+
+  @Test public void migrationKeepsOldLocalIdOrderWithinTiedShotKeys() throws Exception {
+    File root = new File(QaFixtureRule.root(),"tie-migration");
+    File file = previous(root,10);
+    String before;
+    try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE shot SET ord='A'");
+      before = value(old,"SELECT group_concat(id) FROM (SELECT id FROM shot ORDER BY ord,id)");
+      assertTrue(before.contains(","));
+    }
+    try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
+      SQLiteDatabase db = registry.db(registry.id("Kitchen"));
+      assertEquals(before,value(db,"SELECT group_concat(id) FROM (SELECT id FROM shot_live ORDER BY ord,uuid)"));
+    }
   }
 
   @Test public void defaultsAreCountedOnceAndOptionalFieldsRemainNull() throws Exception {
@@ -73,7 +94,7 @@ public class SurveySchemaInstrumentedTest {
       assertEquals("1/0/0/1",value(db,"SELECT id||'/'||created||'/'||immutable||'/'||"
           +"(team IS NULL AND xsections IS NULL AND note IS NULL) FROM survey"));
       assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
-      assertEquals(2,SurveySchema.routingId(db));
+      assertEquals("0",value(db,"SELECT count(*) FROM meta WHERE key='routing_sid'"));
       List<String> messages = registry.takeMigrationNotices();
       assertEquals(1,messages.size());
       String report = value(db,"SELECT value FROM meta WHERE key='migration_report:6'");
@@ -81,14 +102,15 @@ public class SurveySchemaInstrumentedTest {
       assertTrue(messages.get(0).contains(report));
       assertTrue(registry.takeMigrationNotices().isEmpty());
       assertEquals("1",value(db,"PRAGMA foreign_keys"));
-      violates(db,"INSERT INTO survey(id,name) VALUES(1,'duplicate')");
-      violates(db,"INSERT INTO survey(id,name) VALUES(2,'extra')");
-      violates(db,"INSERT INTO configs(key,value) SELECT key,value FROM configs LIMIT 1");
-      violates(db,"UPDATE survey SET created='unrecognized'");
+      rejectsRow(db,"survey","id,name","1,'duplicate'");
+      rejectsRow(db,"survey","id,name","2,'extra'");
+      db.execSQL("INSERT INTO local_state VALUES ('unique-test-key','first')");
+      violates(db,"INSERT INTO local_state VALUES ('unique-test-key','second')");
+      violates(db,"UPDATE survey SET local_seq=local_seq+1,created='unrecognized'");
     }
     try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) {
       assertTrue(reopened.takeMigrationNotices().isEmpty());
-      assertEquals(2,SurveySchema.routingId(reopened.db(reopened.id("Kitchen"))));
+      assertTrue(reopened.id("Kitchen")>0);
     }
   }
 
@@ -133,7 +155,7 @@ public class SurveySchemaInstrumentedTest {
     }
     try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
       SQLiteDatabase db = registry.db(registry.id("Kitchen"));
-      assertEquals(10,db.getVersion());
+      assertEquals(Migrations.VERSION,db.getVersion());
       assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
       assertEquals("1",value(db,"SELECT comment IS NULL AND flag=0 AND presentation='NIL' AND code='NIL' AND photoId=0 FROM stations WHERE name='B'"));
       assertEquals("1",value(db,"SELECT id=21 AND longitude=-83.01234 AND latitude=36.54321 AND cs_name IS NULL AND accuracy=1.5 AND accuracy_v=-1 AND m_to_units=1 FROM fixed WHERE station='A'"));
@@ -146,10 +168,10 @@ public class SurveySchemaInstrumentedTest {
         assertTrue(report,report.contains(term));
       assertEquals(java.util.Collections.singletonList("Kitchen: "+report),registry.takeMigrationNotices());
       assertTrue(registry.takeMigrationNotices().isEmpty());
-      violates(db,"INSERT INTO stations(name) VALUES('B')");
-      violates(db,"INSERT INTO stations(name) VALUES(NULL)");
-      violates(db,"INSERT INTO fixed(id,station,longitude,latitude,altitude,altimetric,status) VALUES(20,'D',0,0,0,0,0)");
-      violates(db,"UPDATE fixed SET longitude='bad' WHERE id=20");
+      rejectsRow(db,"stations","name","'B'");
+      rejectsRow(db,"stations","name","NULL");
+      rejectsRow(db,"fixed","id,station,longitude,latitude,altitude,altimetric,status","20,'D',0,0,0,0,0");
+      violates(db,"UPDATE fixed SET local_seq=local_seq+1,longitude='bad' WHERE id=20");
       try (Cursor fk = db.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
     }
     try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) { assertTrue(reopened.takeMigrationNotices().isEmpty()); }
@@ -208,14 +230,14 @@ public class SurveySchemaInstrumentedTest {
       assertEquals(1,registry.takeMigrationNotices().size());
       assertTrue(registry.takeMigrationNotices().isEmpty());
       for (String table : new String[]{"photo","audio","sensor"}) {
-        violates(db,"INSERT INTO "+table+"(id) SELECT id FROM "+table+" LIMIT 1");
-        violates(db,"INSERT INTO "+table+"(reftype,shot_id) VALUES(1,999)");
-        violates(db,"INSERT INTO "+table+"(reftype,plot_id) VALUES(2,999)");
-        violates(db,"INSERT INTO "+table+"(reftype,plot_id,shot_id) VALUES(2,1,1)");
-        violates(db,"INSERT INTO "+table+"(reftype,shot_id) VALUES(3,1)");
+        rejectsRow(db,table,"id","(SELECT min(id) FROM "+table+")");
+        rejectsRow(db,table,"reftype,shot_id","1,999");
+        rejectsRow(db,table,"reftype,plot_id","2,999");
+        rejectsRow(db,table,"reftype,plot_id,shot_id","2,1,1");
+        rejectsRow(db,table,"reftype,shot_id","3,1");
       }
-      violates(db,"UPDATE photo SET asset_id=999 WHERE id=1");
-      violates(db,"UPDATE audio SET asset_id=999 WHERE id=11");
+      violates(db,"UPDATE photo SET local_seq=local_seq+1,asset_id=999 WHERE id=1");
+      violates(db,"UPDATE audio SET local_seq=local_seq+1,asset_id=999 WHERE id=11");
       try (Cursor fk = db.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
     }
   }
@@ -257,9 +279,9 @@ public class SurveySchemaInstrumentedTest {
       assertTrue(registry.takeMigrationNotices().isEmpty());
       violates(db,"UPDATE sketch_item SET plot_id=99999,local_seq=local_seq+1 WHERE id=(SELECT min(id) FROM sketch_item)");
       violates(db,"DELETE FROM plot WHERE id=(SELECT plot_id FROM sketch_item LIMIT 1)");
-      violates(db,"INSERT INTO plot(id,name,type,status,ord) VALUES(1,'duplicate',1,0,'A')");
-      violates(db,"UPDATE plot SET ord='' WHERE id=1");
-      violates(db,"UPDATE plot SET deleted=3 WHERE id=1");
+      rejectsRow(db,"plot","id,name,type,status,ord","1,'duplicate',1,0,'A'");
+      violates(db,"UPDATE plot SET local_seq=local_seq+1,ord='' WHERE id=1");
+      violates(db,"UPDATE plot SET local_seq=local_seq+1,deleted=3 WHERE id=1");
     }
   }
 
@@ -300,11 +322,11 @@ public class SurveySchemaInstrumentedTest {
       assertEquals(1,notices.size());
       assertTrue(notices.get(0),notices.get(0).contains("Original measurements without a shot: 2"));
       assertTrue(notices.get(0),notices.get(0).contains("shots.address defaulted: 1"));
-      violates(db,"INSERT INTO shot_original(shot_id) VALUES(90001)");
+      rejectsRow(db,"shot_original","shot_id","90001");
       violates(db,"DELETE FROM shot WHERE id=1");
-      violates(db,"INSERT INTO shot(id,distance,bearing,clino,ord) VALUES(1,1,1,1,'A')");
-      violates(db,"UPDATE shot SET ord='' WHERE id=1");
-      violates(db,"UPDATE shot SET distance=NULL WHERE id=1");
+      rejectsRow(db,"shot","id,distance,bearing,clino,ord","1,1,1,1,'A'");
+      violates(db,"UPDATE shot SET local_seq=local_seq+1,ord='' WHERE id=1");
+      violates(db,"UPDATE shot SET local_seq=local_seq+1,distance=NULL WHERE id=1");
       assertEquals("1",value(db,"SELECT count(*) FROM shot_original"));
     }
     try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) { assertTrue(reopened.takeMigrationNotices().isEmpty()); }
@@ -362,7 +384,7 @@ public class SurveySchemaInstrumentedTest {
     }
     try (ProjectStore current = ProjectStore.open(file)) {
       SQLiteDatabase db = current.db();
-      assertEquals(43,SurveySchema.routingId(db));
+      assertEquals("0",value(db,"SELECT count(*) FROM meta WHERE key='routing_sid'"));
       assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
       assertEquals("Line one\ncafé",value(db,"SELECT note FROM survey WHERE id=1"));
       assertEquals(""+ids[0],value(db,"SELECT asset_id FROM photo WHERE id=2 AND shot_id=19 AND reftype=1"));

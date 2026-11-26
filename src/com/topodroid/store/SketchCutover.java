@@ -91,7 +91,7 @@ public final class SketchCutover {
       store.write(tx -> {
         if (!plots.equals(plots(tx.db()))) throw new IOException("Plot list changed during sketch import");
         tx.db().execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES ('sketch_cutover_from_files',1)");
-        tx.db().delete("configs", "key='sketch_commit:' || (SELECT value FROM meta WHERE key='routing_sid')", null);
+        tx.db().delete("local_state","key='sketch_commit'",null);
         tx.db().execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES ('sketch_authority','rows')");
         return null;
       });

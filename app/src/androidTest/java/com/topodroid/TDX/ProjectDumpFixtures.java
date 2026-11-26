@@ -178,8 +178,13 @@ final class ProjectDumpFixtures {
     // Pin clock-generated fields so a second authoring run has the same semantic output.
     try (SQLiteDatabase db = writable()) {
       db.delete("meta","key IN ('sketch_authority','media_authority')",null);
-      db.execSQL("UPDATE survey SET created=1700000000 WHERE id=1");
-      db.execSQL("UPDATE shot SET millis=1700000000");
+      data.writeProject(sid,tx -> {
+        tx.update("survey",1,FixtureRows.values("created",1700000000));
+        try (android.database.Cursor rows = tx.db().rawQuery("SELECT id FROM shot_live",null)) {
+          while (rows.moveToNext()) tx.update("shot",rows.getLong(0),FixtureRows.values("millis",1700000000));
+        }
+        return null;
+      });
     }
     assertTrue(new Archiver().archiveSurvey(app,Uri.fromFile(archive)));
   }
@@ -245,8 +250,8 @@ final class ProjectDumpFixtures {
     data.updateShotComment(edit,sid,COMMENT);
     assertTrue(data.updateSurveyDeclination(sid,0.1234567890123));
     assertTrue(data.insertFixed(sid,-1,"D",-83.123456789012,36.987654321098,431.123456789,410.987654321,"Precision",0,2,0.12,0.34)>=0);
-    try (SQLiteDatabase db = writable()) {
-      db.execSQL("UPDATE shot SET millis=1700000001 WHERE id IN (?,?)",new Object[]{precise,edit});
+    try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
+      FixtureRows.update(p.store,"shot",FixtureRows.values("millis",1700000001),precise,edit);
     }
   }
 
@@ -272,7 +277,12 @@ final class ProjectDumpFixtures {
             }
             String names = android.text.TextUtils.join(",",columns);
             String source = table;
-            String owner = "(SELECT value FROM project.meta WHERE key='routing_sid')";
+            String owner = Long.toString(TopoDroidApp.mData.getSurveyId(survey));
+            if ("configs".equals(table)) {
+              db.execSQL("INSERT INTO main.configs SELECT CASE key WHEN 'sketch_profile_survey' THEN key||'_' ELSE key||':' END||?,value FROM project.local_state",new Object[]{owner});
+              db.execSQL("INSERT INTO main.configs SELECT 'section_refs:'||?||':'||id,section_refs FROM project.plot_live WHERE section_refs IS NOT NULL",new Object[]{owner});
+              continue;
+            }
             if ("surveys".equals(table)) {
               source = "survey";
               columns.set(columns.indexOf("id"),owner);
@@ -291,7 +301,7 @@ final class ProjectDumpFixtures {
               columns.set(columns.indexOf("surveyId"),owner);
               if ("originals".equals(table)) columns.set(columns.indexOf("shotId"),"shot_id");
             }
-            db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+android.text.TextUtils.join(",",columns)+" FROM project."+source);
+            db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+android.text.TextUtils.join(",",columns)+" FROM project."+source+(source.endsWith("_live") ? "" : "_live"));
           }
           // The v60 global database stores the user-visible sketch order by representative ID.
           long sid = TopoDroidApp.mData.getSurveyId(survey);

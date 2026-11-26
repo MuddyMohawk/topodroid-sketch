@@ -23,7 +23,7 @@ public class ParserShotInsertInstrumentedTest {
   @Rule public final QaFixtureRule fixture = new QaFixtureRule();
 
   @SuppressWarnings("deprecation")
-  @Test public void importedRowsMatchPlatformInsertHelper() {
+  @Test public void importedRowsMatchPlatformInsertHelper() throws Exception {
     ParserShot leg = new ParserShot("A", "B", 12.345678f, 123.4567f, -7.654321f, 3.75f,
         -1, 2, true, true, true, "cafÃ© \u201cA\u201d");
     leg.noPlot = true;
@@ -32,9 +32,13 @@ public class ParserShotInsertInstrumentedTest {
     ArrayList<ParserShot> shots = new ArrayList<>(Arrays.asList(leg, splay, nullable));
     long sid = TopoDroidApp.mData.setSurvey("Parser",0);
     java.io.File project = com.topodroid.store.ProjectRegistry.file(com.topodroid.store.ProjectRegistry.workFolder(),"Parser");
+    java.io.File previous = new java.io.File(QaFixtureRule.root(),"payload-schema.sqlite");
+    try (java.io.InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v10.sqlite");
+         java.io.OutputStream out = new java.io.FileOutputStream(previous)) { ProjectDumpFixtures.copy(in,out); }
     try (SQLiteDatabase db = SQLiteDatabase.openDatabase(project.getPath(),null,SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
          android.database.sqlite.SQLiteDatabase old = android.database.sqlite.SQLiteDatabase.create(null);
-         Cursor schema = db.rawQuery("SELECT sql FROM sqlite_master WHERE name='shot'", null)) {
+         SQLiteDatabase previousDb = com.topodroid.store.ProjectStore.openReader(previous);
+         Cursor schema = previousDb.rawQuery("SELECT sql FROM sqlite_master WHERE name='shot'", null)) {
       assertTrue(schema.moveToFirst());
       old.execSQL(schema.getString(0).replace(" STRICT",""));
       InsertHelper helper = new InsertHelper(old, "shot");
@@ -67,7 +71,10 @@ public class ParserShotInsertInstrumentedTest {
         helper.close();
       }
       assertEquals(43L, TopoDroidApp.mData.insertImportShots(sid, 40L, shots));
-      String query = "SELECT * FROM shot ORDER BY id";
+      String query;
+      try (Cursor fields = old.rawQuery("SELECT * FROM shot LIMIT 0",null)) {
+        query = "SELECT "+android.text.TextUtils.join(",",fields.getColumnNames())+" FROM shot ORDER BY id";
+      }
       try (Cursor expected = old.rawQuery(query, null); Cursor actual = db.rawQuery(query, null)) {
         assertArrayEquals(expected.getColumnNames(), actual.getColumnNames());
         while (expected.moveToNext()) {

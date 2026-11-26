@@ -50,6 +50,28 @@ public class ShotOrderInstrumentedTest {
     }
   }
 
+  @Test public void tiedShotsKeepUuidOrderInTheBufferAndWhenInsertingInsideTheTie() {
+    long sid = data().setSurvey("TiedOrder",0);
+    long[] existing = {insert(sid,null,1),insert(sid,null,2),insert(sid,null,3)};
+    try (ProjectRegistry.Connection p = data().db(sid)) {
+      FixtureRows.update(p.store,"shot",FixtureRows.values("ord",com.topodroid.store.OrderKey.first()),existing);
+      List<DBlock> ordered = data().selectAllShots(sid,TDStatus.NORMAL);
+      assertEquals(3,ordered.size());
+      assertTrue(ordered.get(0).mOrderUuid.compareTo(ordered.get(1).mOrderUuid)<0);
+      assertTrue(ordered.get(1).mOrderUuid.compareTo(ordered.get(2).mOrderUuid)<0);
+      DBlockBuffer buffer = new DBlockBuffer();
+      for (int i=2;i>=0;i--) buffer.add(ordered.get(i));
+      buffer.sort();
+      assertEquals(ordered,buffer.getBuffer());
+      long previous = scalar(p.database,"SELECT value FROM meta WHERE key='lamport'");
+      long added = insert(sid,ordered.get(1).mId,4);
+      assertEquals(previous+1,scalar(p.database,"SELECT value FROM meta WHERE key='lamport'"));
+      List<Long> observed = new ArrayList<>();
+      for (DBlock row : data().selectAllShots(sid,TDStatus.NORMAL)) observed.add(row.mId);
+      assertEquals(Arrays.asList(ordered.get(0).mId,added,ordered.get(1).mId,ordered.get(2).mId),observed);
+    }
+  }
+
   private static long scalar(SQLiteDatabase db, String sql) {
     try (Cursor row = db.rawQuery(sql,null)) {
       assertTrue(sql,row.moveToFirst());
@@ -83,7 +105,7 @@ public class ShotOrderInstrumentedTest {
     long sid = data().setSurvey("Readings",0);
     long first = insert(sid,null,1);
     try (ProjectRegistry.Connection p = data().db(sid)) {
-      p.database.delete("shot","id=?",new String[]{Long.toString(first)});
+      p.store.write(tx -> { tx.remove("shot",first); return null; });
       long head = data().insertCavwayShot(sid,-1,5,20,10,3,74,56,12,1,0,LegType.SCAN,0,"","",
           1,2,3,4,5,6,-1,123,true);
       assertTrue(head > first);
@@ -102,15 +124,14 @@ public class ShotOrderInstrumentedTest {
     long existing = insert(target,null,7);
     long removed = insert(target,null,8);
     try (ProjectRegistry.Connection p = data().db(target)) {
-      p.database.delete("shot","id=?",new String[]{Long.toString(removed)});
-      p.database.execSQL("INSERT INTO shot_original(shot_id,distance) VALUES(?,5)",new Object[]{existing});
+      p.store.write(tx -> { tx.remove("shot",removed); return null; });
+      FixtureRows.insert(p.store,"shot_original","shot_id,distance",existing,5);
     }
     try (ProjectRegistry.Connection p = data().db(source)) {
-      p.database.execSQL("UPDATE shot SET leg=?,idx=?", new Object[]{LegType.SCAN,keep});
-      p.database.execSQL("INSERT INTO shot_original(shot_id,distance) VALUES(?,?)",
-          new Object[]{tail,3.125});
-      p.database.execSQL("INSERT INTO shot_original(shot_id,distance) VALUES(?,3.5)",new Object[]{tail});
-      p.database.execSQL("CREATE TRIGGER stop_transfer BEFORE DELETE ON shot BEGIN SELECT RAISE(ABORT,'retry'); END");
+      FixtureRows.update(p.store,"shot",FixtureRows.values("leg,idx",LegType.SCAN,keep),keep,tail,boundary);
+      FixtureRows.insert(p.store,"shot_original","shot_id,distance",tail,3.125);
+      FixtureRows.insert(p.store,"shot_original","shot_id,distance",tail,3.5);
+      p.database.execSQL("CREATE TRIGGER stop_transfer BEFORE UPDATE OF deleted ON shot WHEN NEW.deleted=1 BEGIN SELECT RAISE(ABORT,'retry'); END");
       assertFalse(data().moveShotsBetweenSurveys(source,boundary,target));
       p.database.execSQL("DROP TRIGGER stop_transfer");
     }
@@ -137,7 +158,7 @@ public class ShotOrderInstrumentedTest {
     long source = data().setSurvey("OriginalSource",0), target = data().setSurvey("OriginalTarget",0);
     long shot = insert(source,null,2);
     try (ProjectRegistry.Connection from = data().db(source); ProjectRegistry.Connection to = data().db(target)) {
-      from.database.execSQL("INSERT INTO shot_original(shot_id,distance) VALUES(?,1.25)",new Object[]{shot});
+      FixtureRows.insert(from.store,"shot_original","shot_id,distance",shot,1.25);
       to.database.execSQL("CREATE TRIGGER alter_original AFTER INSERT ON shot_original "
           + "BEGIN UPDATE shot_original SET distance=4 WHERE id=NEW.id; END");
       assertFalse(data().moveShotsBetweenSurveys(source,shot,target));
@@ -225,9 +246,8 @@ public class ShotOrderInstrumentedTest {
     long head = insert(sid,null,4), member = insert(sid,null,5);
     long other = insert(sid,member,6);
     try (ProjectRegistry.Connection p = data().db(sid)) {
-      p.database.execSQL("UPDATE shot SET leg=?,idx=? WHERE id IN (?,?)",
-          new Object[]{LegType.SCAN,head,head,member});
-      p.database.execSQL("UPDATE shot SET idx=? WHERE id=?",new Object[]{head,other});
+      FixtureRows.update(p.store,"shot",FixtureRows.values("leg,idx",LegType.SCAN,head),head,member);
+      FixtureRows.update(p.store,"shot",FixtureRows.values("idx",head),other);
       data().updateScanSetName(member,sid,"","A",LegType.SCAN,LegType.HSCAN);
       assertTrue(data().updateScanSetStatus(member,sid,TDStatus.DELETED));
       assertEquals(2, scalar(p.database,"SELECT count(*) FROM shot WHERE fStation='A' AND leg=8 AND status=1"));
@@ -243,9 +263,8 @@ public class ShotOrderInstrumentedTest {
     long head = insert(sid,null,2), member = insert(sid,null,3);
     long otherDevice = insert(sid,head,1);
     try (ProjectRegistry.Connection p = data().db(sid)) {
-      p.database.execSQL("UPDATE shot SET leg=?,idx=? WHERE id IN (?,?)",
-          new Object[]{LegType.SCAN,head,head,member});
-      p.database.execSQL("UPDATE shot SET idx=? WHERE id=?",new Object[]{head,otherDevice});
+      FixtureRows.update(p.store,"shot",FixtureRows.values("leg,idx",LegType.SCAN,head),head,member);
+      FixtureRows.update(p.store,"shot",FixtureRows.values("idx",head),otherDevice);
     }
     File zip = new File(QaFixtureRule.root(),"scan.zip");
     assertTrue(new Archiver().archiveSurvey(fixtures.app,Uri.fromFile(zip)));
@@ -267,7 +286,7 @@ public class ShotOrderInstrumentedTest {
     DBlock head = data().selectAllShots(sid,0).get(0);
     List<Long> existing = new ArrayList<>();
     try (ProjectRegistry.Connection p = data().db(sid);
-         Cursor rows = p.database.rawQuery("SELECT id FROM shot ORDER BY ord,id",null)) {
+         Cursor rows = p.database.rawQuery("SELECT id FROM shot ORDER BY ord,uuid",null)) {
       while (rows.moveToNext()) existing.add(rows.getLong(0));
     }
     File recording = new File(SurveyAssets.mediaPath(sid,"audio","asset_id",11));

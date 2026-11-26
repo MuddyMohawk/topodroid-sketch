@@ -135,24 +135,29 @@ public final class ProjectRegistry implements Closeable {
     }
   }
 
-  synchronized long register(String name) {
+  synchronized long register(String name) { return register(name,-1); }
+
+  private synchronized long register(String name,long preferredId) {
     try (ProjectStore store = ProjectStore.open(file(root,name))) {
       SQLiteDatabase db = store.db();
       byte[] uuid;
       String uuidHex, source, storedName;
-      long storedId = SurveySchema.routingId(db);
       try (Cursor c = db.rawQuery("SELECT id,name,value,hex(value),"
-          + "(SELECT value FROM meta WHERE key='legacy_source') FROM survey,meta WHERE key='project_uuid'",null)) {
+          + "(SELECT value FROM meta WHERE key='legacy_source') FROM survey_live,meta WHERE key='project_uuid'",null)) {
         if (!c.moveToFirst()) throw new IllegalStateException("Missing survey or project identity");
         if (c.getLong(0) != 1) throw new IllegalStateException("Invalid singleton survey header");
         storedName = c.getString(1);
         uuid = c.getBlob(2);
         uuidHex = c.getString(3);
         source = c.getString(4);
-        if (uuid == null || uuid.length != 16 || storedId <= 0 || c.moveToNext())
+        if (uuid == null || uuid.length != 16 || c.moveToNext())
           throw new IllegalStateException("Invalid project identity");
       }
-      long sid = storedId;
+      long sid = preferredId;
+      if (sid<=0 && source!=null) {
+        try { sid = new org.json.JSONObject(source).optLong("sid",-1); }
+        catch (org.json.JSONException e) { throw new StoreException("Invalid legacy survey identity"); }
+      }
       try (Cursor c = catalog.rawQuery("SELECT folder,sid FROM project WHERE hex(uuid)=?",new String[]{uuidHex})) {
         if (c.moveToFirst()) {
           if (!name.equals(c.getString(0))) throw new IllegalStateException("Project UUID already registered in " + c.getString(0));
@@ -160,36 +165,31 @@ public final class ProjectRegistry implements Closeable {
         }
       }
       String occupant = folder(sid);
-      if (occupant != null && !name.equals(occupant)) sid = nextId();
-      if (storedId != sid || !name.equals(storedName)) {
-        final long newId = sid;
-        store.write(tx -> {
-          if (!name.equals(storedName)) setHeaderName(tx,name);
-          if (storedId != newId) {
-            SurveySchema.setRoutingId(db,newId);
-            Map<String,String> keys = new HashMap<>();
-            try (Cursor c = db.rawQuery("SELECT DISTINCT key FROM configs",null)) {
-              while (c.moveToNext()) {
-                String key = c.getString(0);
-                if (ProjectConfig.owner(key) == storedId) keys.put(key,ProjectConfig.rekey(key,storedId,newId));
-              }
-            }
-            for (Map.Entry<String,String> key : keys.entrySet())
-              db.execSQL("UPDATE configs SET key=? WHERE key=?",new Object[]{key.getValue(),key.getKey()});
-          }
-          return null;
-        });
-      }
+      if (sid<=0 || (occupant!=null && !name.equals(occupant))) sid = nextId();
+      if (!name.equals(storedName)) store.write(tx -> { setHeaderName(tx,name); return null; });
       ContentValues values = new ContentValues();
       values.put("sid",sid);
       values.put("folder",name);
       values.put("uuid",uuid);
+      boolean copiedSettings = false;
       catalog.beginTransaction();
       try {
         catalog.delete("project","folder=?",new String[]{name});
         catalog.insertOrThrow("project",null,values);
+        try (Cursor settings = db.rawQuery("SELECT substr(key,17),value FROM meta WHERE key GLOB 'pending_catalog:*'",null)) {
+          while (settings.moveToNext()) {
+            String key = settings.getString(0), value = settings.getString(1);
+            catalog.execSQL("INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING",new Object[]{key,value});
+            try (Cursor installed = catalog.query("config",new String[]{"value"},"key=?",new String[]{key},null,null,null)) {
+              if (!installed.moveToFirst() || !java.util.Objects.equals(installed.getString(0),value))
+                throw new StoreException("Conflicting work-folder setting: "+key);
+            }
+            copiedSettings = true;
+          }
+        }
         catalog.setTransactionSuccessful();
       } finally { catalog.endTransaction(); }
+      if (copiedSettings) db.delete("meta","key GLOB 'pending_catalog:*'",null);
       try (Cursor pending = db.rawQuery("SELECT 1 FROM meta WHERE key GLOB 'migration_notice:*'",null)) {
         if (pending.moveToFirst()) migrationNotices.add(sid);
       }
@@ -273,7 +273,14 @@ public final class ProjectRegistry implements Closeable {
   }
 
   /** An archive import can populate this sid through DataHelper before the final file is visible. */
-  public synchronized long beginNew(String name, int dataMode) {
+  public long beginNew(String name, int dataMode) {
+    return beginNew(name,dataMode,new ContentValues(),null);
+  }
+
+  public interface InitialRows { void write(long sid, ProjectStore project, Tx tx) throws Exception; }
+
+  /** Stamp the header, survey data and attachment links together before publishing a new project. */
+  public synchronized long beginNew(String name, int dataMode, ContentValues info, InitialRows populate) {
     File file = file(root,name);
     File dir = file.getParentFile();
     if (creating.containsValue(file) || id(name) > 0 || file.exists())
@@ -286,18 +293,27 @@ public final class ProjectRegistry implements Closeable {
     try {
       if (stage.exists() && !SQLiteDatabase.deleteDatabase(stage)) throw new IOException("Cannot remove interrupted creation");
       store = ProjectStore.create(stage,appVersion,null);
-      store.write(tx -> {
-        SurveySchema.setRoutingId(tx.db(),sid);
-        tx.db().execSQL("INSERT INTO meta(key,value) VALUES ('sketch_authority','rows')");
-        tx.db().execSQL("INSERT INTO survey (id,name,day,comment,datamode) VALUES (1,?,'','',?)",
-            new Object[]{name,dataMode});
-        return null;
-      });
+      final ProjectStore project = store;
       creating.put(sid,file);
       if (madeDir) createdDirectories.add(sid);
       open.put(sid,store);
+      store.write(tx -> {
+        tx.db().execSQL("INSERT INTO meta(key,value) VALUES ('sketch_authority','rows')");
+        ContentValues header = new ContentValues();
+        header.put("name",name);
+        header.put("day","");
+        header.put("comment","");
+        header.putAll(info);
+        header.put("datamode",dataMode);
+        tx.insertWithId("survey",1,header);
+        if (populate != null) populate.write(sid,project,tx);
+        return null;
+      });
       return sid;
     } catch (IOException | RuntimeException e) {
+      creating.remove(sid);
+      createdDirectories.remove(sid);
+      open.remove(sid);
       if (store != null) store.close();
       if (stage.exists()) SQLiteDatabase.deleteDatabase(stage);
       if (madeDir) dir.delete();
@@ -312,7 +328,7 @@ public final class ProjectRegistry implements Closeable {
     File stage = new File(file.getParentFile(),ProjectStore.FILE_NAME+".new");
     if (file.exists() || !stage.renameTo(file)) throw new IllegalStateException("Cannot install " + file);
     try {
-      long registered = register(file.getParentFile().getName());
+      long registered = register(file.getParentFile().getName(),sid);
       creating.remove(sid);
       createdDirectories.remove(sid);
       return registered;

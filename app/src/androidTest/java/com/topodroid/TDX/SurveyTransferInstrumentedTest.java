@@ -30,7 +30,7 @@ public class SurveyTransferInstrumentedTest {
     File file = ProjectRegistry.file(ProjectRegistry.workFolder(),"Coordinates");
     try (ProjectStore project = ProjectStore.open(file)) {
       SQLiteDatabase db = project.db();
-      db.execSQL("UPDATE fixed SET cs_name='grid',cs_longitude=234,cs_latitude=567,cs_altitude=600,m_to_units=2,m_to_vunits=3");
+      FixtureRows.update(project,"fixed",FixtureRows.values("cs_name,cs_longitude,cs_latitude,cs_altitude,m_to_units,m_to_vunits","grid",234,567,600,2,3),id);
       FixedInfo summary = data.selectSurveyFixed("Coordinates",0);
       assertEquals(summary.lng,FixedDialog.editedAngle(FixedInfo.double2degree(summary.lng),summary.lng,com.topodroid.util.TDUtil.DEGREE),0);
       assertEquals(summary.lat,FixedDialog.editedAngle(FixedInfo.double2ddmmss(summary.lat),summary.lat,com.topodroid.util.TDUtil.DDMMSS),0);
@@ -67,7 +67,7 @@ public class SurveyTransferInstrumentedTest {
       assertEquals(id,scalar(db,"SELECT id FROM fixed WHERE station='B' AND status=1"));
       db.execSQL("DROP TRIGGER reject_fixed");
       assertTrue(data.insertFixed(sid,-1,"B",1,2,3,4,"replacement",0,2,0,0)>id);
-      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed_live"));
     }
   }
 
@@ -82,7 +82,7 @@ public class SurveyTransferInstrumentedTest {
     assertTrue(data.insertStation(sid,"A","updated",1,"A","mark"));
     try (ProjectStore project = ProjectStore.open(ProjectRegistry.file(ProjectRegistry.workFolder(),"Prefix"))) {
       SQLiteDatabase db = project.db();
-      db.execSQL("INSERT INTO shot(id,fStation,tStation,distance,bearing,clino,ord) VALUES(42,'A','PA',1,2,3,'A')");
+      FixtureRows.insert(project,"shot","id,fStation,tStation,distance,bearing,clino,ord",42,"A","PA",1,2,3,"A");
       data.insertFixed(sid,-1,"A",1,2,3,4,"point",0,2,0,0);
       data.prefixSurveyStations(sid,"P");
       assertEquals(1,scalar(db,"SELECT count(*) FROM stations WHERE name='PA' AND photoId=7 AND comment='updated' AND code='mark'"));
@@ -91,7 +91,7 @@ public class SurveyTransferInstrumentedTest {
           data.remapStationNames(sid,java.util.Collections.singletonList(new StationMap("PA","PPA"))));
       assertEquals(1,scalar(db,"SELECT count(*) FROM shot WHERE fStation='PA' AND tStation='PPA'"));
       assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='PA'"));
-      assertEquals(2,scalar(db,"SELECT count(*) FROM stations"));
+      assertEquals(2,scalar(db,"SELECT count(*) FROM stations_live"));
       data.remapStationNames(sid,java.util.Collections.singletonList(new StationMap("PA","Q")));
       assertEquals(1,scalar(db,"SELECT count(*) FROM stations WHERE name='Q' AND photoId=7 AND flag=1"));
       assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='Q'"));
@@ -105,17 +105,17 @@ public class SurveyTransferInstrumentedTest {
     try (ProjectStore source=ProjectStore.open(ProjectRegistry.file(root,"Source"));
          ProjectStore target=ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
       SQLiteDatabase from=source.db(), to=target.db();
-      from.execSQL("INSERT INTO shot (id,distance,bearing,clino,ord) VALUES (14,12.3456789012,2,3,'A')");
-      from.execSQL("INSERT INTO shot_original (shot_id,distance) VALUES (14,9.8765432109)");
-      from.execSQL("CREATE TRIGGER refuse_remove BEFORE DELETE ON shot BEGIN SELECT RAISE(ABORT,'injected source failure'); END");
+      FixtureRows.insert(source,"shot","id,distance,bearing,clino,ord",14,12.3456789012,2,3,"A");
+      FixtureRows.insert(source,"shot_original","shot_id,distance",14,9.8765432109);
+      from.execSQL("CREATE TRIGGER refuse_remove BEFORE UPDATE OF deleted ON shot WHEN NEW.deleted=1 BEGIN SELECT RAISE(ABORT,'injected source failure'); END");
       assertFalse(data.moveShotsBetweenSurveys(a,14,b));
-      assertEquals(1,scalar(from,"SELECT count(*) FROM shot"));
+      assertEquals(1,scalar(from,"SELECT count(*) FROM shot_live"));
       assertEquals(1,scalar(to,"SELECT count(*) FROM shot WHERE distance=12.3456789012"));
       from.execSQL("DROP TRIGGER refuse_remove");
       assertTrue(data.moveShotsBetweenSurveys(a,14,b));
-      assertEquals(0,scalar(from,"SELECT count(*) FROM shot"));
-      assertEquals(0,scalar(from,"SELECT count(*) FROM shot_original"));
-      assertEquals(1,scalar(to,"SELECT count(*) FROM shot"));
+      assertEquals(0,scalar(from,"SELECT count(*) FROM shot_live"));
+      assertEquals(0,scalar(from,"SELECT count(*) FROM shot_original_live"));
+      assertEquals(1,scalar(to,"SELECT count(*) FROM shot_live"));
       assertEquals(1,scalar(to,"SELECT count(*) FROM shot_original JOIN shot ON shot.id=shot_original.shot_id WHERE shot_original.distance=9.8765432109"));
       assertEquals(0,scalar(to,"SELECT count(*) FROM meta WHERE key LIKE 'pending_transfer:%'"));
     }
@@ -141,10 +141,10 @@ public class SurveyTransferInstrumentedTest {
     try (ProjectStore source = ProjectStore.open(ProjectRegistry.file(root,"Source"));
          ProjectStore target = ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
       com.topodroid.store.SketchImport.importPlot(source,plot,frozen);
-      source.db().execSQL("INSERT INTO shot (id,fStation,tStation,distance,bearing,clino,ord) VALUES (40,'A','B',1,2,3,'A')");
-      source.db().execSQL("INSERT INTO stations(name,comment,flag) VALUES('B','saved',3)");
-      source.db().execSQL("INSERT INTO fixed(id,station,longitude,latitude,altitude,altimetric,status) VALUES(71,'B',-83.123456789,36.543219876,100,105,0)");
-      source.db().execSQL("CREATE TRIGGER fail_split BEFORE DELETE ON shot BEGIN SELECT RAISE(ABORT,'injected failure'); END");
+      FixtureRows.insert(source,"shot","id,fStation,tStation,distance,bearing,clino,ord",40,"A","B",1,2,3,"A");
+      FixtureRows.insert(source,"stations","name,comment,flag","B","saved",3);
+      FixtureRows.insert(source,"fixed","id,station,longitude,latitude,altitude,altimetric,status",71,"B",-83.123456789,36.543219876,100,105,0);
+      source.db().execSQL("CREATE TRIGGER fail_split BEFORE UPDATE OF deleted ON shot WHEN NEW.deleted=1 BEGIN SELECT RAISE(ABORT,'injected failure'); END");
       assertFalse(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
       String live = "SELECT count(*) FROM sketch_item WHERE deleted=0";
       long count = scalar(source.db(),live);
@@ -159,8 +159,8 @@ public class SurveyTransferInstrumentedTest {
       assertEquals(count,scalar(source.db(),live));
       data.setValue(targetKey,saved);
       assertTrue(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
-      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM stations"));
-      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM fixed"));
+      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM stations_live"));
+      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM fixed_live"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations WHERE name='B' AND comment='saved' AND flag=3"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM fixed WHERE id=71 AND longitude=-83.123456789 AND latitude=36.543219876"));
       assertEquals(0,scalar(source.db(),live));
@@ -185,21 +185,21 @@ public class SurveyTransferInstrumentedTest {
     ProjectDumpFixtures.write(photo,bytes);
     try (ProjectStore source=ProjectStore.open(ProjectRegistry.file(root,"Source"));
          ProjectStore target=ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
-      source.db().execSQL("INSERT INTO shot (id,fStation,tStation,distance,bearing,clino,ord) VALUES (40,'A','B',1,2,3,'A')");
-      source.db().execSQL("INSERT INTO stations (name) VALUES ('B')");
+      FixtureRows.insert(source,"shot","id,fStation,tStation,distance,bearing,clino,ord",40,"A","B",1,2,3,"A");
+      FixtureRows.insert(source,"stations","name","B");
       com.topodroid.store.AssetStore sourceAssets = new com.topodroid.store.AssetStore(source);
       long attachment = sourceAssets.put(photo,com.topodroid.store.AssetStore.PHOTO,"jpg");
-      source.db().execSQL("INSERT INTO photo (id,shot_id,reftype,asset_id) VALUES (7,40,1,?)",new Object[]{attachment});
-      source.db().execSQL("INSERT INTO photo(id,station_id,reftype,asset_id) VALUES(8,0,4,?)",new Object[]{attachment});
-      source.db().execSQL("UPDATE stations SET photoId=8 WHERE name='B'");
-      source.db().execSQL("INSERT INTO sensor(id,title,reftype) VALUES(9,'detached',1)");
-      source.db().execSQL("INSERT INTO sensor(id,shot_id,reftype,value) VALUES(10,40,1,'12.3400')");
+      FixtureRows.insert(source,"photo","id,shot_id,reftype,asset_id",7,40,1,attachment);
+      FixtureRows.insert(source,"photo","id,station_id,reftype,asset_id",8,0,4,attachment);
+      FixtureRows.update(source,"stations",FixtureRows.values("photoId",8),scalar(source.db(),"SELECT id FROM stations_live WHERE name='B'"));
+      FixtureRows.insert(source,"sensor","id,title,reftype",9,"detached",1);
+      FixtureRows.insert(source,"sensor","id,shot_id,reftype,value",10,40,1,"12.3400");
       data.transferShots(b,a,40);
       assertEquals(1,scalar(source.db(),"SELECT count(*) FROM sensor WHERE id=9 AND shot_id IS NULL"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM sensor JOIN shot ON shot.id=sensor.shot_id WHERE value='12.3400'"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM photo f JOIN stations s ON s.photoId=f.id WHERE f.station_id=0 AND s.name='B'"));
       assertArrayEquals(bytes,LegacySketchJournalFixture.read(new File(SurveyAssets.photoPath(b,8))));
-      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM shot"));
+      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM shot_live"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM shot JOIN photo ON shot.id=photo.shot_id"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations WHERE name='B'"));
       File transferred = new File(SurveyAssets.photoPath(b,7));

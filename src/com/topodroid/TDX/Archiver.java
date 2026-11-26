@@ -850,6 +850,7 @@ public class Archiver
       }
       zin.close();
       if (ok_manifest >= ERR_OK && sqlFile != null) {
+        final String choices = section_choices, order = sketch_order;
         loaded_survey_id = app_data.loadFromFile(sqlFile.getPath(),mManifestDbVersion,(sid,project) -> {
           Set<String> matched = new HashSet<>();
           for (PlotInfo plot : app_data.selectAllPlots(sid)) {
@@ -862,6 +863,11 @@ public class Archiver
           }
           if (matched.size() != drawings.size()) throw new IOException("Archive contains a drawing without a matching plot");
           SurveyAssets.importFiles(project,photos,audios,notes.get(mManifestSurveyname+".txt"));
+          restoreSectionChoices(app_data,sid,choices);
+          if (!SketchManagementService.importArchive(app_data,sid,order)) {
+            TDLog.e("Survey imported without sketch ordering");
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> TDToast.makeWarn(R.string.sketch_order_import_warning));
+          }
         });
         sql_success = loaded_survey_id > 0;
       }
@@ -884,13 +890,6 @@ public class Archiver
         File[] children = surveyDirectory.listFiles(File::isDirectory);
         if (children != null) for (File child : children) child.delete(); // Only empty import directories.
         surveyDirectory.delete();
-      }
-    }
-    if ( ok_manifest == ERR_OK && sql_success ) {
-      restoreSectionChoices(app_data,loaded_survey_id,section_choices);
-      if (!SketchManagementService.importArchive(app_data,loaded_survey_id,sketch_order)) {
-        TDLog.e("Survey imported without sketch ordering");
-        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> TDToast.makeWarn(R.string.sketch_order_import_warning));
       }
     }
     TDLog.v( "unarchive stream returns " + ok_manifest );

@@ -1942,7 +1942,7 @@ selection.mHotItem.getHandleRole() );
     } finally {root.recycle();}
   }
 
-  private static android.view.accessibility.AccessibilityNodeInfo waitForActiveNode(String packageName,String id)
+  static android.view.accessibility.AccessibilityNodeInfo waitForActiveNode(String packageName,String id)
   {
     long deadline=SystemClock.uptimeMillis()+5000;
     while(SystemClock.uptimeMillis()<deadline) {

@@ -30,7 +30,7 @@ public final class ProjectDrawings {
   static void patch(Tx tx, long plot, Map<String,String> names, float dx, float dy)
       throws IOException {
     if (names.isEmpty() && dx == 0 && dy == 0) return;
-    try (Cursor c = tx.db().rawQuery("SELECT id,codec,data FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY id",
+    try (Cursor c = tx.db().rawQuery("SELECT id,codec,data FROM sketch_item_live WHERE plot_id=? ORDER BY id",
         new String[]{Long.toString(plot)})) {
       while (c.moveToNext()) {
         byte[] before = c.getBlob(2);
@@ -45,7 +45,7 @@ public final class ProjectDrawings {
   }
 
   static void removeItems(Tx tx,long plot) {
-    try (Cursor c = tx.db().rawQuery("SELECT id FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY id",
+    try (Cursor c = tx.db().rawQuery("SELECT id FROM sketch_item_live WHERE plot_id=? ORDER BY id",
         new String[]{Long.toString(plot)})) {
       while (c.moveToNext()) tx.remove("sketch_item",c.getLong(0));
     }
@@ -134,7 +134,7 @@ public final class ProjectDrawings {
     drawing.projection = (int)plot.azimuth;
     RectF bounds = new RectF();
     Map<Integer,RectF> scrapBounds = new HashMap<>();
-    try (Cursor c = store.db().rawQuery("SELECT codec,scrap,data,coalesce(link_photo_id,link_audio_id,0),link_asset_id FROM sketch_item WHERE plot_id=? AND deleted=0"
+    try (Cursor c = store.db().rawQuery("SELECT codec,scrap,data,coalesce(link_photo_id,link_audio_id,0),link_asset_id FROM sketch_item_live WHERE plot_id=?"
         + " ORDER BY scrap,ord,uuid",new String[]{Long.toString(plot.id)})) {
       while (c.moveToNext()) {
         TdrCodec.Item item = new TdrCodec.Item(c.getInt(0), c.getInt(1), c.getBlob(2)).withMediaLink(c.getLong(3));

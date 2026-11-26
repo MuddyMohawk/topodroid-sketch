@@ -55,7 +55,7 @@ public class ProjectRevisionInstrumentedTest {
       raisesRevision(store, () -> data.updatePlot(plot,sid,1,2,0.75));
       long photo = scalar(store,"SELECT id FROM photo LIMIT 1");
       raisesRevision(store, () -> data.deletePhotoRecord(sid,photo));
-      assertEquals(initialSequence,scalar(store,"SELECT value FROM meta WHERE key='local_seq'"));
+      assertEquals(initialSequence+5,scalar(store,"SELECT value FROM meta WHERE key='local_seq'"));
     }
   }
 }

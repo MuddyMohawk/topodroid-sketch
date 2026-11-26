@@ -89,7 +89,7 @@ final class SurveyTransfer {
           }
         } else {
           String key = ShotOrder.append(target);
-          String suffix = "SELECT * FROM shot WHERE (ord,id) >= " + ShotOrder.BOUNDARY + " ORDER BY " + ShotOrder.ASC;
+          String suffix = "SELECT * FROM shot_live WHERE (ord,uuid) >= " + ShotOrder.BOUNDARY + " ORDER BY " + ShotOrder.ASC;
           try (Cursor rows = source.rawQuery(suffix, new String[]{Long.toString(first)})) {
             while (rows.moveToNext()) {
               ContentValues values = values(rows);
@@ -106,7 +106,7 @@ final class SurveyTransfer {
           if (mapping.length() == 0) throw new IOException("Missing transfer start shot " + first);
         }
         // When a split starts inside a scan, its moved members need a head in the new survey.
-        String scanRows = "SELECT id,idx FROM shot WHERE idx>0 AND leg BETWEEN ? AND ? ORDER BY " + ShotOrder.ASC;
+        String scanRows = "SELECT id,idx FROM shot_live WHERE idx>0 AND leg BETWEEN ? AND ? ORDER BY " + ShotOrder.ASC;
         String[] scanTypes = {Integer.toString(LegType.SCAN), Integer.toString(LegType.VSCAN)};
         try (Cursor rows = source.rawQuery(scanRows, scanTypes)) {
           while (rows.moveToNext()) {
@@ -134,7 +134,6 @@ final class SurveyTransfer {
       if (!plots.isEmpty()) fromStore.write(tx -> {
         for (long plot : plots) {
           ProjectDrawings.removeItems(tx,plot);
-          DataHelper.rowDelete(tx,SectionReferenceRepository.key(oldSid,plot));
           tx.db().delete("sketch_import","plot_id=?",new String[]{Long.toString(plot)});
         }
         return null;
@@ -166,25 +165,6 @@ final class SurveyTransfer {
     row.put(column,mapped);
   }
 
-  /** Check the installed destination rows before the source transaction is allowed to remove anything. */
-  private void copySectionChoices(Tx tx,long plot) throws IOException {
-    String[] from = {SectionReferenceRepository.key(oldSid,plot)};
-    String[] to = {SectionReferenceRepository.key(sid,plot)};
-    try (Cursor original = source.query("configs",new String[]{"value"},"key=?",from,null,null,null)) {
-      boolean present = original.moveToFirst();
-      if (present && !retry) {
-        ContentValues setting = new ContentValues();
-        setting.put("key",to[0]);
-        setting.put("value",original.getString(0));
-        DataHelper.rowInsert(tx,"configs",setting);
-      }
-      try (Cursor installed = target.query("configs",new String[]{"value"},"key=?",to,null,null,null)) {
-        if (installed.moveToFirst()!=present || (present && !java.util.Objects.equals(original.getString(0),installed.getString(0))))
-          throw new IOException("Destination section visibility differs from the source");
-      }
-    }
-  }
-
   private void copyDrawings() {
     Map<String,String> names = new HashMap<>();
     for (long plot : plots) {
@@ -193,9 +173,8 @@ final class SurveyTransfer {
     }
     toStore.write(tx -> {
       for (long plot : plots) {
-        copySectionChoices(tx,plot);
         String[] args = {Long.toString(plot)};
-        String query = "SELECT scrap,ord,codec,kind,symbol,data,link_photo_id,link_audio_id,link_asset_id FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid";
+        String query = "SELECT scrap,ord,codec,kind,symbol,data,link_photo_id,link_audio_id,link_asset_id FROM sketch_item_live WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid";
         try (Cursor original = source.rawQuery(query,args)) {
           if (!retry) {
             while (original.moveToNext()) {
@@ -235,7 +214,8 @@ final class SurveyTransfer {
     ContentValues result = new ContentValues();
     for (int i=0;i<c.getColumnCount();++i) {
       String name = c.getColumnName(i);
-      if ("source_row".equals(name)) continue;
+      if ("uuid".equals(name) || "lamport".equals(name) || "writer".equals(name) || "vv".equals(name)
+          || "deleted".equals(name) || "local_seq".equals(name)) continue;
       switch (c.getType(i)) {
         case Cursor.FIELD_TYPE_NULL: result.putNull(name); break;
         case Cursor.FIELD_TYPE_INTEGER: result.put(name,c.getLong(i)); break;
@@ -299,7 +279,7 @@ final class SurveyTransfer {
     for (Map.Entry<Long,Long> mapped : shots.ids.entrySet()) {
       long oldId = mapped.getKey(), newId = mapped.getValue();
       String[] oldKey = {Long.toString(oldId)}, newKey = {Long.toString(newId)};
-      try (Cursor c = source.query("shot",null,"id=?",oldKey,null,null,null)) {
+      try (Cursor c = source.query("shot_live",null,"id=?",oldKey,null,null,null)) {
         if (!c.moveToFirst()) throw new IOException("Missing source shot " + oldId);
         ContentValues expected = values(c);
         stations.add(expected.getAsString("fStation"));
@@ -317,14 +297,14 @@ final class SurveyTransfer {
             DataHelper.rowUpdate(targetTx,"shot",newId,change);
           }
         }
-        try (Cursor installed = target.query("shot",null,"id=?",newKey,null,null,null)) {
+        try (Cursor installed = target.query("shot_live",null,"id=?",newKey,null,null,null)) {
           if (!installed.moveToFirst() || !expected.equals(values(installed)))
             throw new IOException("Destination shot differs from the source shot " + oldId);
         }
         shotRows.add(oldId);
       }
       // IDs are local to each project. Check every copied original before releasing its source.
-      try (Cursor originals = source.query("shot_original",null,"shot_id=?",oldKey,null,null,"id")) {
+      try (Cursor originals = source.query("shot_original_live",null,"shot_id=?",oldKey,null,null,"id")) {
         if (!retry) {
           while (originals.moveToNext()) {
             ContentValues copy = values(originals);
@@ -334,7 +314,7 @@ final class SurveyTransfer {
           }
           originals.moveToPosition(-1);
         }
-        try (Cursor installed = target.query("shot_original",null,"shot_id=?",newKey,null,null,"id")) {
+        try (Cursor installed = target.query("shot_original_live",null,"shot_id=?",newKey,null,null,"id")) {
           while (originals.moveToNext()) {
             ContentValues expected = values(originals);
             originalRows.add(expected.getAsLong("id"));
@@ -351,28 +331,35 @@ final class SurveyTransfer {
     stations.remove(null);
   }
 
+  private static boolean samePayload(ContentValues expected,Cursor installed,boolean station) {
+    ContentValues actual = values(installed);
+    if (station) actual.remove("id");
+    return expected.equals(actual);
+  }
+
   private void copyRows(String table,Tx targetTx) throws IOException {
     List<Long> rows = new ArrayList<>();
     boolean isPlot = table.equals("plot");
     boolean isStation = table.equals("stations");
     if (!isStation) copied.put(table,rows);
     String key = isStation ? "name" : "id";
-    String query = isPlot ? "SELECT * FROM plot_live ORDER BY ord,id" : "SELECT * FROM "+table+" ORDER BY "+key;
+    String query = isPlot ? "SELECT * FROM plot_live ORDER BY ord,id" :  "SELECT * FROM "+table+"_live ORDER BY "+key;
     try (Cursor c=source.rawQuery(query,null)) {
       while (c.moveToNext()) {
         ContentValues row=values(c);
         if (!select(table,row)) continue;
+        if (isStation) row.remove("id");
         String where=key+"=?";
         String[] args={row.getAsString(key)};
-        try (Cursor existing=target.query(table,null,where,args,null,null,null)) {
+        try (Cursor existing=target.query(table+"_live",null,where,args,null,null,null)) {
           if (existing.moveToFirst()) {
-            if (!retry || !row.equals(values(existing)) || existing.moveToNext())
+            if (!retry || !samePayload(row,existing,isStation) || existing.moveToNext())
               throw new IOException("Conflicting "+table+" record "+args[0]+" in destination survey");
           } else {
             if (retry) throw new IOException("Destination record changed during transfer");
             DataHelper.rowInsert(targetTx,table,row);
-            try (Cursor check=target.query(table,null,where,args,null,null,null)) {
-              if (!check.moveToFirst() || !row.equals(values(check))) throw new IOException("Could not verify transferred "+table+" record");
+            try (Cursor check=target.query(table+"_live",null,where,args,null,null,null)) {
+              if (!check.moveToFirst() || !samePayload(row,check,isStation)) throw new IOException("Could not verify transferred "+table+" record");
             }
           }
         }

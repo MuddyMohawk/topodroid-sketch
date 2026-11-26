@@ -26,10 +26,15 @@ public final class ProjectConfig {
     } catch (NumberFormatException e) { return -1; }
   }
 
-  static String rekey(String key, long oldId, long newId) {
-    if (owner(key) != oldId) return key;
-    int start = start(key);
-    int end = key.startsWith(SECTION) ? key.indexOf(':', start) : key.length();
-    return key.substring(0, start) + newId + key.substring(end);
+  public static String localKey(String key) {
+    if (owner(key)<=0 || key.startsWith(SECTION)) throw new IllegalArgumentException("Not a local setting: "+key);
+    if (key.startsWith(TOOLSET_SELECTION)) return "sketch_profile_survey";
+    return key.substring(0,key.lastIndexOf(':'));
+  }
+
+  public static Long sectionPlot(String key) {
+    if (!key.startsWith(SECTION)) return null;
+    try { return Long.valueOf(key.substring(key.lastIndexOf(':')+1)); }
+    catch (NumberFormatException invalid) { throw new StoreException("Invalid section setting: "+key); }
   }
 }

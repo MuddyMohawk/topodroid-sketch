@@ -36,8 +36,8 @@ import java.util.List;
 // @SuppressWarnings("SyntaxError")
 public class DataHelper extends DataSetObservable implements java.io.Closeable
 {
-  private static final String SURVEY_TABLE = "survey";
-  private static final String SHOT_TABLE   = "shot";
+  private static final String SURVEY_TABLE = "survey_live";
+  private static final String SHOT_TABLE   = "shot_live";
 
   private final static String WHERE_NAME        = "name=?";
 
@@ -52,8 +52,21 @@ public class DataHelper extends DataSetObservable implements java.io.Closeable
   //     "extend", "flag", "leg", "comment", "type", "millis", "color", "stretch", "address"              // 9 .. 17
   //   };
 
+  private final long surveyId;
+
   public DataHelper(java.io.File project) {
     myDB = com.topodroid.store.ProjectStore.openReader(project);
+    java.io.File folder = project.getParentFile();
+    java.io.File catalogFile = new java.io.File(folder.getParentFile(),"catalog.sqlite");
+    try (SQLiteDatabase catalog = SQLiteDatabase.openDatabase(catalogFile.getPath(),null,SQLiteDatabase.OPEN_READONLY);
+         Cursor identity = myDB.rawQuery("SELECT hex(value) FROM meta WHERE key='project_uuid'",null)) {
+      if (!identity.moveToFirst()) throw new IllegalStateException("Missing project identity");
+      try (Cursor row = catalog.rawQuery("SELECT sid FROM project WHERE folder=? AND hex(uuid)=?",
+          new String[]{folder.getName(),identity.getString(0)})) {
+        if (!row.moveToFirst()) throw new IllegalStateException("Project is not registered: "+folder.getName());
+        surveyId = row.getLong(0);
+      }
+    } catch (RuntimeException e) { myDB.close(); throw e; }
   }
 
   @Override public void close() { myDB.close(); }
@@ -140,7 +153,7 @@ public class DataHelper extends DataSetObservable implements java.io.Closeable
                                null, null, null );
     if (cursor.moveToFirst()) {
       info = new SurveyInfo();
-      info.id      = com.topodroid.store.SurveySchema.routingId(myDB);
+      info.id      = surveyId;
       info.name    = cursor.getString( 1 );
       info.date    = cursor.getString( 2 );
       info.team    = cursor.getString( 3 );
@@ -159,7 +172,7 @@ public class DataHelper extends DataSetObservable implements java.io.Closeable
     // TDLog.v("DB get fixed stations" );
     if ( myDB == null ) return null;
     List<SurveyFixed> ret = new ArrayList<>();
-    Cursor cursor = myDB.query( "fixed", // FIXED_TABLE,
+    Cursor cursor = myDB.query( "fixed_live", // FIXED_TABLE,
                                new String[] { "station", "longitude", "latitude", "altitude", "altimetric", "cs_name", "cs_longitude", "cs_latitude", "cs_altitude", "convergence", "m_to_units", "m_to_vunits" }, // columns
                                "status=?", new String[]{"0"},
                                null, null, null );

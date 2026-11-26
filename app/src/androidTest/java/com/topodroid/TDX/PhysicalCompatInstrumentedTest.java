@@ -8,6 +8,11 @@ import static org.junit.Assert.fail;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
+import android.app.Activity;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.text.TextUtils;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -74,7 +79,25 @@ public class PhysicalCompatInstrumentedTest
   @After
   public void tearDown()
   {
-    if ( mSupport != null ) mSupport.finish();
+    if (mSupport == null) return;
+    mSupport.finish();
+    // The external ZIP intent can open a second Sketch MainWindow outside ActivityScenario.
+    // Finish that activity before the fixture restores the tablet's exit-on-destroy setting.
+    List<Activity> remaining = new java.util.ArrayList<>();
+    mInstrumentation.runOnMainSync(() -> {
+      for (Stage stage : new Stage[]{Stage.RESUMED,Stage.PAUSED,Stage.STARTED,Stage.STOPPED,Stage.CREATED}) {
+        for (Activity activity : ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stage)) {
+          if (activity instanceof MainWindow) remaining.add(activity);
+        }
+      }
+      for (Activity activity : remaining) activity.finish();
+    });
+    long deadline = SystemClock.uptimeMillis()+UI_TIMEOUT_MS;
+    while (!remaining.isEmpty() && SystemClock.uptimeMillis()<deadline) {
+      mInstrumentation.runOnMainSync(() -> remaining.removeIf(Activity::isDestroyed));
+      if (!remaining.isEmpty()) SystemClock.sleep(50);
+    }
+    assertTrue("Imported Sketch main window survived test cleanup",remaining.isEmpty());
   }
 
   @Test
@@ -138,7 +161,10 @@ public class PhysicalCompatInstrumentedTest
     ensureZipExportDialog( mVanillaPackage );
     setCheckboxChecked( mVanillaPackage, "export_share", false );
     setCheckboxChecked( mVanillaPackage, "zip_overwrite", true );
-    clickRequired( By.res( mVanillaPackage, "button_ok" ), "vanilla export OK" );
+    BySelector options = By.res(mVanillaPackage,"zip_overwrite");
+    clickActiveControl(mVanillaPackage,"button_ok");
+    assertTrue("Vanilla ZIP dialog stayed open after Save",
+        mDevice.wait(androidx.test.uiautomator.Until.gone(options),UI_TIMEOUT_MS));
 
     // Vanilla can use a different working directory. Locate only this run's
     // uniquely named export; never assume or clean a user's field-data path.
@@ -318,10 +344,24 @@ public class PhysicalCompatInstrumentedTest
   {
     long deadline = SystemClock.uptimeMillis() + timeoutMs;
     waitForPackage(packageName,Math.min(10000,timeoutMs));
+    boolean refreshed = false;
     while ( SystemClock.uptimeMillis() < deadline ) {
       dismissKnownPrompts(packageName,1);
       UiObject2 row = findSurveyRow( packageName, surveyName, 500 );
       if ( row != null ) return row;
+      // Vanilla 6.4.77 builds the main list before consuming a ZIP intent. A normal
+      // return to the activity refreshes that list without resubmitting the archive.
+      if (!refreshed && packageName.equals(mVanillaPackage) && mDevice.hasObject(By.res(packageName,"td_list"))) {
+        refreshed = true;
+        mDevice.pressHome();
+        mDevice.waitForIdle();
+        Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        main.setClassName(packageName,MAIN_WINDOW_CLASS);
+        main.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        mInstrumentation.getTargetContext().startActivity(main);
+        waitForPackage(packageName,10000);
+        continue;
+      }
       UiObject2 list=mDevice.findObject(By.pkg(packageName).scrollable(true));
       if(list!=null)list.scroll(androidx.test.uiautomator.Direction.DOWN,0.7f);
       SystemClock.sleep(100);
@@ -341,18 +381,56 @@ public class PhysicalCompatInstrumentedTest
 
   private void openSurveyWindowFromMainListLongPress( String packageName, String surveyName )
   {
-    UiObject2 row=waitForSurveyOnMainList(packageName,surveyName,10000);
-    row.longClick();
-    assertNotNull("Survey window did not open within 10 seconds",waitForOptional(By.res(packageName,"survey_team"),10000));
+    waitForSurveyOnMainList(packageName,surveyName,10000);
+    mDevice.waitForIdle();
+    // Perform the gesture on the named item. A coordinate can land on a different
+    // survey if the platform ListView is still scrolling when the long press begins.
+    actOnChoice(packageName,surveyName,packageName+":id/row_text",AccessibilityNodeInfo.ACTION_LONG_CLICK);
+    AccessibilityNodeInfo name = VisualTestSupport.waitForActiveNode(packageName,packageName+":id/survey_name");
+    assertNotNull("Vanilla survey header did not open",name);
+    try { assertEquals("Refusing to export a different survey",surveyName,name.getText().toString()); }
+    finally { name.recycle(); }
+  }
+
+  private void clickActiveControl(String packageName,String resource)
+  {
+    AccessibilityNodeInfo node = VisualTestSupport.waitForActiveNode(packageName,packageName+":id/"+resource);
+    assertNotNull("Missing control in active Vanilla window: "+resource,node);
+    try {
+      assertTrue("Could not click "+resource,node.performAction(AccessibilityNodeInfo.ACTION_CLICK));
+    } finally { node.recycle(); }
   }
 
   private void openMenuAndClickText( String packageName, String text )
   {
-    clickRequired( By.res( packageName, "handle" ), "menu handle" );
-    UiObject2 item=waitForOptional(By.text(java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(text),java.util.regex.Pattern.CASE_INSENSITIVE)),UI_TIMEOUT_MS);
-    assertNotNull( "Timed out waiting for " + text, item );
-    item.click();
-    waitForIdle();
+    clickActiveControl(packageName,"handle");
+    actOnChoice(packageName,text,null,AccessibilityNodeInfo.ACTION_CLICK);
+  }
+
+  private void actOnChoice(String packageName,String label,String resource,int action)
+  {
+    long deadline = SystemClock.uptimeMillis()+UI_TIMEOUT_MS;
+    while (SystemClock.uptimeMillis()<deadline) {
+      AccessibilityNodeInfo root = mInstrumentation.getUiAutomation().getRootInActiveWindow();
+      if (root!=null) {
+        try {
+          if (TextUtils.equals(root.getPackageName(),packageName)) {
+            boolean clicked = false;
+            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText(label)) {
+              try {
+                if (!clicked && node.isVisibleToUser() && label.equalsIgnoreCase(String.valueOf(node.getText()))
+                    && (resource==null || resource.equals(node.getViewIdResourceName()))) {
+                  clicked = node.performAction(action);
+                }
+              } finally { node.recycle(); }
+            }
+            if (clicked) return;
+          }
+        } finally { root.recycle(); }
+      }
+      SystemClock.sleep(100);
+    }
+    fail("Could not select "+label+" in the active Vanilla window");
   }
 
   private void ensureZipExportDialog( String packageName )
@@ -362,7 +440,9 @@ public class PhysicalCompatInstrumentedTest
     zipOptions=mDevice.findObject(By.res(packageName,"zip_overwrite"));
     if ( zipOptions != null ) return;
 
-    VisualTestSupport.chooseSpinnerValue(mDevice,packageName,"spin","ZIP");
+    // The installed Vanilla app uses a platform Spinner. Its popup can be a dropdown or a dialog.
+    clickActiveControl(packageName,"spin");
+    actOnChoice(packageName,"ZIP",null,AccessibilityNodeInfo.ACTION_CLICK);
     assertNotNull( "ZIP export options did not become visible",
       waitForOptional( By.res( packageName, "zip_overwrite" ), UI_TIMEOUT_MS ) );
   }

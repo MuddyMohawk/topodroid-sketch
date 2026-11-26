@@ -5,6 +5,8 @@ import io.requery.android.database.sqlite.SQLiteDatabase;
 
 public interface Tx {
   long insert(String table, ContentValues values);
+  /** Preserve an archive or reserved local number. The gateway still creates the permanent identity. */
+  long insertWithId(String table,long id,ContentValues values);
   /** Publish a file-backed asset using the identity already allocated for its immutable file. */
   long insertAsset(java.util.UUID identity, ContentValues values);
   void update(String table, long id, ContentValues values);

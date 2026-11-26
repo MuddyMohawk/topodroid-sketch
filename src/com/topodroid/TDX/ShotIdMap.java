@@ -18,7 +18,7 @@ final class ShotIdMap {
 
   static ShotIdMap forArchive(SQLiteDatabase db) throws IOException {
     ShotIdMap result = new ShotIdMap();
-    try (Cursor rows = db.rawQuery("SELECT id FROM shot ORDER BY " + ShotOrder.ASC, null)) {
+    try (Cursor rows = db.rawQuery("SELECT id FROM shot_live ORDER BY " + ShotOrder.ASC, null)) {
       long position = 0;
       while (rows.moveToNext()) {
         long id = rows.getLong(0);

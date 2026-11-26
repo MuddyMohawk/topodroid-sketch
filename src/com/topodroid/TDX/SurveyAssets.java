@@ -52,7 +52,8 @@ public final class SurveyAssets {
       this.optional = optional;
     }
     long current(Tx tx) {
-      try (Cursor c = tx.db().rawQuery("SELECT "+column+" FROM "+table+" WHERE id=?",new String[]{Long.toString(id)})) {
+      String owner = table.equals("sketch_item") ? table : table+"_live";
+      try (Cursor c = tx.db().rawQuery("SELECT "+column+" FROM "+owner+" WHERE id=?",new String[]{Long.toString(id)})) {
         if (!c.moveToFirst()) throw new StoreException("Media owner disappeared: " + name);
         return c.getLong(0);
       }
@@ -75,7 +76,7 @@ public final class SurveyAssets {
     List<Link> links = new ArrayList<>();
     // Some cameras saved section images under the plot name even when a photo row also exists.
     try (Cursor c = db.rawQuery("SELECT f.id,f.asset_id,f.format,p.name,p.section_jpg_asset_id,p.section_png_asset_id"
-        + " FROM photo f LEFT JOIN plot_live p ON p.id=f.plot_id AND f.reftype=? ORDER BY f.id",
+        + " FROM photo_live f LEFT JOIN plot_live p ON p.id=f.plot_id AND f.reftype=? ORDER BY f.id",
         new String[]{Integer.toString(MediaInfo.TYPE_XSECTION)})) {
       while (c.moveToNext()) {
         boolean png = c.getInt(2) == PhotoInfo.FORMAT_PNG;
@@ -91,7 +92,7 @@ public final class SurveyAssets {
         links.add(new Link("photo","asset_id",c.getLong(0),c.getLong(1),name,AssetStore.PHOTO,false));
       }
     }
-    try (Cursor c = db.rawQuery("SELECT id,asset_id,reftype FROM audio ORDER BY id",null)) {
+    try (Cursor c = db.rawQuery("SELECT id,asset_id,reftype FROM audio_live ORDER BY id",null)) {
       while (c.moveToNext()) links.add(new Link("audio","asset_id",c.getLong(0),c.getLong(1),
           MediaInfo.getMediaName(c.getLong(0),c.getInt(2)) + ".wav",AssetStore.AUDIO,false));
     }
@@ -101,8 +102,8 @@ public final class SurveyAssets {
         links.add(new Link("plot","section_png_asset_id",c.getLong(0),c.getLong(4),c.getString(2)+".png",AssetStore.PHOTO,true));
       }
     }
-    try (Cursor c = db.rawQuery("SELECT id,scrap,codec,data,link_asset_id FROM sketch_item WHERE kind=80"
-        + (includeDeletedItems ? "" : " AND deleted=0")
+    try (Cursor c = db.rawQuery("SELECT id,scrap,codec,data,link_asset_id FROM "
+        + (includeDeletedItems ? "sketch_item" : "sketch_item_live") + " WHERE kind=80"
         + " AND (symbol='reference' OR symbol LIKE '%:reference') ORDER BY id",null)) {
       while (c.moveToNext()) {
         String name = new TdrCodec.Item(c.getInt(2),c.getInt(1),c.getBlob(3)).referenceName();
@@ -229,7 +230,7 @@ public final class SurveyAssets {
 
   static String mediaPath(long sid, String table, String column, long id) {
     try (ProjectRegistry.Connection p = project(sid);
-         Cursor c = p.database.rawQuery("SELECT " + column + " FROM " + table + " WHERE id=?",
+         Cursor c = p.database.rawQuery("SELECT " + column + " FROM " + table + "_live WHERE id=?",
              new String[]{Long.toString(id)})) {
       if (c.moveToFirst() && !c.isNull(0)) {
         File file = new AssetStore(p.store).file(c.getLong(0));
@@ -260,13 +261,13 @@ public final class SurveyAssets {
         boolean station = type == MediaInfo.TYPE_STATION && format == PhotoInfo.FORMAT_JPEG;
         long row = -1;
         if (station) {
-          try (Cursor current = tx.db().rawQuery("SELECT f.id FROM stations s JOIN photo f ON f.id=s.photoId"
+          try (Cursor current = tx.db().rawQuery("SELECT f.id FROM stations_live s JOIN photo_live f ON f.id=s.photoId"
               + " WHERE s.name=? AND f.reftype=?",new String[]{title,Integer.toString(type)})) {
             if (current.moveToFirst()) row = current.getLong(0);
           }
         }
         if (row >= 0) {
-          ContentValues replacement = data.makePhotoContentValues(row,item,com.topodroid.util.TDStatus.NORMAL,
+          ContentValues replacement = data.makePhotoContentValues(-1,item,com.topodroid.util.TDStatus.NORMAL,
               "",date,comment,camera,code,type,format);
           DataHelper.rowUpdate(tx,"photo",row,replacement);
         } else {
@@ -292,7 +293,7 @@ public final class SurveyAssets {
     try (ProjectRegistry.Connection p = project(sid)) {
       p.store.write(tx -> {
         long row = -1;
-        try (Cursor c = tx.db().rawQuery("SELECT f.id FROM photo f JOIN plot_live p ON p.id=f.plot_id"
+        try (Cursor c = tx.db().rawQuery("SELECT f.id FROM photo_live f JOIN plot_live p ON p.id=f.plot_id"
             + " WHERE p.id=? AND f.reftype=? AND f.format=? AND f.asset_id IS p.section_jpg_asset_id ORDER BY f.id LIMIT 1",
             new String[]{Long.toString(plotId),Integer.toString(MediaInfo.TYPE_XSECTION),Integer.toString(PhotoInfo.FORMAT_JPEG)})) {
           if (c.moveToFirst()) row = c.getLong(0);
@@ -344,14 +345,14 @@ public final class SurveyAssets {
   }
 
   static String note(SQLiteDatabase db) {
-    try (Cursor c = db.rawQuery("SELECT note FROM survey",null)) { return c.moveToFirst() ? c.getString(0) : null; }
+    try (Cursor c = db.rawQuery("SELECT note FROM survey_live",null)) { return c.moveToFirst() ? c.getString(0) : null; }
   }
 
   static Map<String,File> archiveEntries(ProjectStore project) throws IOException {
     Map<String,File> files = new LinkedHashMap<>();
     AssetStore assets = new AssetStore(project);
     for (Link link : links(project.db(),null,false)) if (link.asset > 0) add(files,assets,link.name,link.asset);
-    try (Cursor c = project.db().rawQuery("SELECT id,legacy_name FROM asset WHERE kind=? AND deleted=0 ORDER BY id",
+    try (Cursor c = project.db().rawQuery("SELECT id,legacy_name FROM asset_live WHERE kind=? ORDER BY id",
         new String[]{Integer.toString(AssetStore.OTHER)})) {
       while (c.moveToNext()) add(files,assets,c.getString(1),c.getLong(0));
     }

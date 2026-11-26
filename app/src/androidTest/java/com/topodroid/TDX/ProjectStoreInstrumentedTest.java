@@ -40,7 +40,7 @@ public class ProjectStoreInstrumentedTest {
       assertEquals("qa", scalar(db, "SELECT value FROM meta WHERE key='created_by'"));
       db.beginTransaction();
       try {
-        db.execSQL("INSERT INTO survey (id,name) VALUES (1,'Kitchen')");
+        FixtureRows.insert(store,"survey","id,name",1,"Kitchen");
         assertEquals("wal", scalar(db, "PRAGMA journal_mode"));
         assertEquals("2", scalar(db, "PRAGMA synchronous"));
         assertEquals("1", scalar(db, "PRAGMA foreign_keys"));
@@ -80,7 +80,7 @@ public class ProjectStoreInstrumentedTest {
       });
       db.beginTransaction();
       try {
-        db.execSQL("INSERT INTO survey (id,name) VALUES (1,'pending')");
+        FixtureRows.insert(store,"survey","id,name",1,"pending");
         Future<String> held = other.submit(() -> scalar(db,"SELECT coalesce(hold_reader(),0)"));
         assertTrue(readerActive.await(5,TimeUnit.SECONDS));
         Future<String> read = other.submit(() -> scalar(db,

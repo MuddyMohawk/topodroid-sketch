@@ -9,6 +9,8 @@
 
 - From project schema v9, photos, audio and sensor readings store their owner separately from the v60 media role. Preserve the drawing and cross-section roles even when both refer to one plot. Audio ZIP filenames carry the role suffix. A station photo can have item number zero and still be linked by the station’s photo ID.
 
+- From project schema v11, read survey rows through their `_live` views for interchange. Native ZIPs omit permanent deletion records and row version metadata. Reimport assigns fresh row identities. Recoverable items marked with a survey status still round-trip.
+
 - From project schema v5, native ZIPs number shots from 1 in survey-list order. Shot attachments, original measurements, scan heads, multi-leg section definitions and fitted bedding sources use the corresponding archive numbers. Raw CSV retains the project shot IDs.
 
 - Native Sketch ZIPs carry sketch ordering in optional `sketch_order.json`, keyed by plan plot names and including recoverable deleted pairs. From project schema v8, plot order is stored in `plot.ord`. Permanent removals retain drawing history in the project and are omitted from ZIP plot records. Import resolves the listed names to local IDs and falls back to plot ID order when the sidecar is missing or invalid. A future Vanilla conversion may omit this presentation metadata.

@@ -27,10 +27,10 @@ public class ProjectRegistryInstrumentedTest {
     }
     assertTrue(new File(root,"Second").mkdir());
     try (ProjectStore store = ProjectStore.create(ProjectRegistry.file(root,"Second"),"qa",null)) {
-      store.db().execSQL("INSERT INTO meta(key,value) VALUES ('routing_sid',1)");
-      store.db().execSQL("INSERT INTO survey (id,name) VALUES (1,'Second')");
-      store.db().execSQL("INSERT INTO shot (id,fStation,tStation,millis,status,distance,bearing,clino,ord) VALUES (13,'A','B',NULL,0,4,90,0,'A'),(14,'B','',42,0,1,12,3,'B')");
-      store.db().execSQL("INSERT INTO configs VALUES ('section_refs:1:37','choice')");
+      FixtureRows.insert(store,"survey","id,name",1,"Second");
+      FixtureRows.insert(store,"shot","id,fStation,tStation,millis,status,distance,bearing,clino,ord",13,"A","B",null,0,4,90,0,"A");
+      FixtureRows.insert(store,"shot","id,fStation,tStation,millis,status,distance,bearing,clino,ord",14,"B","",42,0,1,12,3,"B");
+      FixtureRows.insert(store,"plot","id,name,type,status,ord,section_refs",37,"xx0",5,0,"A","choice");
     }
     long renamedHandle;
     assertTrue(SQLiteDatabase.deleteDatabase(new File(root,"catalog.sqlite")));
@@ -38,14 +38,13 @@ public class ProjectRegistryInstrumentedTest {
       assertEquals(Arrays.asList("First","Second"),registry.names());
       long sid = registry.id("Second");
       assertTrue(sid > 1);
-      try (Cursor c = registry.db(sid).rawQuery("SELECT survey.id,shot.id,key FROM survey,configs,shot ORDER BY shot.id",null)) {
+      try (Cursor c = registry.db(sid).rawQuery("SELECT s.id,m.id,p.section_refs FROM survey_live s,plot_live p,shot_live m ORDER BY m.id",null)) {
         assertTrue(c.moveToFirst());
         assertEquals(1,c.getLong(0));
         assertEquals(13,c.getLong(1));
-        assertEquals("section_refs:"+sid+":37",c.getString(2));
+        assertEquals("choice",c.getString(2));
       }
       try (Cursor c = registry.catalog().rawQuery("SELECT key FROM config",null)) { assertFalse(c.moveToFirst()); }
-      assertEquals(sid,com.topodroid.store.SurveySchema.routingId(registry.db(sid)));
       try (com.topodroid.c3db.DataHelper viewer = new com.topodroid.c3db.DataHelper(ProjectRegistry.file(root,"Second"))) {
         long handle = viewer.getSurveyInfo("Second").id;
         assertEquals(sid,handle);
@@ -59,8 +58,7 @@ public class ProjectRegistryInstrumentedTest {
     try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
       long sid=registry.id("Renamed");
       assertEquals(renamedHandle,sid);
-      assertEquals(sid,com.topodroid.store.SurveySchema.routingId(registry.db(sid)));
-      try (Cursor row = registry.db(sid).rawQuery("SELECT value FROM configs WHERE key=?",new String[]{"section_refs:"+sid+":37"})) {
+      try (Cursor row = registry.db(sid).rawQuery("SELECT section_refs FROM plot_live WHERE id=37",null)) {
         assertTrue(row.moveToFirst());
         assertEquals("choice",row.getString(0));
       }
@@ -80,7 +78,9 @@ public class ProjectRegistryInstrumentedTest {
     File root=new File(QaFixtureRule.root(),"projects");
     try (ProjectRegistry registry=new ProjectRegistry(root,"qa")) {
       long sid=registry.beginNew("Kitchen",0);
-      registry.db(sid).execSQL("INSERT INTO shot (id,distance,bearing,clino,ord) VALUES (9,1,0,0,'A')");
+      try (ProjectRegistry.Connection pending = registry.borrow(sid)) {
+        FixtureRows.insert(pending.store,"shot","id,distance,bearing,clino,ord",9,1,0,0,"A");
+      }
       assertFalse(ProjectRegistry.file(root,"Kitchen").exists());
       assertEquals(-1,registry.id("Kitchen"));
       assertTrue(registry.names().isEmpty());
@@ -102,7 +102,7 @@ public class ProjectRegistryInstrumentedTest {
       try (ProjectRegistry.Connection held=registry.borrow(first)) {
         held.database.beginTransaction();
         try {
-          held.database.execSQL("INSERT INTO shot (id,distance,bearing,clino,ord) VALUES (1,1,0,0,'A')");
+          FixtureRows.insert(held.store,"shot","id,distance,bearing,clino,ord",1,1,0,0,"A");
           registry.checkpoint();
           for (int i=0;i<4;++i) {
             long sid=registry.create("Project"+i,0);

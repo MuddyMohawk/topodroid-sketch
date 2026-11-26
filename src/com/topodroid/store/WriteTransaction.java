@@ -70,18 +70,25 @@ final class WriteTransaction implements Tx {
   }
 
   @Override public long insert(String table, ContentValues supplied) {
-    return insert(table, supplied, Uuids.random());
+    return insert(table, supplied, Uuids.random(),null);
   }
 
   @Override public long insertAsset(java.util.UUID identity, ContentValues supplied) {
-    return insert("asset", supplied, Uuids.toBytes(identity));
+    return insert("asset", supplied, Uuids.toBytes(identity),null);
   }
 
-  private long insert(String table, ContentValues supplied, byte[] identity) {
+  @Override public long insertWithId(String table,long id,ContentValues supplied) {
+    db();
+    if (!SyncTables.isSurveyTable(table) || id<0) throw failed(new StoreException("Invalid explicit local ID for "+table));
+    return insert(table,supplied,Uuids.random(),id);
+  }
+
+  private long insert(String table, ContentValues supplied, byte[] identity,Long id) {
     db();
     try {
       ContentValues values = columns(table, supplied);
       stamp(values);
+      if (id!=null) values.put("id",id);
       values.put("uuid", identity);
       values.putNull("vv");
       values.put("deleted", 0);

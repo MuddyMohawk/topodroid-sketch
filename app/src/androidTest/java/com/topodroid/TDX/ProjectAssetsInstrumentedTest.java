@@ -265,10 +265,10 @@ public class ProjectAssetsInstrumentedTest {
     SurveyAssets.saveAudio(sid,12,1,MediaInfo.TYPE_XSECTION,audio);
     SurveyAssets.saveAudio(sid,13,1,MediaInfo.TYPE_SHOT,audio);
     try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
-      p.database.execSQL("UPDATE audio SET shot_id=NULL WHERE id=13");
-      p.database.execSQL("UPDATE photo SET status=1,plot_id=NULL WHERE id=2");
+      FixtureRows.update(p.store,"audio",FixtureRows.values("shot_id",(Object)null),13);
+      FixtureRows.update(p.store,"photo",FixtureRows.values("status,plot_id",1,null),2);
       // Plot zero is legal. Accidentally encoding a missing plot as zero would reconnect the PNG.
-      p.database.execSQL("INSERT INTO plot(id,name,type,status,ord) VALUES(0,'zero',1,0,'A')");
+      FixtureRows.insert(p.store,"plot","id,name,type,status,ord",0,"zero",1,0,"A");
     }
     File zipFile = new File(QaFixtureRule.root(),"roles.zip");
     assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(zipFile)));
@@ -333,7 +333,7 @@ public class ProjectAssetsInstrumentedTest {
     long sid = fixtures.importAsset("Kitchen");
     DataHelper data = TopoDroidApp.mData;
     try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
-      p.database.execSQL("CREATE TRIGGER protect_photo BEFORE DELETE ON photo BEGIN SELECT RAISE(ABORT,'last statement failed'); END");
+      p.database.execSQL("CREATE TRIGGER protect_photo BEFORE UPDATE OF deleted ON photo WHEN NEW.deleted=1 BEGIN SELECT RAISE(ABORT,'last statement failed'); END");
       for (boolean station : new boolean[]{true,false}) {
         try {
           if (station) data.deleteStation(sid,"B"); else data.deletePhotoRecord(sid,3);

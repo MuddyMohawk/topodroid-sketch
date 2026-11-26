@@ -9,10 +9,10 @@ public final class SurveySchema {
   private SurveySchema() { }
 
   public static void updateHeader(Tx tx, ContentValues values) {
-    if (tx.db().update("survey",values,"id=1",null) != 1) throw new StoreException("Missing survey header");
+    tx.update("survey",1,values);
   }
 
-  /** Retire after child surveyId columns, scoped setting keys and the standalone 3D reader no longer need it. */
+  /** Only historical conversions read this handle. Schema 11 removes it after moving scoped settings. */
   public static long routingId(SQLiteDatabase db) {
     try (Cursor row = db.rawQuery("SELECT value FROM meta WHERE key='routing_sid' AND typeof(value)='integer'", null)) {
       if (!row.moveToFirst() || row.getLong(0) <= 0) throw new StoreException("Missing project routing ID");

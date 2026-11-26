@@ -10,7 +10,16 @@ final class SyncTables {
   private static final Pattern IDENTIFIER = Pattern.compile("[a-zA-Z_][a-zA-Z_0-9]*");
   private final Set<String> names = new HashSet<>();
 
-  SyncTables() { register("sketch_item"); register("asset"); }
+  static final java.util.List<String> SURVEY = java.util.Collections.unmodifiableList(java.util.Arrays.asList(
+      "survey","shot","shot_original","plot","fixed","photo","audio","sensor","stations"));
+
+  static boolean isSurveyTable(String name) { return SURVEY.contains(name); }
+
+  SyncTables() {
+    names.addAll(SURVEY);
+    register("sketch_item");
+    register("asset");
+  }
 
   static String identifier(String value) {
     if (value == null || !IDENTIFIER.matcher(value).matches()) throw new IllegalArgumentException("Invalid SQL identifier");

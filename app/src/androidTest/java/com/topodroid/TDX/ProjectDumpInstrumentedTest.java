@@ -39,6 +39,7 @@ public class ProjectDumpInstrumentedTest {
     File file = com.topodroid.store.ProjectRegistry.file(com.topodroid.store.ProjectRegistry.workFolder(),"Header");
     assertEquals(sid,data.getSurveyId("Header"));
     try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      assertEquals("1",textValue(db,"SELECT lamport FROM survey_live"));
       db.execSQL("CREATE TRIGGER reject_import AFTER UPDATE OF init_station ON survey BEGIN SELECT RAISE(ABORT,'forced'); END");
       try {
         data.updateImportedSurveyInfo(sid,"2026.01.02","edited",2.0,"B","second");
@@ -112,6 +113,164 @@ public class ProjectDumpInstrumentedTest {
     assertEquals(Collections.singletonList(RECOVERY_NOTICE),
         TopoDroidApp.mData.takeConversionProblems());
     assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+  }
+
+  @Test public void versionTenProjectKeepsDrawingAndAttachmentIdentitiesThroughRegistryMigration() throws Exception {
+    File dir = new File(fixtures.switchFolder("pre-migration"),"Kitchen");
+    assertTrue(new File(dir,"assets").mkdirs());
+    File file = new File(dir,ProjectStore.FILE_NAME);
+    try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v10.sqlite");
+         FileOutputStream out = new FileOutputStream(file)) { ProjectDumpFixtures.copy(in,out); }
+    try (ZipInputStream in = new ZipInputStream(ProjectDumpFixtures.asset("fixtures/schema/kitchen-v10-assets.zip"))) {
+      ZipEntry entry;
+      while ((entry=in.getNextEntry())!=null) {
+        File asset = new File(dir,entry.getName());
+        assertEquals(new File(dir,"assets").getCanonicalFile(),asset.getCanonicalFile().getParentFile());
+        try (FileOutputStream out = new FileOutputStream(asset)) { ProjectDumpFixtures.copy(in,out); }
+      }
+    }
+    String[] checks = {
+        "SELECT hex(value) FROM meta WHERE key='project_uuid'",
+        "SELECT group_concat(identity) FROM (SELECT id||':'||hex(uuid)||':'||plot_id AS identity FROM sketch_item ORDER BY id)",
+        "SELECT group_concat(identity) FROM (SELECT id||':'||hex(uuid)||':'||hex(sha256) AS identity FROM asset ORDER BY id)",
+        "SELECT section_jpg_asset_id||':'||section_png_asset_id FROM plot WHERE name='xx0'"};
+    String[] original = new String[checks.length];
+    long clock,sequence;
+    try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      assertEquals(10,old.getVersion());
+      old.execSQL("INSERT INTO plot(id,name,type,status,ord,deleted) VALUES(200,'retired',5,0,'V00000',1)");
+      old.execSQL("INSERT INTO sketch_item(uuid,lamport,writer,local_seq,deleted,plot_id,scrap,kind,ord,codec,data)"
+          +" SELECT randomblob(16),lamport,writer,local_seq,1,200,scrap,kind,ord,codec,data FROM sketch_item LIMIT 1");
+      for (int i=0;i<checks.length;i++) original[i] = textValue(old,checks[i]);
+      assertEquals("5:6",original[3]);
+      clock = Long.parseLong(textValue(old,"SELECT value FROM meta WHERE key='lamport'"));
+      sequence = Long.parseLong(textValue(old,"SELECT value FROM meta WHERE key='local_seq'"));
+      for (String key : new String[]{"backup.head","backup.branch","backup.identity"}) {
+        old.execSQL("INSERT INTO configs VALUES(?,?)",new Object[]{key+":1",UUID.randomUUID().toString()});
+      }
+      old.execSQL("INSERT INTO configs VALUES('sketch_recent:1','mainp'),('l_phase11_probe','1')");
+      old.execSQL("UPDATE sqlite_sequence SET seq=200 WHERE name='photo'");
+    }
+    fixtures.open();
+    long sid = fixtures.activate("Kitchen");
+    assertEquals(golden("Kitchen"),dumpTwice(sid));
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
+      SQLiteDatabase db = project.database;
+      for (int i=0;i<checks.length;i++) assertEquals(original[i],textValue(db,checks[i]));
+      assertEquals("mainp",TopoDroidApp.mData.getValue("sketch_recent:"+sid));
+      assertEquals("1",TopoDroidApp.mData.getValue("l_phase11_probe"));
+      assertEquals("0",textValue(db,"SELECT count(*) FROM meta WHERE key GLOB 'pending_catalog:*'"));
+      assertEquals("0",textValue(db,"SELECT count(*) FROM local_state WHERE key GLOB 'backup.*'"));
+      assertEquals("0",textValue(db,"SELECT count(*) FROM sqlite_master WHERE name='configs'"));
+      assertEquals("0",textValue(db,"SELECT count(*) FROM meta WHERE key='routing_sid'"));
+      assertEquals("200",textValue(db,"SELECT seq FROM sqlite_sequence WHERE name='photo'"));
+      assertEquals("1",textValue(db,"SELECT count(*) FROM plot p JOIN sketch_item i ON p.id=i.plot_id WHERE p.id=200 AND p.deleted=1 AND i.deleted=1"));
+      assertNull(TopoDroidApp.mData.getPlotInfo(sid,200));
+      File exported = new File(QaFixtureRule.root(),"migrated.zip");
+      assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(exported)));
+      try (java.util.zip.ZipFile archive = new java.util.zip.ZipFile(exported);
+           BufferedReader sql = new BufferedReader(new InputStreamReader(archive.getInputStream(archive.getEntry("survey.sql")),StandardCharsets.UTF_8))) {
+        assertNull(archive.getEntry("Kitchen-retired.tdr"));
+        for (String line; (line=sql.readLine())!=null;) assertFalse(line.contains("\"retired\""));
+      }
+      assertEquals(clock+1,Long.parseLong(textValue(db,"SELECT value FROM meta WHERE key='lamport'")));
+      assertEquals(sequence+1,Long.parseLong(textValue(db,"SELECT value FROM meta WHERE key='local_seq'")));
+      Set<String> identities = new HashSet<>();
+      for (String table : new String[]{"survey","shot","shot_original","stations","plot","fixed","photo","audio","sensor"}) {
+        try (Cursor rows = db.rawQuery("SELECT hex(uuid),lamport,local_seq,writer=(SELECT value FROM meta WHERE key='self_replica'),"
+            +"vv IS NULL FROM "+table,null)) {
+          assertTrue(table,rows.getCount()>0);
+          while (rows.moveToNext()) {
+            assertEquals(32,rows.getString(0).length());
+            assertTrue(identities.add(rows.getString(0)));
+            assertEquals(clock+1,rows.getLong(1));
+            assertEquals(sequence+1,rows.getLong(2));
+            assertEquals(1,rows.getInt(3));
+            assertEquals(1,rows.getInt(4));
+          }
+        }
+      }
+      com.topodroid.store.AssetStore assets = new com.topodroid.store.AssetStore(project.store);
+      try (Cursor ids = db.rawQuery("SELECT id FROM asset_live",null)) {
+        assertEquals(7,ids.getCount());
+        while (ids.moveToNext()) assertTrue(assets.verify(ids.getLong(0)));
+      }
+      try (Cursor fk = db.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
+    }
+  }
+
+  @Test public void deletingStationDetailsRetainsBothIdentitiesAndStampsThePhotoInTheSameWrite() throws Exception {
+    DataHelper data = TopoDroidApp.mData;
+    long sid = fixtures.importAsset("Kitchen");
+    try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
+      SQLiteDatabase db = p.database;
+      long photo = data.getStation(sid,"B",null).getPhotoId();
+      String old = textValue(db,"SELECT hex(uuid) FROM stations_live WHERE name='B'");
+      long clock = Long.parseLong(textValue(db,"SELECT value FROM meta WHERE key='lamport'"));
+      long seq = Long.parseLong(textValue(db,"SELECT value FROM meta WHERE key='local_seq'"));
+      assertEquals(photo,data.deleteStation(sid,"B"));
+      assertNull(data.getStation(sid,"B",null));
+      assertEquals("1",textValue(db,"SELECT count(*) FROM stations WHERE hex(uuid)='"+old+"' AND deleted=1 AND lamport="+(clock+1)));
+      assertEquals("1",textValue(db,"SELECT count(*) FROM photo WHERE id="+photo+" AND deleted=1 AND lamport="+(clock+1)));
+      assertEquals(seq+2,Long.parseLong(textValue(db,"SELECT value FROM meta WHERE key='local_seq'")));
+      assertTrue(data.insertStation(sid,"B","replacement",0,"B",""));
+      assertNotEquals(old,textValue(db,"SELECT hex(uuid) FROM stations_live WHERE name='B'"));
+      assertEquals("2",textValue(db,"SELECT count(*) FROM stations WHERE name='B'"));
+      File zip = new File(QaFixtureRule.root(),"recreated.zip");
+      assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(zip)));
+      try (java.util.zip.ZipFile archive = new java.util.zip.ZipFile(zip);
+           java.io.BufferedReader sql = new java.io.BufferedReader(new InputStreamReader(archive.getInputStream(archive.getEntry("survey.sql")),StandardCharsets.UTF_8))) {
+        int stationRecords=0, photoRecords=0;
+        for (String line;(line=sql.readLine())!=null;) {
+          if (line.startsWith("INSERT into stations ")) { ++stationRecords; assertTrue(line.contains("replacement")); }
+          if (line.startsWith("INSERT into photos ")) ++photoRecords;
+        }
+        assertEquals(1,stationRecords);
+        assertEquals(2,photoRecords);
+      }
+    }
+  }
+
+  @Test public void aDeletedShotLeavesItsAttachmentUnassignedAcrossZipImport() throws Exception {
+    DataHelper data = TopoDroidApp.mData;
+    long sid = fixtures.importAsset("Kitchen");
+    File zip = new File(QaFixtureRule.root(),"removed-owner.zip");
+    try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
+      for (String table : new String[]{"survey","shot","shot_original","plot","stations","fixed","photo","audio","sensor","sketch_item","asset"}) {
+        assertEquals(table,"1",textValue(p.database,"SELECT min(lamport)=1 AND max(lamport)=1 FROM "+table+"_live"));
+      }
+      long owner = Long.parseLong(textValue(p.database,"SELECT shot_id FROM sensor_live LIMIT 1"));
+      p.store.write(tx -> { tx.remove("shot",owner); return null; });
+      assertNull(data.selectShot(owner,sid));
+      assertEquals(-1,data.selectAllSensors(sid,0).get(0).getItemId());
+      assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(zip)));
+    }
+    fixtures.switchFolder("import");
+    fixtures.open();
+    assertTrue(new Archiver().unArchive(fixtures.app,zip.getPath(),false)>=0);
+    long imported = fixtures.activate("Kitchen");
+    try (com.topodroid.store.ProjectRegistry.Connection p = TopoDroidApp.mData.db(imported)) {
+      assertEquals("1",textValue(p.database,"SELECT count(*) FROM sensor_live WHERE shot_id IS NULL AND reftype=1"));
+      assertEquals("6",textValue(p.database,"SELECT count(*) FROM shot_live"));
+    }
+  }
+
+  @Test public void guardAndLiveViewApplyToEverySurveyTable() throws Exception {
+    long sid = fixtures.importAsset("Kitchen");
+    try (com.topodroid.store.ProjectRegistry.Connection p = TopoDroidApp.mData.db(sid)) {
+      SQLiteDatabase db = p.database;
+      for (String table : new String[]{"shot_original","stations","fixed","photo","audio","sensor","plot","shot","survey"}) {
+        long id = Long.parseLong(textValue(db,"SELECT min(id) FROM "+table+"_live"));
+        String where = " WHERE id="+id;
+        String uuid = textValue(db,"SELECT hex(uuid) FROM "+table+where);
+        assertThrows(android.database.sqlite.SQLiteConstraintException.class,() -> db.execSQL("DELETE FROM "+table+where));
+        assertThrows(android.database.sqlite.SQLiteConstraintException.class,() -> db.execSQL("UPDATE "+table+" SET lamport=lamport+1"+where));
+        p.store.write(tx -> { tx.remove(table,id); return null; });
+        assertEquals("0",textValue(db,"SELECT count(*) FROM "+table+"_live"+where));
+        assertEquals(uuid,textValue(db,"SELECT hex(uuid) FROM "+table+where+" AND deleted=1"));
+      }
+      try (Cursor violations = db.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(violations.moveToFirst()); }
+    }
   }
 
   @Test public void versionNineProjectPreservesStationPhotoAndCoordinatePrecision() throws Exception {
@@ -238,7 +397,7 @@ public class ProjectDumpInstrumentedTest {
       assertEquals(before,after);
       assertEquals("3,1,2,4,5,6",textValue(upgraded.db(),
           "SELECT group_concat(id) FROM (SELECT id FROM plot_live ORDER BY ord,id)"));
-      assertEquals("0",textValue(upgraded.db(),"SELECT count(*) FROM configs WHERE key LIKE 'sketch_order:%'"));
+      assertEquals("0",textValue(upgraded.db(),"SELECT count(*) FROM local_state WHERE key='sketch_order'"));
       try (Cursor fk = upgraded.db().rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
     }
     fixtures.open();
@@ -301,8 +460,8 @@ public class ProjectDumpInstrumentedTest {
         assertFalse(Arrays.equals(projectId,replicaId));
         assertEquals(android.os.Build.MODEL,c.getString(1));
         assertArrayEquals(projectId,c.getBlob(2));
-        assertEquals(0,c.getLong(3));
-        assertEquals(0,c.getLong(4));
+        assertEquals(1,c.getLong(3));
+        assertEquals(1,c.getLong(4));
         assertFalse(c.moveToNext());
       }
     }
@@ -504,6 +663,7 @@ public class ProjectDumpInstrumentedTest {
     File file = SketchManagementService.drawingFile("Kitchen", plot.name);
     try (ProjectStore store = ProjectStore.open(new File(TDPath.getSurveyDir("Kitchen"), "project.sqlite"))) {
       long revision = store.revision();
+      long sequence = Long.parseLong(textValue(store.db(),"SELECT value FROM meta WHERE key='local_seq'"));
       store.db().execSQL("CREATE TEMP TRIGGER reject_receipt BEFORE INSERT ON sketch_import"
           + " BEGIN SELECT RAISE(ABORT,'injected receipt failure'); END");
       try {
@@ -516,7 +676,7 @@ public class ProjectDumpInstrumentedTest {
       try (Cursor c = store.db().rawQuery("SELECT (SELECT count(*) FROM sketch_item),"
           + "(SELECT count(*) FROM sketch_import),(SELECT value FROM meta WHERE key='local_seq')", null)) {
         assertTrue(c.moveToFirst());
-        assertEquals(0, c.getLong(0)); assertEquals(0, c.getLong(1)); assertEquals(0, c.getLong(2));
+        assertEquals(0, c.getLong(0)); assertEquals(0, c.getLong(1)); assertEquals(sequence, c.getLong(2));
       }
       store.db().execSQL("DROP TRIGGER reject_receipt");
       SketchImport.importPlot(store, plot.id, file);
@@ -880,7 +1040,7 @@ public class ProjectDumpInstrumentedTest {
 
   private static List<Long> ids(SQLiteDatabase db,String table,long sid) {
     List<Long> result = new ArrayList<>();
-    try (Cursor row = db.rawQuery("SELECT id FROM " + table + " ORDER BY id",null)) {
+    try (Cursor row = db.rawQuery("SELECT id FROM " + table + "_live ORDER BY id",null)) {
       while (row.moveToNext()) result.add(row.getLong(0));
     }
     return result;
@@ -913,25 +1073,44 @@ public class ProjectDumpInstrumentedTest {
     tx.db().execSQL("UPDATE sketch_import SET plot_id=plot_id+?",new Object[]{offsets.get("plot")});
     for (String table : tables) {
       assertFalse(table,before.get(table).isEmpty());
-      db.execSQL("UPDATE "+table+" SET id=id+?",new Object[]{offsets.get(table)});
+      for (long id : before.get(table)) {
+        try (Cursor row = db.rawQuery("SELECT * FROM "+table+"_live WHERE id=?",new String[]{Long.toString(id)})) {
+          assertTrue(row.moveToFirst());
+          android.content.ContentValues copy = new android.content.ContentValues();
+          for (String col : row.getColumnNames()) {
+            if (Arrays.asList("id","uuid","lamport","writer","vv","deleted","local_seq").contains(col)) continue;
+            int ix = row.getColumnIndexOrThrow(col);
+            switch (row.getType(ix)) {
+              case Cursor.FIELD_TYPE_NULL: copy.putNull(col); break;
+              case Cursor.FIELD_TYPE_INTEGER: copy.put(col,row.getLong(ix)); break;
+              case Cursor.FIELD_TYPE_FLOAT: copy.put(col,row.getDouble(ix)); break;
+              default: copy.put(col,row.getString(ix));
+            }
+          }
+          tx.insertWithId(table,id+offsets.get(table),copy);
+        }
+        tx.remove(table,id);
+      }
       List<Long> expected = new ArrayList<>();
       for (long id : before.get(table)) expected.add(id + offsets.get(table));
       assertEquals(table,expected,ids(db,table,sid));
     }
-    db.execSQL("UPDATE shot_original SET shot_id=shot_id+?", new Object[]{offsets.get("shot")});
+    offsetReferences(tx,"shot_original","shot_id",offsets.get("shot"));
     for (String table : Arrays.asList("photo","audio","sensor")) {
-      db.execSQL("UPDATE "+table+" SET shot_id=shot_id+? WHERE shot_id IS NOT NULL",new Object[]{offsets.get("shot")});
-      db.execSQL("UPDATE "+table+" SET plot_id=plot_id+? WHERE plot_id IS NOT NULL",new Object[]{offsets.get("plot")});
+      offsetReferences(tx,table,"shot_id",offsets.get("shot"));
+      offsetReferences(tx,table,"plot_id",offsets.get("plot"));
     }
-    db.execSQL("UPDATE stations SET photoId=photoId+? WHERE photoId>0",new Object[]{offsets.get("photo")});
+    offsetReferences(tx,"stations","photoId",offsets.get("photo"));
     for (PlotInfo plot : plots) {
       if (com.topodroid.types.PlotType.isMultilegSection(plot.type,plot.view)) {
-        db.execSQL("UPDATE plot SET start=? WHERE id=?",
-            new Object[]{rekeyLegs(plot.start,offsets.get("shot")),plot.id+offsets.get("plot")});
+        tx.update("plot",plot.id+offsets.get("plot"),FixtureRows.values("start",rekeyLegs(plot.start,offsets.get("shot"))));
       }
     }
-    for (long plot : before.get("plot")) {
-      db.execSQL("UPDATE configs SET key=? WHERE key=?",new Object[]{SectionReferenceRepository.key(sid,plot+offsets.get("plot")),SectionReferenceRepository.key(sid,plot)});
+  }
+
+  private static void offsetReferences(com.topodroid.store.Tx tx,String table,String column,long offset) {
+    try (Cursor rows = tx.db().rawQuery("SELECT id,"+column+" FROM "+table+"_live WHERE "+column+">0",null)) {
+      while (rows.moveToNext()) tx.update(table,rows.getLong(0),FixtureRows.values(column,rows.getLong(1)+offset));
     }
   }
 
@@ -959,21 +1138,20 @@ public class ProjectDumpInstrumentedTest {
       long a = shots.get(0), b = shots.get(1);
       String firstKey = TopoDroidApp.mData.selectShot(a,sid).mOrd;
       String secondKey = TopoDroidApp.mData.selectShot(b,sid).mOrd;
-      String orderUpdate = "UPDATE shot SET ord=CASE WHEN id="+a+" THEN '%s' ELSE '%s' END WHERE id IN ("+a+","+b+")";
-      String[] changes = {
-        "UPDATE shot SET distance=distance+0.0000000001 WHERE id="+a,
-        "UPDATE photo SET shot_id="+b+" WHERE id="+photo,
-        String.format(Locale.US,orderUpdate,secondKey,firstKey)
-      };
-      String[] reversals = {
-        "UPDATE shot SET distance=6.25 WHERE id="+a,
-        "UPDATE photo SET shot_id="+a+" WHERE id="+photo,
-        String.format(Locale.US,orderUpdate,firstKey,secondKey)
-      };
-      for (int i=0; i<changes.length; i++) {
-        db.execSQL(changes[i]);
-        assertNotEquals(changes[i],baseline,ProjectDump.dump(sid));
-        db.execSQL(reversals[i]);
+      try (com.topodroid.store.ProjectRegistry.Connection p = TopoDroidApp.mData.db(sid)) {
+        FixtureRows.update(p.store,"shot",FixtureRows.values("distance",6.25+0.0000000001),a);
+        assertNotEquals(baseline,ProjectDump.dump(sid));
+        FixtureRows.update(p.store,"shot",FixtureRows.values("distance",6.25),a);
+        assertEquals(baseline,ProjectDump.dump(sid));
+        FixtureRows.update(p.store,"photo",FixtureRows.values("shot_id",b),photo);
+        assertNotEquals(baseline,ProjectDump.dump(sid));
+        FixtureRows.update(p.store,"photo",FixtureRows.values("shot_id",a),photo);
+        assertEquals(baseline,ProjectDump.dump(sid));
+        FixtureRows.update(p.store,"shot",FixtureRows.values("ord",secondKey),a);
+        FixtureRows.update(p.store,"shot",FixtureRows.values("ord",firstKey),b);
+        assertNotEquals(baseline,ProjectDump.dump(sid));
+        FixtureRows.update(p.store,"shot",FixtureRows.values("ord",firstKey),a);
+        FixtureRows.update(p.store,"shot",FixtureRows.values("ord",secondKey),b);
         assertEquals(baseline,ProjectDump.dump(sid));
       }
     }
