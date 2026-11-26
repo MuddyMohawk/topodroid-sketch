@@ -262,7 +262,7 @@ public final class SurveyAssets {
         long row = -1;
         if (station) {
           try (Cursor current = tx.db().rawQuery("SELECT f.id FROM stations_live s JOIN photo_live f ON f.id=s.photoId"
-              + " WHERE s.name=? AND f.reftype=?",new String[]{title,Integer.toString(type)})) {
+              + " WHERE s."+DataHelper.DETAILS_FOR_LABEL+" AND f.reftype=?",new String[]{title,Integer.toString(type)})) {
             if (current.moveToFirst()) row = current.getLong(0);
           }
         }

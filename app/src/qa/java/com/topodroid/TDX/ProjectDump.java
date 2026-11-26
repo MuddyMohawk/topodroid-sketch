@@ -116,6 +116,10 @@ final class ProjectDump {
       }
     }
     List<String> media = new ArrayList<>();
+    try (Cursor row = db.rawQuery("SELECT label,hex(uuid) FROM station_live WHERE label IN"
+        +" (SELECT label FROM station_live GROUP BY label HAVING count(*)>1) ORDER BY label,uuid",null)) {
+      while (row.moveToNext()) line("STATION_COLLISION label="+escape(row.getString(0))+" uuid="+row.getString(1));
+    }
     for (String table : new String[]{"photo", "audio", "sensor"}) media.addAll(media(table));
     try (Cursor row = rows("stations", "name")) {
       while (row.moveToNext()) {

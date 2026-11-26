@@ -339,7 +339,7 @@ public class ProjectAssetsInstrumentedTest {
           if (station) data.deleteStation(sid,"B"); else data.deletePhotoRecord(sid,3);
           fail("Deletion reported success");
         } catch (StoreException expected) { assertTrue(expected.getMessage().contains("last statement failed")); }
-        try (Cursor row = p.database.rawQuery("SELECT f.id FROM stations s JOIN photo f ON f.id=s.photoId WHERE s.name='B'",null)) {
+        try (Cursor row = p.database.rawQuery("SELECT f.id FROM stations_live s JOIN photo f ON f.id=s.photoId WHERE s.name='B'",null)) {
           assertTrue(row.moveToFirst());
           assertEquals(3,row.getLong(0));
         }

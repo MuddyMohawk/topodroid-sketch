@@ -13,10 +13,11 @@ final class SyncTables {
   static final java.util.List<String> SURVEY = java.util.Collections.unmodifiableList(java.util.Arrays.asList(
       "survey","shot","shot_original","plot","fixed","photo","audio","sensor","stations"));
 
-  static boolean isSurveyTable(String name) { return SURVEY.contains(name); }
+  static boolean isSurveyTable(String name) { return SURVEY.contains(name) || name.equals("station"); }
 
   SyncTables() {
     names.addAll(SURVEY);
+    register("station");
     register("sketch_item");
     register("asset");
   }

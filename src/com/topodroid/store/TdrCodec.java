@@ -107,6 +107,31 @@ public final class TdrCodec {
     return new DataInputStream(new ByteArrayInputStream(record, 1, record.length - 1));
   }
 
+  public static String userStationName(int codec,byte[] record) throws IOException {
+    if (record.length==0 || record[0]!='U') throw new IOException("Expected a user-station record");
+    int offset = stationLabelOffset(codec);
+    if (record.length<offset+2) throw new IOException("Truncated station marker");
+    DataInputStream in = new DataInputStream(new ByteArrayInputStream(record,offset,record.length-offset));
+    String name = in.readUTF();
+    if (in.available()!=0) throw new IOException("Trailing bytes in station marker");
+    return name;
+  }
+
+  private static int stationLabelOffset(int codec) {
+    // Record kind, two coordinates and scale, followed by level and scrap in later codecs.
+    return 13 + (codec>=401090 ? 4 : 0) + (codec>=401160 ? 4 : 0);
+  }
+
+  /** Change the label without re-encoding a historical marker's coordinates or metadata. */
+  public static byte[] renameUserStation(int codec,byte[] record,Map<String,String> names) throws IOException {
+    String label = names.get(userStationName(codec,record));
+    if (label==null) return record;
+    java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(record.length);
+    bytes.write(record,0,stationLabelOffset(codec));
+    new DataOutputStream(bytes).writeUTF(label);
+    return bytes.toByteArray();
+  }
+
   public static Drawing split(byte[] bytes) throws IOException {
     DataInputStream prefix = new DataInputStream(new ByteArrayInputStream(bytes));
     if (prefix.readUnsignedByte() != 'V') throw new IOException("Missing drawing version");

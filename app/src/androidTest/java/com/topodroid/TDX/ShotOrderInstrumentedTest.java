@@ -207,11 +207,11 @@ public class ShotOrderInstrumentedTest {
         List<DBlock> downloaded = data().selectAllShots(sid,TDStatus.NORMAL);
         if (!reversed) {
           try (ProjectRegistry.Connection p = data().db(sid)) {
-            p.database.execSQL("CREATE TRIGGER reject_last_station BEFORE UPDATE OF fStation ON shot WHEN NEW.id=4 "
+            p.database.execSQL("CREATE TRIGGER reject_last_station BEFORE UPDATE OF from_station ON shot WHEN NEW.id=4 "
                 + "BEGIN SELECT RAISE(ABORT,'last station'); END");
             assertThrows(com.topodroid.store.StoreException.class,() ->
                 fixtures.app.assignStationsAll(data().selectAllShots(sid,TDStatus.NORMAL)));
-            assertEquals(0,scalar(p.database,"SELECT count(*) FROM shot WHERE fStation!='' OR tStation!=''"));
+            assertEquals(0,scalar(p.database,"SELECT count(*) FROM shot_live WHERE fStation!='' OR tStation!=''"));
             p.database.execSQL("DROP TRIGGER reject_last_station");
             StationName.mCurrentStationName = current;
           }
@@ -250,7 +250,7 @@ public class ShotOrderInstrumentedTest {
       FixtureRows.update(p.store,"shot",FixtureRows.values("idx",head),other);
       data().updateScanSetName(member,sid,"","A",LegType.SCAN,LegType.HSCAN);
       assertTrue(data().updateScanSetStatus(member,sid,TDStatus.DELETED));
-      assertEquals(2, scalar(p.database,"SELECT count(*) FROM shot WHERE fStation='A' AND leg=8 AND status=1"));
+      assertEquals(2, scalar(p.database,"SELECT count(*) FROM shot_live WHERE fStation='A' AND leg=8 AND status=1"));
       assertEquals(1, scalar(p.database,"SELECT count(*) FROM shot WHERE id="+other+" AND status=0 AND leg=0"));
       data().undeleteShot(member,sid);
       assertEquals(3, scalar(p.database,"SELECT count(*) FROM shot WHERE status=0"));

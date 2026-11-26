@@ -182,6 +182,8 @@ final class SurveyTransfer {
               translateAsset(row,"link_asset_id");
               row.put("plot_id",plot);
               row.put("data",transferredDrawing(original, names));
+              if (original.getInt(3)=='U') com.topodroid.store.StationSchema.stationId(tx,
+                  com.topodroid.store.TdrCodec.userStationName(original.getInt(2),row.getAsByteArray("data")));
               tx.insert("sketch_item",row);
             }
             try (Cursor c = source.rawQuery("SELECT * FROM sketch_import WHERE plot_id=?",args)) {
@@ -216,6 +218,9 @@ final class SurveyTransfer {
       String name = c.getColumnName(i);
       if ("uuid".equals(name) || "lamport".equals(name) || "writer".equals(name) || "vv".equals(name)
           || "deleted".equals(name) || "local_seq".equals(name)) continue;
+      // Name projections in these views are portable between projects. Local station keys are not.
+      if ("from_station".equals(name) || "to_station".equals(name)
+          || ("station_id".equals(name) && c.getColumnIndex("photoId")>=0)) continue;
       switch (c.getType(i)) {
         case Cursor.FIELD_TYPE_NULL: result.putNull(name); break;
         case Cursor.FIELD_TYPE_INTEGER: result.put(name,c.getLong(i)); break;

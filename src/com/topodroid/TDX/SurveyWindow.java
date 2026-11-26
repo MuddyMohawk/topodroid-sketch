@@ -220,7 +220,10 @@ public class SurveyWindow extends Activity
   void prefixStations( String prefix )
   {
     prefix = TDString.noSpaces(prefix );
-    mApp.prefixSurveyStations(TDInstance.sid, prefix );
+    try {
+      mApp.prefixSurveyStations(TDInstance.sid,prefix);
+      DrawingSurface.clearManagersCache();
+    } catch (RuntimeException failure) { TDToast.makeBad(failure.getMessage()); }
   }
     
 
@@ -943,55 +946,15 @@ public class SurveyWindow extends Activity
   /** remap the names of the stations
    * @para, name_map  names mapping
    */
-  void remapStationNames( List< StationMap > name_map )
-  {
-
-    DrawingSurface.clearManagersCache();
-
-    java.util.Map<String,String> references = new java.util.HashMap<>();
-    for (StationMap map : name_map) for (String stem : new String[]{"-xs-","-xh-"}) {
-      references.put(TDInstance.survey+stem+map.mFrom,TDInstance.survey+stem+map.mTo);
+  boolean remapStationNames(List<StationMap> edits) {
+    try {
+      mApp_mData.remapStationNames(TDInstance.sid,edits);
+      DrawingSurface.clearManagersCache();
+      return true;
+    } catch (RuntimeException failure) {
+      TDToast.makeBad(failure.getMessage());
+      return false;
     }
-
-    ArrayList< StationMap > tmp_map1 = new ArrayList< StationMap >();
-    for ( StationMap sm : name_map ) {
-      if ( sm.mFrom.equals( sm.mTo ) ) continue;
-      tmp_map1.add( sm );
-    }
-    int nr = tmp_map1.size();
-    if ( nr < 1 ) return;
-    String prefix = "";
-    boolean ok = false;
-    while ( ! ok ) {
-      ok = true;
-      prefix = prefix + "$";
-      for ( StationMap sm : name_map ) { // use name_map: avoid conflict with other names
-        if ( sm.startsWith( prefix ) ) { ok = false; break; }
-      }
-    }
-    // TDLog.v("Remap station names " + nr + ". Prefix <" + prefix + ">" );
-    ArrayList< StationMap > tmp_map2 = new ArrayList< StationMap >();
-    for ( int k = 0; k < nr; ++k ) {
-      String tmp_name = prefix + k;
-      StationMap sm = tmp_map1.get( k );
-      tmp_map2.add( new StationMap( tmp_name, sm.mTo ) );
-      sm.mTo = tmp_name;
-    }
-    // TDLog.v("Remap station names. First pass");
-    try (com.topodroid.store.ProjectRegistry.Connection project=mApp_mData.db(TDInstance.sid)) {
-      project.store.sketchSaves().flush();
-      project.store.write(tx -> {
-        for (PlotInfo plot : mApp_mData.selectAllPlots(TDInstance.sid)) ProjectDrawings.patch(tx,plot.id,references,0,0);
-        for (List<StationMap> pass : java.util.Arrays.asList(tmp_map1,tmp_map2)) {
-          mApp_mData.remapStationNames(TDInstance.sid,pass);
-          for (StationMap sm : pass) for (String stem : new String[]{"xs-","xh-"}) {
-            mApp_mData.renameSectionPlots(tx,stem+sm.mFrom,stem+sm.mTo);
-          }
-        }
-        return null;
-      });
-    } catch (RuntimeException e) { TDToast.makeBad(e.getMessage()); }
-
   }
 
   StationsDialog mStationsDialog = null;

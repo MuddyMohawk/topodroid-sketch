@@ -85,15 +85,15 @@ public class SurveyTransferInstrumentedTest {
       FixtureRows.insert(project,"shot","id,fStation,tStation,distance,bearing,clino,ord",42,"A","PA",1,2,3,"A");
       data.insertFixed(sid,-1,"A",1,2,3,4,"point",0,2,0,0);
       data.prefixSurveyStations(sid,"P");
-      assertEquals(1,scalar(db,"SELECT count(*) FROM stations WHERE name='PA' AND photoId=7 AND comment='updated' AND code='mark'"));
-      assertEquals(1,scalar(db,"SELECT count(*) FROM stations WHERE name='PPA' AND comment='second'"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM stations_live WHERE name='PA' AND photoId=7 AND comment='updated' AND code='mark'"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM stations_live WHERE name='PPA' AND comment='second'"));
       assertThrows(com.topodroid.store.StoreException.class,() ->
           data.remapStationNames(sid,java.util.Collections.singletonList(new StationMap("PA","PPA"))));
-      assertEquals(1,scalar(db,"SELECT count(*) FROM shot WHERE fStation='PA' AND tStation='PPA'"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM shot_live WHERE fStation='PA' AND tStation='PPA'"));
       assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='PA'"));
       assertEquals(2,scalar(db,"SELECT count(*) FROM stations_live"));
       data.remapStationNames(sid,java.util.Collections.singletonList(new StationMap("PA","Q")));
-      assertEquals(1,scalar(db,"SELECT count(*) FROM stations WHERE name='Q' AND photoId=7 AND flag=1"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM stations_live WHERE name='Q' AND photoId=7 AND flag=1"));
       assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='Q'"));
     }
   }
@@ -161,7 +161,7 @@ public class SurveyTransferInstrumentedTest {
       assertTrue(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
       assertEquals(0,scalar(source.db(),"SELECT count(*) FROM stations_live"));
       assertEquals(0,scalar(source.db(),"SELECT count(*) FROM fixed_live"));
-      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations WHERE name='B' AND comment='saved' AND flag=3"));
+      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations_live WHERE name='B' AND comment='saved' AND flag=3"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM fixed WHERE id=71 AND longitude=-83.123456789 AND latitude=36.543219876"));
       assertEquals(0,scalar(source.db(),live));
       assertEquals(count,scalar(target.db(),live));
@@ -197,11 +197,11 @@ public class SurveyTransferInstrumentedTest {
       data.transferShots(b,a,40);
       assertEquals(1,scalar(source.db(),"SELECT count(*) FROM sensor WHERE id=9 AND shot_id IS NULL"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM sensor JOIN shot ON shot.id=sensor.shot_id WHERE value='12.3400'"));
-      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM photo f JOIN stations s ON s.photoId=f.id WHERE f.station_id=0 AND s.name='B'"));
+      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM photo f JOIN stations_live s ON s.photoId=f.id WHERE f.station_id=0 AND s.name='B'"));
       assertArrayEquals(bytes,LegacySketchJournalFixture.read(new File(SurveyAssets.photoPath(b,8))));
       assertEquals(0,scalar(source.db(),"SELECT count(*) FROM shot_live"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM shot JOIN photo ON shot.id=photo.shot_id"));
-      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations WHERE name='B'"));
+      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations_live WHERE name='B'"));
       File transferred = new File(SurveyAssets.photoPath(b,7));
       assertArrayEquals(bytes,LegacySketchJournalFixture.read(transferred));
       assertEquals(sourceAssets.file(attachment).getName(),transferred.getName());

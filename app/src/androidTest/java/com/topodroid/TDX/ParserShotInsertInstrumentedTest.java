@@ -75,12 +75,16 @@ public class ParserShotInsertInstrumentedTest {
       try (Cursor fields = old.rawQuery("SELECT * FROM shot LIMIT 0",null)) {
         query = "SELECT "+android.text.TextUtils.join(",",fields.getColumnNames())+" FROM shot ORDER BY id";
       }
-      try (Cursor expected = old.rawQuery(query, null); Cursor actual = db.rawQuery(query, null)) {
+      try (Cursor expected = old.rawQuery(query, null); Cursor actual = db.rawQuery(query.replace("FROM shot ","FROM shot_live "), null)) {
         assertArrayEquals(expected.getColumnNames(), actual.getColumnNames());
         while (expected.moveToNext()) {
           assertTrue(actual.moveToNext());
           for (int i = 0; i < expected.getColumnCount(); ++i) {
             String col = expected.getColumnName(i);
+            if (expected.isNull(i) && (col.equals("fStation") || col.equals("tStation"))) {
+              assertEquals("",actual.getString(i));
+              continue;
+            }
             assertEquals(col, expected.getType(i), actual.getType(i));
             if (expected.getType(i) == Cursor.FIELD_TYPE_FLOAT) {
               assertEquals(col, expected.getDouble(i), actual.getDouble(i), 0.0);

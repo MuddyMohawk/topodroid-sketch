@@ -88,9 +88,9 @@ public class SurveyReadingAccuracyInstrumentedTest
         SQLiteDatabase db = tx.db();
         String key = com.topodroid.store.ShotOrder.append(db);
         for (String[] r : rows) {
-          tx.insertWithId("shot",Long.parseLong(r[0]),FixtureRows.values(
-              "fStation,tStation,distance,bearing,clino,leg,status,extend,flag,address,comment,ord",
-              r[1],r[2],Double.parseDouble(r[3]),Double.parseDouble(r[4]),Double.parseDouble(r[5]),
+          DataHelper.rowInsert(tx,"shot",FixtureRows.values(
+              "id,fStation,tStation,distance,bearing,clino,leg,status,extend,flag,address,comment,ord",
+              Long.parseLong(r[0]),r[1],r[2],Double.parseDouble(r[3]),Double.parseDouble(r[4]),Double.parseDouble(r[5]),
               Integer.parseInt(r[6]),Integer.parseInt(r[7]),Integer.parseInt(r[8]),Integer.parseInt(r[9]),device(r),"",key));
           key = com.topodroid.store.OrderKey.after(key);
         }
@@ -388,7 +388,7 @@ public class SurveyReadingAccuracyInstrumentedTest
   @Test public void failedRepeatPromotionRollsBackHeadDeletion() {
     seed(Arrays.asList(row(1,"B","A",10,270,0,3), row(2,"","",11,271,0,1)));
     try (ProjectRegistry.Connection project = data.db(sid)) {
-      project.database.execSQL("CREATE TEMP TRIGGER reject_promotion BEFORE UPDATE OF fStation ON shot "
+      project.database.execSQL("CREATE TEMP TRIGGER reject_promotion BEFORE UPDATE OF from_station ON shot "
           + "BEGIN SELECT RAISE(ABORT,'injected repeat promotion failure'); END");
       try {
         data.deleteShotSelection(sid, Collections.singletonList(data.selectShot(1,sid)), TDStatus.DELETED, false);

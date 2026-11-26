@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Versioned section metadata in configs; ZIPs use plot names rather than local IDs. */
-final class SectionReferenceRepository
+public final class SectionReferenceRepository
 {
   static final String PREFIX = "section_refs:";
   static final String ARCHIVE_ENTRY = "section_references.json";
@@ -22,12 +22,16 @@ final class SectionReferenceRepository
 
   static SectionReferenceSelection load( DataHelper data, long sid, PlotInfo plot, List<DBlock> shots )
   {
-    String value = data.getValue( key( sid, plot.id ) );
-    if ( value != null ) {
+    SectionReferenceSelection selection = storedSelection(data.getValue(key(sid,plot.id)));
+    return selection==null ? defaults(plot,shots) : selection;
+  }
+
+  static SectionReferenceSelection storedSelection(String value) {
+    if (value!=null) {
       try { return decode( new JSONObject( value ) ); }
       catch ( JSONException e ) { TDLog.e( "Invalid section reference choices: " + e.getMessage() ); }
     }
-    return defaults( plot, shots );
+    return null;
   }
 
   static SectionReferenceSelection defaults( PlotInfo plot, List<DBlock> shots )
@@ -74,6 +78,14 @@ final class SectionReferenceRepository
     readNames( json.getJSONArray( "hiddenSplays" ), selection.hiddenSplays );
     selection.showOutOfPlane = json.getBoolean( "showOutOfPlane" );
     return selection;
+  }
+
+  public static void addStationNames(String json,Set<String> names) {
+    SectionReferenceSelection selection = storedSelection(json);
+    if (selection!=null) {
+      names.addAll(selection.stations);
+      names.addAll(selection.hiddenSplays);
+    }
   }
 
   private static void readNames( JSONArray names, Set<String> target ) throws JSONException

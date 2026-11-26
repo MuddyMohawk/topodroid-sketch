@@ -19,6 +19,7 @@ import com.topodroid.store.LegacyConversion;
 import com.topodroid.store.ProjectConfig;
 import com.topodroid.store.OrderKey;
 import com.topodroid.store.ShotOrder;
+import com.topodroid.store.StationSchema;
 import com.topodroid.store.StoreException;
 import com.topodroid.store.Tx;
 import com.topodroid.store.ProjectRegistry;
@@ -536,58 +537,9 @@ public class DataHelper extends DataSetObservable
     if (isSurveyMutable(sid, "updateSurveyExtend")) doUpdateSurvey(sid, makeSurveyExtend(extend));
   }
 
-  // Multileg section starts contain a list of shot IDs.
-  private static final String STATION_START = "NOT (type IN (" + PlotType.PLOT_SECTION + "," + PlotType.PLOT_H_SECTION
-      + ") AND (view IS NULL OR view=''))";
-
-  /** add a prefix to the station names of a survey
-   * @param sid     survey ID
-   * @param prefix  prefix
-   */
-  void prefixSurveyStations( long sid, String prefix )
-  {
-    if (!isSurveyMutable(sid,"prefixSurveyStations")) return;
-    writeProject(sid,tx -> {
-      SQLiteDatabase db = tx.db();
-      renameSectionReferenceStations(sid,null,prefix);
-      try (Cursor plots = db.rawQuery("SELECT id,start,view,"+STATION_START+" FROM plot_live",null)) {
-        while (plots.moveToNext()) {
-          ContentValues cv = new ContentValues();
-          cv.put("hide","");
-          if (plots.getInt(3)!=0 && !plots.isNull(1)) cv.put("start",prefix+plots.getString(1));
-          if (!plots.isNull(2) && !plots.getString(2).isEmpty()) cv.put("view",prefix+plots.getString(2));
-          rowUpdate(tx,PLOT_TABLE,plots.getLong(0),cv);
-        }
-      }
-      try (Cursor fixed = db.rawQuery("SELECT id,station FROM fixed_live WHERE station!=''",null)) {
-        while (fixed.moveToNext()) {
-          ContentValues cv = new ContentValues();
-          cv.put("station",prefix+fixed.getString(1));
-          rowUpdate(tx,FIXED_TABLE,fixed.getLong(0),cv);
-        }
-      }
-      // Rename longer keys first so prefixing A and PA never temporarily claims PA twice.
-      List<String> namesToPrefix = new ArrayList<>();
-      try (Cursor rows = db.rawQuery("SELECT name FROM stations_live WHERE name!='' ORDER BY length(name) DESC",null)) {
-        while (rows.moveToNext()) namesToPrefix.add(rows.getString(0));
-      }
-      for (String name : namesToPrefix) {
-        ContentValues cv = new ContentValues();
-        cv.put("name",prefix+name);
-        rowUpdate(tx,STATION_TABLE,name,cv);
-      }
-      try (Cursor rows = db.rawQuery("SELECT id,fStation,tStation FROM shot_live WHERE fStation!='' OR tStation!=''",null)) {
-        while (rows.moveToNext()) {
-          ContentValues names = new ContentValues();
-          for (int col = 1; col <= 2; ++col) {
-            String name = rows.getString(col);
-            if (name != null && !name.isEmpty()) names.put(rows.getColumnName(col),prefix+name);
-          }
-          rowUpdate(tx,SHOT_TABLE,rows.getLong(0),names);
-        }
-      }
-      return null;
-    });
+  void prefixSurveyStations(long sid,String prefix) {
+    if (isSurveyMutable(sid,"prefixSurveyStations") && prefix!=null && !prefix.isEmpty())
+      renameStations(sid,null,prefix);
   }
 
   /** @return the survey data statistics
@@ -1231,22 +1183,42 @@ public class DataHelper extends DataSetObservable
   }
 
   static void rowUpdate(Tx tx, String table, long id, ContentValues values) {
-    tx.update(table,id,values);
+    tx.update(table,id,stationLinks(tx,table,values));
+    if (PLOT_TABLE.equals(table)) StationSchema.rememberPlot(tx,id,values);
   }
 
-  private static long stationId(Tx tx,String name) {
-    try (Cursor row = tx.db().query("stations_live",new String[]{"id"},"name=?",new String[]{name},null,null,null)) {
+  static final String DETAILS_FOR_LABEL = "station_id=("+StationSchema.FIRST_BY_LABEL+")";
+
+  private static void link(Tx tx,ContentValues fields,String label,String reference) {
+    if (!fields.containsKey(label)) return;
+    fields.put(reference,StationSchema.stationId(tx,fields.getAsString(label)));
+    fields.remove(label);
+  }
+
+  private static ContentValues stationLinks(Tx tx,String table,ContentValues supplied) {
+    if (FIXED_TABLE.equals(table)) StationSchema.stationId(tx,supplied.getAsString("station"));
+    if (!SHOT_TABLE.equals(table) && !STATION_TABLE.equals(table)) return supplied;
+    ContentValues fields = new ContentValues(supplied);
+    if (SHOT_TABLE.equals(table)) {
+      link(tx,fields,"fStation","from_station");
+      link(tx,fields,"tStation","to_station");
+    } else link(tx,fields,"name","station_id");
+    return fields;
+  }
+
+  private static long stationDetailsId(Tx tx,String name) {
+    try (Cursor row = tx.db().query("stations_live",new String[]{"id"},DETAILS_FOR_LABEL,new String[]{name},null,null,null)) {
       if (!row.moveToFirst()) throw new StoreException("Missing station attributes for "+name);
       return row.getLong(0);
     }
   }
 
   static void rowUpdate(Tx tx,String table,String name,ContentValues values) {
-    tx.update(table,stationId(tx,name),values);
+    rowUpdate(tx,table,stationDetailsId(tx,name),values);
   }
 
   static void rowDelete(Tx tx,String table,String name) {
-    tx.remove(table,stationId(tx,name));
+    tx.remove(table,stationDetailsId(tx,name));
   }
 
   static void rowDelete(Tx tx, String table, long id) {
@@ -1266,11 +1238,16 @@ public class DataHelper extends DataSetObservable
   }
 
   static long rowInsert(Tx tx, String table, ContentValues values) {
-    if (!values.containsKey("id")) return tx.insert(table,values);
-    ContentValues payload = new ContentValues(values);
-    long id = payload.getAsLong("id");
-    payload.remove("id");
-    return tx.insertWithId(table,id,payload);
+    values = stationLinks(tx,table,values);
+    long id;
+    if (values.containsKey("id")) {
+      ContentValues payload = new ContentValues(values);
+      id = payload.getAsLong("id");
+      payload.remove("id");
+      tx.insertWithId(table,id,payload);
+    } else id = tx.insert(table,values);
+    if (PLOT_TABLE.equals(table)) StationSchema.rememberPlot(tx,id,values);
+    return id;
   }
 
   // -----------------------------------------------------------------
@@ -2511,7 +2488,7 @@ public class DataHelper extends DataSetObservable
     if (plot!=null) {
       ContentValues row = new ContentValues();
       row.put("section_refs",value);
-      tx.update(PLOT_TABLE,plot,row);
+      rowUpdate(tx,PLOT_TABLE,plot,row);
     } else if (value==null) {
       tx.db().delete("local_state","key=?",new String[]{ProjectConfig.localKey(key)});
     } else {
@@ -3219,8 +3196,8 @@ public class DataHelper extends DataSetObservable
       if (id>0) {
         ContentValues clear = new ContentValues();
         clear.put("photoId",0);
-        try (Cursor names = tx.db().rawQuery("SELECT name FROM stations_live WHERE photoId=?",new String[]{Long.toString(id)})) {
-          while (names.moveToNext()) rowUpdate(tx,STATION_TABLE,names.getString(0),clear);
+        try (Cursor owners = tx.db().rawQuery("SELECT id FROM stations_live WHERE photoId=?",new String[]{Long.toString(id)})) {
+          while (owners.moveToNext()) rowUpdate(tx,STATION_TABLE,owners.getLong(0),clear);
         }
       }
       deleteMediaIfPresent(tx,PHOTO_TABLE,id);
@@ -3338,39 +3315,17 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  void remapStationNames( long sid, List<StationMap> name_map )
-  {
-    writeProject(sid,tx -> {
-      SQLiteDatabase database = tx.db();
-      ContentValues cv = new ContentValues();
-      String where5 = "start=? AND " + STATION_START;
-      String where6 = "view=?";
-      String where7 = "hide=? AND ( type=1 OR type=2 OR type=8 )";
-      for ( StationMap sm : name_map ) {
-        TDLog.v("map " + sm.mFrom + " -> " + sm.mTo );
-        String[] values = new String[] { sm.mFrom };
-        for (String column : new String[]{"fStation","tStation"}) {
-          cv.clear();
-          cv.put(column,sm.mTo);
-          for (long id : matchingIds(tx,SHOT_TABLE,column+"=?",values)) rowUpdate(tx,SHOT_TABLE,id,cv);
-        }
-        cv.clear(); cv.put( "station",  sm.mTo ); for (long id : matchingIds(tx,FIXED_TABLE,"station=?",values)) rowUpdate(tx,FIXED_TABLE,id,cv);
-        if (stationInfo(database,sm.mFrom)!=null) {
-          if (!sm.mFrom.equals(sm.mTo) && stationInfo(database,sm.mTo)!=null)
-            throw new StoreException("Two saved station records would use the name "+sm.mTo);
-          cv.clear(); cv.put("name",sm.mTo);
-          rowUpdate(tx,STATION_TABLE,sm.mFrom,cv);
-        }
-        cv.clear(); cv.put( "start",    sm.mTo ); for (long id : matchingIds(tx,PLOT_TABLE,where5,values)) rowUpdate(tx,PLOT_TABLE,id,cv);
-        cv.clear(); cv.put( "view",     sm.mTo ); for (long id : matchingIds(tx,PLOT_TABLE,where6,values)) rowUpdate(tx,PLOT_TABLE,id,cv);
-        cv.clear(); cv.put( "hide",     sm.mTo ); for (long id : matchingIds(tx,PLOT_TABLE,where7,values)) rowUpdate(tx,PLOT_TABLE,id,cv);
-      }
-      TDLog.v("remap OK");
-      java.util.Map<String,String> section_names = new java.util.LinkedHashMap<>();
-      for ( StationMap mapping : name_map ) section_names.put( mapping.mFrom, mapping.mTo );
-      renameSectionReferenceStations( sid, section_names, null );
-      return null;
-    });
+  void remapStationNames(long sid,List<StationMap> edits) {
+    renameStations(sid,edits,null);
+  }
+
+  private void renameStations(long sid,List<StationMap> edits,String prefix) {
+    String survey = getSurveyFromId(sid);
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.store==null) throw StoreException.unavailable();
+      project.store.sketchSaves().flush();
+      project.store.write(tx -> { StationRename.apply(tx,survey,edits,prefix); return null; });
+    }
   }
 
   /** @return the name of the last station
@@ -3679,12 +3634,6 @@ public class DataHelper extends DataSetObservable
       if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
       return ret;
     }
-  }
-
-  void renameSectionPlots(Tx tx,String from,String to) {
-    ContentValues cv = new ContentValues();
-    cv.put("name",to);
-    for (long id : matchingIds(tx,PLOT_TABLE,"name=?",new String[]{from})) rowUpdate(tx,PLOT_TABLE,id,cv);
   }
 
   void updatePlotName( long sid, long pid, String name )
@@ -4511,44 +4460,17 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  /** select all survey stations: LEG, SPLAY, plot ORIGIN, fixed STATION, station name
-   * @param sid    survey ID
-   * @note the result is a TreeSset, elements are not repeated
-   */
-  Set<String> selectAllSurveyStations( long sid )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      Set<String> set = new TreeSet<String>();
-      if ( database == null ) return set;
-      Cursor cursor = database.query(SHOT_TABLE+"_live", new String[] { "fStation", "tStation" }, null, null, null, null, null );
-      if (cursor.moveToFirst()) {
-        do {
-          String f = cursor.getString( 0 );
-          String t = cursor.getString( 1 );
-          if ( f.length() > 0 ) set.add( f );
-          if ( t.length() > 0 ) set.add( t );
-        } while (cursor.moveToNext());
+  /** All named locations, including stations referenced only by drawings or saved details. */
+  Set<String> selectAllSurveyStations(long sid) {
+    Set<String> labels = new TreeSet<>();
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.database!=null) {
+        try (Cursor rows = project.database.rawQuery("SELECT label FROM station_live",null)) {
+          while (rows.moveToNext()) labels.add(rows.getString(0));
+        }
       }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      cursor = database.query(FIXED_TABLE+"_live", new String[] { "station" }, null, null, null, null, null );
-      if (cursor.moveToFirst()) {
-        do {
-          String f = cursor.getString( 0 );
-          if ( f.length() > 0 ) set.add( f );
-        } while (cursor.moveToNext());
-      }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      cursor = database.query(STATION_TABLE+"_live", new String[] { "name" }, null, null, null, null, null );
-      if (cursor.moveToFirst()) {
-        do {
-          String f = cursor.getString( 0 );
-          if ( f.length() > 0 ) set.add( f );
-        } while (cursor.moveToNext());
-      }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      return set;
     }
+    return labels;
   }
 
   /** select all shots, used by CSV raw export
@@ -4868,33 +4790,6 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-
-  private void renameSectionReferenceStations( long sid, java.util.Map<String,String> names, String prefix )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      if (connection.store == null) throw StoreException.unavailable();
-      connection.store.write(tx -> {
-        SQLiteDatabase database = tx.db();
-        Cursor cursor = database.rawQuery("SELECT id,section_refs FROM plot_live WHERE section_refs IS NOT NULL",null);
-        try {
-          while ( cursor.moveToNext() ) {
-            try {
-              SectionReferenceSelection selection = SectionReferenceRepository.decode( new org.json.JSONObject( cursor.getString( 1 ) ) );
-              java.util.Map<String,String> mapping = names;
-              if ( prefix != null ) {
-                mapping = new java.util.LinkedHashMap<>();
-                for ( String station : selection.stations ) mapping.put( station, prefix + station );
-                for ( String station : selection.hiddenSplays ) mapping.put( station, prefix + station );
-              }
-              selection.rename( mapping );
-              putProjectSetting(tx,SectionReferenceRepository.key(sid,cursor.getLong(0)),SectionReferenceRepository.encode(selection).toString());
-            } catch (org.json.JSONException e) { throw new StoreException("Cannot rename section choices: " + e.getMessage()); }
-          }
-        } finally { cursor.close(); }
-        return null;
-      });
-    }
-  }
 
   String getValue( String key )
   {
@@ -6830,7 +6725,7 @@ public class DataHelper extends DataSetObservable
   }
    
   private StationInfo stationInfo(SQLiteDatabase db,String name) {
-    try (Cursor c = db.query(STATION_TABLE+"_live",mStationFields,"name=?",new String[]{name},null,null,null)) {
+    try (Cursor c = db.query(STATION_TABLE+"_live",mStationFields,DETAILS_FOR_LABEL,new String[]{name},null,null,null)) {
       return c.moveToFirst() ? new StationInfo(c.getString(0),c.getString(1),c.getLong(2),c.getString(3),c.getString(4),c.getLong(5)) : null;
     }
   }
@@ -6893,7 +6788,7 @@ public class DataHelper extends DataSetObservable
     return writeProject(sid,tx -> {
       String[] args = {name};
       long photoId;
-      try (Cursor c = tx.db().query(STATION_TABLE+"_live",new String[]{"photoId"},"name=?",args,null,null,null)) {
+      try (Cursor c = tx.db().query(STATION_TABLE+"_live",new String[]{"photoId"},DETAILS_FOR_LABEL,args,null,null,null)) {
         if (!c.moveToFirst()) return 0L;
         photoId = c.getLong(0);
       }

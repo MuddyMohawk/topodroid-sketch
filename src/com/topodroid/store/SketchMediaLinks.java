@@ -10,6 +10,7 @@ public final class SketchMediaLinks {
 
   public static void store(Tx tx, ContentValues values, TdrCodec.Item record, long mediaId) throws IOException {
     values.put("data",record.mediaBytes(0));
+    if (record.kind=='U') StationSchema.stationId(tx,TdrCodec.userStationName(record.codec,record.data));
     if (record.kind == 'Y' || record.kind == 'Z') {
       String column = record.kind == 'Y' ? "link_photo_id" : "link_audio_id";
       if (mediaId == 0) values.putNull(column);

@@ -27,7 +27,7 @@ public final class FixtureRows {
 
   public static void update(ProjectStore store,String table,ContentValues changes,long... ids) {
     store.write(tx -> {
-      for (long id : ids) tx.update(table,id,changes);
+      for (long id : ids) DataHelper.rowUpdate(tx,table,id,changes);
       return null;
     });
   }
