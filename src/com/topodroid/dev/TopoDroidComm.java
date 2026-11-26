@@ -124,6 +124,16 @@ public class TopoDroidComm
    */
   public boolean handleBricPacket( long index, ListerHandler lister, int data_type, float clino_error, float azimuth_error, String comment )
   {
+    try {
+      return storeBricPacket(index, lister, data_type, clino_error, azimuth_error, comment);
+    } catch (com.topodroid.store.StoreException failure) {
+      mLastShotId = -1;
+      return false;
+    }
+  }
+
+  private boolean storeBricPacket( long index, ListerHandler lister, int data_type, float clino_error, float azimuth_error, String comment )
+  {
     // TODO this assert should be uncommented but  cannot test it
     // assert( sourceType() == Device.DISTO_BRIC4 || sourceType() == Device.DISTO_BRIC5 );
     // TDLog.v( "TD comm: packet DATA");
@@ -202,6 +212,15 @@ public class TopoDroidComm
    */
   public void handleCavwayPacket( int res, ListerHandler lister, int data_type, String comment, int scan_bit )
   {
+    try {
+      storeCavwayPacket(res, lister, data_type, comment, scan_bit);
+    } catch (com.topodroid.store.StoreException failure) {
+      mLastShotId = -1;
+    }
+  }
+
+  private void storeCavwayPacket( int res, ListerHandler lister, int data_type, String comment, int scan_bit )
+  {
     assert( sourceType() == Device.DISTO_CAVWAYX1 );
     if ( res == DataType.PACKET_DATA ) {
       ++mNrReadPackets;
@@ -214,7 +233,6 @@ public class TopoDroidComm
       long time = mProtocol.getTimeStamp();
       long status = (d > TDSetting.mMaxShotLength) ? TDStatus.OVERSHOOT : TDStatus.NORMAL;
       int leg_type = LegType.NORMAL;
-      boolean update_idx = false;
       if ( scan_bit > 0 ) {
         leg_type = LegType.SCAN;
         if ( scan_bit == 3 ) {
@@ -228,15 +246,14 @@ public class TopoDroidComm
       // TDLog.v("Cavway packet is scan " + is_scan + " leg type " + leg_type );
       mLastShotId = TopoDroidApp.mData.insertCavwayShot(surveyId(), -1L, d, b, c, r, mProtocol.mMagnetic,
               mProtocol.mAcceleration, mProtocol.mDip, ExtendType.EXTEND_IGNORE, flag, leg_type, 0, comment, sourceAddress(),
-              mProtocol.mMX, mProtocol.mMY, mProtocol.mMZ, mProtocol.mGX, mProtocol.mGY, mProtocol.mGZ, mScanSetIdx, time);
+              mProtocol.mMX, mProtocol.mMY, mProtocol.mMZ, mProtocol.mGX, mProtocol.mGY, mProtocol.mGZ, mScanSetIdx, time, mProtocol.mBackshot);
+      if (mLastShotId < 0) return;
       // FIXME
       //      (int) mProtocol.mMX2, (int) mProtocol.mMY2, (int) mProtocol.mMZ2, (int) mProtocol.mGX2, (int) mProtocol.mGY2, (int) mProtocol.mGZ2);
       //
       if ( mScanSetIdx == -1 ) mScanSetIdx = mLastShotId;
       TDLog.v(" last shot id " + mLastShotId + " scan-set id " + mScanSetIdx );
 
-      // this only updates the mBcakshot: it could be done in the previous call
-      TopoDroidApp.mData.updateShotAMDR(mLastShotId, surveyId(), mProtocol.mAcceleration, mProtocol.mMagnetic, mProtocol.mDip, mProtocol.mRoll, mProtocol.mBackshot);
       if (TDSetting.mWaitData > 10) {
         TDUtil.slowDown(TDSetting.mWaitData);
       }
@@ -297,6 +314,15 @@ public class TopoDroidComm
    * @param data_type unused
    */
   public void handleRegularPacket( int res, ListerHandler lister, int data_type )
+  {
+    try {
+      storeRegularPacket(res, lister, data_type);
+    } catch (com.topodroid.store.StoreException failure) {
+      mLastShotId = -1;
+    }
+  }
+
+  private void storeRegularPacket( int res, ListerHandler lister, int data_type )
   {
     if ( res == DataType.PACKET_DATA ) {
       ++mNrReadPackets; // FIXME NON_ATOMIC_ON_VOLATILE incrementNrPacketsRead();

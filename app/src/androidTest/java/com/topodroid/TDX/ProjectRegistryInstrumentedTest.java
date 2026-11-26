@@ -29,7 +29,7 @@ public class ProjectRegistryInstrumentedTest {
     try (ProjectStore store = ProjectStore.create(ProjectRegistry.file(root,"Second"),"qa",null)) {
       store.db().execSQL("INSERT INTO meta(key,value) VALUES ('routing_sid',1)");
       store.db().execSQL("INSERT INTO survey (id,name) VALUES (1,'Second')");
-      store.db().execSQL("INSERT INTO shots (surveyId,id,fStation,tStation,millis,status) VALUES (1,13,'A','B',NULL,0),(1,14,'B','',42,0)");
+      store.db().execSQL("INSERT INTO shot (id,fStation,tStation,millis,status,distance,bearing,clino,ord) VALUES (13,'A','B',NULL,0,4,90,0,'A'),(14,'B','',42,0,1,12,3,'B')");
       store.db().execSQL("INSERT INTO configs VALUES ('section_refs:1:37','choice')");
     }
     long renamedHandle;
@@ -38,10 +38,10 @@ public class ProjectRegistryInstrumentedTest {
       assertEquals(Arrays.asList("First","Second"),registry.names());
       long sid = registry.id("Second");
       assertTrue(sid > 1);
-      try (Cursor c = registry.db(sid).rawQuery("SELECT survey.id,surveyId,key FROM survey,configs,shots",null)) {
+      try (Cursor c = registry.db(sid).rawQuery("SELECT survey.id,shot.id,key FROM survey,configs,shot ORDER BY shot.id",null)) {
         assertTrue(c.moveToFirst());
         assertEquals(1,c.getLong(0));
-        assertEquals(sid,c.getLong(1));
+        assertEquals(13,c.getLong(1));
         assertEquals("section_refs:"+sid+":37",c.getString(2));
       }
       try (Cursor c = registry.catalog().rawQuery("SELECT key FROM config",null)) { assertFalse(c.moveToFirst()); }
@@ -80,7 +80,7 @@ public class ProjectRegistryInstrumentedTest {
     File root=new File(QaFixtureRule.root(),"projects");
     try (ProjectRegistry registry=new ProjectRegistry(root,"qa")) {
       long sid=registry.beginNew("Kitchen",0);
-      registry.db(sid).execSQL("INSERT INTO shots (surveyId,id) VALUES (?,9)",new Object[]{sid});
+      registry.db(sid).execSQL("INSERT INTO shot (id,distance,bearing,clino,ord) VALUES (9,1,0,0,'A')");
       assertFalse(ProjectRegistry.file(root,"Kitchen").exists());
       assertEquals(-1,registry.id("Kitchen"));
       assertTrue(registry.names().isEmpty());
@@ -89,7 +89,7 @@ public class ProjectRegistryInstrumentedTest {
       assertTrue(registry.names().isEmpty());
       long sid=registry.beginNew("Kitchen",0);
       assertEquals(sid,registry.finishNew(sid));
-      try (Cursor c=registry.db(sid).rawQuery("SELECT count(*) FROM shots",null)) {
+      try (Cursor c=registry.db(sid).rawQuery("SELECT count(*) FROM shot",null)) {
         assertTrue(c.moveToFirst()); assertEquals(0,c.getLong(0));
       }
     }
@@ -102,7 +102,7 @@ public class ProjectRegistryInstrumentedTest {
       try (ProjectRegistry.Connection held=registry.borrow(first)) {
         held.database.beginTransaction();
         try {
-          held.database.execSQL("INSERT INTO shots (surveyId,id) VALUES (?,1)",new Object[]{first});
+          held.database.execSQL("INSERT INTO shot (id,distance,bearing,clino,ord) VALUES (1,1,0,0,'A')");
           registry.checkpoint();
           for (int i=0;i<4;++i) {
             long sid=registry.create("Project"+i,0);

@@ -2218,8 +2218,14 @@ public class TopoDroidApp extends Application
    * @return ???
    */
   boolean assignStationsAfter( DBlock blk0, List< DBlock > list )
+  {
+    long sid = TDInstance.sid;
+    return mData.writeShots(sid,tx -> assignStationsAfter(sid, blk0, list));
+  }
+
+  private boolean assignStationsAfter(long sid, DBlock blk0, List< DBlock > list)
   { 
-    Set<String> sts = mData.selectAllStationsBefore( blk0.mId, TDInstance.sid /*, TDStatus.NORMAL */ );
+    Set<String> sts = mData.selectAllStationsBefore( blk0.mId, sid /*, TDStatus.NORMAL */ );
     // TDLog.v("DATA " + "assign stations after " + blk0.mId + " " + blk0.Name() + " size " + list.size() + " stations " + sts.size() );
     // if ( TDSetting.mSurveyStations < 0 ) return;
     // TDLog.v("APP DATA clear current station");
@@ -2231,22 +2237,28 @@ public class TopoDroidApp extends Application
       //   TDToast.make( R.string.toporobot_warning );
       //   trobotmillis = millis;
       // }
-      return new StationNameTRobot(this, mData, TDInstance.sid ).assignStationsAfter( blk0, list, sts );
+      return new StationNameTRobot(this, mData, sid ).assignStationsAfter( blk0, list, sts );
     } else  if ( StationPolicy.doBacksight() ) {
-      return new StationNameBacksight(this, mData, TDInstance.sid ).assignStationsAfter( blk0, list, sts );
+      return new StationNameBacksight(this, mData, sid ).assignStationsAfter( blk0, list, sts );
     } else if ( StationPolicy.doTripod() ) {
-      return new StationNameTripod( this, mData, TDInstance.sid ).assignStationsAfter( blk0, list, sts );
+      return new StationNameTripod( this, mData, sid ).assignStationsAfter( blk0, list, sts );
     } 
-    return new StationNameDefault( this, mData, TDInstance.sid ).assignStationsAfter( blk0, list, sts );
+    return new StationNameDefault( this, mData, sid ).assignStationsAfter( blk0, list, sts );
   }
 
   /** called also by ShotWindow::updateBlockList
    * @param list blocks whose stations need to be set in the DB
    * @return true if a leg was assigned
    */
-  boolean assignStationsAll(  List< DBlock > list )
+  boolean assignStationsAll( List< DBlock > list )
+  {
+    long sid = TDInstance.sid;
+    return mData.writeShots(sid,tx -> assignStationsAll(sid, list));
+  }
+
+  private boolean assignStationsAll(long sid, List< DBlock > list)
   { 
-    Set<String> sts = mData.selectAllStations( TDInstance.sid );
+    Set<String> sts = mData.selectAllStations( sid );
     int sz = list.size();
     if ( sz == 0 ) return false;
     // TDLog.v("DATA " + "assign stations all: size " + sz + " blk[0] id " + list.get(0).mId );
@@ -2258,13 +2270,13 @@ public class TopoDroidApp extends Application
       //   TDToast.make( R.string.toporobot_warning );
       //   trobotmillis = millis;
       // }
-      return new StationNameTRobot(this, mData, TDInstance.sid ).assignStations( list, sts );
+      return new StationNameTRobot(this, mData, sid ).assignStations( list, sts );
     } else  if ( StationPolicy.doBacksight() ) {
-      return new StationNameBacksight(this, mData, TDInstance.sid ).assignStations( list, sts );
+      return new StationNameBacksight(this, mData, sid ).assignStations( list, sts );
     } else if ( StationPolicy.doTripod() ) {
-      return new StationNameTripod( this, mData, TDInstance.sid ).assignStations( list, sts );
+      return new StationNameTripod( this, mData, sid ).assignStations( list, sts );
     } 
-    return new StationNameDefault( this, mData, TDInstance.sid ).assignStations( list, sts );
+    return new StationNameDefault( this, mData, sid ).assignStations( list, sts );
   }
 
   // ================================================================
@@ -2531,8 +2543,8 @@ public class TopoDroidApp extends Application
    */
   long insertLRUDatStation( long at, String splay_station, float bearing, float clino, String left, String right, String up, String down )
   {
-    // TDLog.v("LRUD " + "insert LRUD " + at + " station " + splay_station );
-    return addManualSplays( at, splay_station, left, right, up, down, bearing, false, true ); // horizontal=false, true=ret +/-1;
+    long sid = TDInstance.sid;
+    return mData.writeShots(sid,tx -> addManualSplays(sid,at,splay_station,left,right,up,down,bearing,false,true));
   }
 
   /**
@@ -2547,19 +2559,25 @@ public class TopoDroidApp extends Application
     */
   long insertDuplicateLeg( String from, String to, float distance, float bearing, float clino, int extend )
   {
+    long sid = TDInstance.sid;
+    return mData.writeShots(sid,tx -> insertDuplicateLeg(sid, from, to, distance, bearing, clino, extend));
+  }
+
+  private long insertDuplicateLeg(long sid, String from, String to, float distance, float bearing, float clino, int extend)
+  {
     if ( distance <= 0.0f ) return -1L;
     // reset current station so that the next shot does not attach to the intermediate leg
     resetCurrentOrLastStation( );
     long time = TDUtil.getTimeStamp();
     distance = distance / TDSetting.mUnitLength;
     // TDLog.v( "[2] duplicate-shot Data " + distance + " " + bearing + " " + clino );
-    long id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, distance, bearing, clino, 0.0f, extend, 0.0, DBlock.FLAG_DUPLICATE, LegType.NORMAL, 1 );
-    if ( mData.checkSiblings( id, TDInstance.sid, from, to, distance, bearing, clino ) ) {
+    long id = mData.insertManualShot( sid, -1L, time, 0, distance, bearing, clino, 0.0f, extend, 0.0, DBlock.FLAG_DUPLICATE, LegType.NORMAL, 1 );
+    if ( mData.checkSiblings( id, sid, from, to, distance, bearing, clino ) ) {
       // TDLog.v("APP insert duplicate leg detect bad sibling");
       TDToast.makeWarn( R.string.bad_sibling );
     }
-    mData.updateShotName( id, TDInstance.sid, from, to );
-    mData.updateShotFlag( id, TDInstance.sid, DBlock.FLAG_DUPLICATE ); // @note manual shot flag does not have cavway bits
+    mData.updateShotName( id, sid, from, to );
+    mData.updateShotFlag( id, sid, DBlock.FLAG_DUPLICATE ); // @note manual shot flag does not have cavway bits
     return id;
   }
 
@@ -2574,7 +2592,7 @@ public class TopoDroidApp extends Application
    * @param horizontal    whether WENS or LRUD
    * @param ret_success   ...
    */
-  private long addManualSplays( long at, String splay_station, String left, String right, String up, String down,
+  private long addManualSplays( long sid, long at, String splay_station, String left, String right, String up, String down,
                                 float bearing, boolean horizontal, boolean ret_success )
   {
     long id;
@@ -2622,9 +2640,9 @@ public class TopoDroidApp extends Application
         // extend = TDAzimuth.computeSplayExtend( 270 );
         // extend = ( TDSetting.mLRExtend )? TDAzimuth.computeSplayExtend( 270 ) : ExtendType.EXTEND_UNSET;
         if ( at >= 0L ) {
-          id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, l, 270.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShotAt( sid, at, time, 0, l, 270.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         } else {
-          id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, l, 270.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShot( sid, -1L, time, 0, l, 270.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         }
       } else {
         float b = bearing - 90.0f;
@@ -2633,12 +2651,12 @@ public class TopoDroidApp extends Application
         // extend = ( TDSetting.mLRExtend )? TDAzimuth.computeSplayExtend( b ) : ExtendType.EXTEND_UNSET;
         // b = in360( b );
         if ( at >= 0L ) {
-          id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, l, b, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShotAt( sid, at, time, 0, l, b, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         } else {
-          id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, l, b, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShot( sid, -1L, time, 0, l, b, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         }
       }
-      mData.updateShotName( id, TDInstance.sid, splay_station, TDString.EMPTY );
+      mData.updateShotName( id, sid, splay_station, TDString.EMPTY );
       // TDLog.v("LRUD " + "insert " + id + " left " + l );
     }
     if ( r > 0.0f ) {
@@ -2647,9 +2665,9 @@ public class TopoDroidApp extends Application
         // extend = TDAzimuth.computeSplayExtend( 90 );
         // extend = ( TDSetting.mLRExtend )? TDAzimuth.computeSplayExtend( 90 ) : ExtendType.EXTEND_UNSET;
         if ( at >= 0L ) {
-          id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, r, 90.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShotAt( sid, at, time, 0, r, 90.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         } else {
-          id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, r, 90.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShot( sid, -1L, time, 0, r, 90.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         }
       } else {
         // float b = bearing + 90.0f; if ( b >= 360.0f ) b -= 360.0f;
@@ -2657,12 +2675,12 @@ public class TopoDroidApp extends Application
         // extend = TDAzimuth.computeSplayExtend( b );
         // extend = ( TDSetting.mLRExtend )? TDAzimuth.computeSplayExtend( b ) : ExtendType.EXTEND_UNSET;
         if ( at >= 0L ) {
-          id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, r, b, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShotAt( sid, at, time, 0, r, b, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         } else {
-          id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, r, b, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShot( sid, -1L, time, 0, r, b, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         }
       }
-      mData.updateShotName( id, TDInstance.sid, splay_station, TDString.EMPTY );
+      mData.updateShotName( id, sid, splay_station, TDString.EMPTY );
       // TDLog.v("LRUD " + "insert " + id + " right " + r );
     }
     extend = ExtendType.EXTEND_VERT;
@@ -2670,36 +2688,36 @@ public class TopoDroidApp extends Application
       ok = true;
       if ( horizontal ) {
         if ( at >= 0L ) {
-          id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, u, 0.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShotAt( sid, at, time, 0, u, 0.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         } else {
-          id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, u, 0.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShot( sid, -1L, time, 0, u, 0.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         }
       } else {
         if ( at >= 0L ) {
-          id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, u, 0.0f, 90.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShotAt( sid, at, time, 0, u, 0.0f, 90.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         } else {
-          id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, u, 0.0f, 90.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShot( sid, -1L, time, 0, u, 0.0f, 90.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         }
       }
-      mData.updateShotName( id, TDInstance.sid, splay_station, TDString.EMPTY );
+      mData.updateShotName( id, sid, splay_station, TDString.EMPTY );
       // TDLog.v("LRUD " + "insert " + id + " up " + u );
     }
     if ( d > 0.0f ) {
       ok = true;
       if ( horizontal ) {
         if ( at >= 0L ) {
-          id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, d, 180.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShotAt( sid, at, time, 0, d, 180.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         } else {
-          id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, d, 180.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShot( sid, -1L, time, 0, d, 180.0f, 0.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         }
       } else {
         if ( at >= 0L ) {
-          id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, d, 0.0f, -90.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShotAt( sid, at, time, 0, d, 0.0f, -90.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         } else {
-          id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, d, 0.0f, -90.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
+          id = mData.insertManualShot( sid, -1L, time, 0, d, 0.0f, -90.0f, 0.0f, extend, 0.0, DBlock.FLAG_SURVEY, LegType.XSPLAY, 1 );
         }
       }
-      mData.updateShotName( id, TDInstance.sid, splay_station, TDString.EMPTY );
+      mData.updateShotName( id, sid, splay_station, TDString.EMPTY );
       // TDLog.v("LRUD " + "insert " + id + " down " + d );
     }
     // TDLog.v("LRUD " + "add manual returns " + at );
@@ -2730,71 +2748,81 @@ public class TopoDroidApp extends Application
                            String left, String right, String up, String down,
                            String splay_station )
   {
-    TDInstance.secondLastShotId = lastShotId();
+    long sid = TDInstance.sid;
+    return mData.writeShots(sid,tx -> insertManualShot(sid, at, from, to, distance, bearing, clino, extend0, flag0, left, right, up, down, splay_station));
+  }
+
+  static boolean validManualReading(float distance,float bearing,float clino) {
+    float metres = distance / TDSetting.mUnitLength - ManualCalibration.mLength;
+    float degrees = bearing / TDSetting.mUnitAngle;
+    float slope = clino / TDSetting.mUnitAngle - ManualCalibration.mClino;
+    return metres >= 0 && degrees >= 0 && degrees < 360 && slope >= -90 && slope <= 90;
+  }
+
+  private DBlock insertManualShot(long sid, long at, String from, String to,
+                           float distance, float bearing, float clino, long extend0, long flag0,
+                           String left, String right, String up, String down,
+                           String splay_station)
+  {
+    TDInstance.secondLastShotId = mData.getLastShotId(sid);
     DBlock ret = null;
     long time = TDUtil.getTimeStamp();
 
-    distance = distance / TDSetting.mUnitLength - ManualCalibration.mLength;
-    clino    = clino    / TDSetting.mUnitAngle  - ManualCalibration.mClino;
-    float b  = bearing  / TDSetting.mUnitAngle;
-
-    // TDLog.v("APP insert manual shot " + from + "-" + to + " at " + at + " D " + distance + " B " + bearing + " C " + clino + " flag " + flag0 );
-
-    if ( ( distance < 0.0f ) ||
-         ( clino < -90.0f || clino > 90.0f ) ||
-         ( b < 0.0f || b >= 360.0f ) ) {
-      TDToast.makeBad( R.string.illegal_data_value );
+    if (!validManualReading(distance,bearing,clino)) {
+      TDToast.makeBad(R.string.illegal_data_value);
       return null;
     }
+    distance = distance / TDSetting.mUnitLength - ManualCalibration.mLength;
+    clino = clino / TDSetting.mUnitAngle - ManualCalibration.mClino;
     bearing = TDMath.in360( bearing / TDSetting.mUnitAngle - ManualCalibration.mAzimuth );
 
     if ( from != null && to != null && from.length() > 0 ) {
-      // if ( mData.makesCycle( -1L, TDInstance.sid, from, to ) ) {
+      // if ( mData.makesCycle( -1L, sid, from, to ) ) {
       //   TDToast.make( R.string.makes_cycle );
       // } else
       {
         long id = -1;
         // TDLog.Log( TDLog.LOG_SHOT, "manual-shot Data " + distance + " " + bearing + " " + clino );
         boolean horizontal = ( Math.abs( clino ) > TDSetting.mVThreshold );
-        // TDLog.Log( TDLog.LOG_SHOT, "manual-shot SID " + TDInstance.sid + " LRUD " + left + " " + right + " " + up + " " + down);
+        // TDLog.Log( TDLog.LOG_SHOT, "manual-shot SID " + sid + " LRUD " + left + " " + right + " " + up + " " + down);
         if ( StationPolicy.mShotAfterSplays ) {
           // TDLog.v( "[1] manual-shot Data " + distance + " " + bearing + " " + clino );
-          addManualSplays( at, splay_station, left, right, up, down, bearing, horizontal, false );
+          addManualSplays( sid, at, splay_station, left, right, up, down, bearing, horizontal, false );
 
           if ( distance > 0.0f ) {
             if ( at >= 0L ) {
-              id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, distance, bearing, clino, 0.0f, extend0, 0.0, flag0, LegType.NORMAL, 1 );
+              id = mData.insertManualShotAt( sid, at, time, 0, distance, bearing, clino, 0.0f, extend0, 0.0, flag0, LegType.NORMAL, 1 );
               // TDLog.v("APP insert at " + at + " return " + id );
             } else {
-              id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, distance, bearing, clino, 0.0f, extend0, 0.0, flag0, LegType.NORMAL, 1 );
+              id = mData.insertManualShot( sid, -1L, time, 0, distance, bearing, clino, 0.0f, extend0, 0.0, flag0, LegType.NORMAL, 1 );
             }
             // String name = from + "-" + to;
-            mData.updateShotName( id, TDInstance.sid, from, to );
-            if ( mData.checkSiblings( id, TDInstance.sid, from, to, distance, bearing, clino ) ) {
+            mData.updateShotName( id, sid, from, to );
+            if ( mData.checkSiblings( id, sid, from, to, distance, bearing, clino ) ) {
               // TDLog.v("APP insert manual shot detect bad sibling");
               TDToast.makeWarn( R.string.bad_sibling );
             }
-            // mData.updateShotExtend( id, TDInstance.sid, extend0, stretch0 );
-            // mData.updateShotExtend( id, TDInstance.sid, ExtendType.EXTEND_IGNORE, 1 ); // FIXME WHY ???
+            // mData.updateShotExtend( id, sid, extend0, stretch0 );
+            // mData.updateShotExtend( id, sid, ExtendType.EXTEND_IGNORE, 1 ); // FIXME WHY ???
             // FIXME updateDisplay( );
           }
         } else {
           // TDLog.v( "[2] manual-shot Data " + distance + " " + bearing + " " + clino );
           if ( distance > 0.0f ) {
             if ( at >= 0L ) {
-              id = mData.insertManualShotAt( TDInstance.sid, at, time, 0, distance, bearing, clino, 0.0f, extend0, 0.0, flag0, LegType.NORMAL, 1 );
+              id = mData.insertManualShotAt( sid, at, time, 0, distance, bearing, clino, 0.0f, extend0, 0.0, flag0, LegType.NORMAL, 1 );
             } else {
-              id = mData.insertManualShot( TDInstance.sid, -1L, time, 0, distance, bearing, clino, 0.0f, extend0, 0.0, flag0, LegType.NORMAL, 1 );
+              id = mData.insertManualShot( sid, -1L, time, 0, distance, bearing, clino, 0.0f, extend0, 0.0, flag0, LegType.NORMAL, 1 );
             }
             // String name = from + "-" + to;
-            mData.updateShotName( id, TDInstance.sid, from, to );
-            // mData.updateShotExtend( id, TDInstance.sid, extend0, stretch0 );
-            // mData.updateShotExtend( id, TDInstance.sid, ExtendType.EXTEND_IGNORE, 1 );  // FIXME WHY ???
+            mData.updateShotName( id, sid, from, to );
+            // mData.updateShotExtend( id, sid, extend0, stretch0 );
+            // mData.updateShotExtend( id, sid, ExtendType.EXTEND_IGNORE, 1 );  // FIXME WHY ???
             // FIXME updateDisplay( );
           }
-          addManualSplays( at, splay_station, left, right, up, down, bearing, horizontal, false );
+          addManualSplays( sid, at, splay_station, left, right, up, down, bearing, horizontal, false );
         }
-        if ( id >= 0 ) ret = mData.selectShot( id, TDInstance.sid );
+        if ( id >= 0 ) ret = mData.selectShot( id, sid );
       }
     } else {
       TDToast.makeBad( R.string.missing_station );

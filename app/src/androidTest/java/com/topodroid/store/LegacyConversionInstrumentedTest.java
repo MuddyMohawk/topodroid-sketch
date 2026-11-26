@@ -99,7 +99,8 @@ public class LegacyConversionInstrumentedTest {
         assertTrue(c.moveToFirst()); assertEquals("untouched",c.getString(0));
       }
       r.delete(unrelated);
-      assertTrue(run(r,null).isEmpty());
+      List<String> retried = run(r,null);
+      assertTrue(retried.toString(),retried.isEmpty());
     }
   }
 
@@ -141,7 +142,7 @@ public class LegacyConversionInstrumentedTest {
       long assigned = r.id("Replacement");
       assertTrue(assigned > 0 && assigned != original);
       assertEquals(original,r.id("Kitchen"));
-      try (android.database.Cursor c = r.db(assigned).rawQuery("SELECT DISTINCT surveyId FROM shots",null)) {
+      try (android.database.Cursor c = r.db(assigned).rawQuery("SELECT value FROM meta WHERE key='routing_sid' AND EXISTS(SELECT 1 FROM shot)",null)) {
         assertTrue(c.moveToFirst()); assertEquals(assigned,c.getLong(0)); assertFalse(c.moveToNext());
       }
       try (android.database.Cursor c = r.db(assigned).rawQuery("SELECT value FROM meta WHERE key='legacy_source'",null)) {

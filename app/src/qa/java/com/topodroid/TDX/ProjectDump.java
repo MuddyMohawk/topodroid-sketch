@@ -91,7 +91,7 @@ final class ProjectDump {
       directory = new File(TDPath.getSurveyDir(survey));
       line("SURVEY" + fields(row, "name day team declination comment init_station xsections datamode extend created immutable"));
     }
-    try (Cursor row = rows("shots", com.topodroid.store.ShotOrder.ASC)) {
+    try (Cursor row = db.query("shot",null,null,null,null,null, com.topodroid.store.ShotOrder.ASC)) {
       while (row.moveToNext()) {
         int position = row.getPosition() + 1;
         shotPositions.put(number(row,"id"), position);
@@ -103,8 +103,8 @@ final class ProjectDump {
             + " raw=" + raw + fields(row, "idx time comment"));
       }
     }
-    try (Cursor row = rows("originals", "shotId, distance, bearing, clino, depth, datamode")) {
-      while (row.moveToNext()) line("ORIGINAL shot=" + shot(number(row,"shotId")) + fields(row,"d=distance b=bearing c=clino depth datamode"));
+    try (Cursor row = db.query("shot_original",null,null,null,null,null, "shot_id, distance, bearing, clino, depth, datamode")) {
+      while (row.moveToNext()) line("ORIGINAL shot=" + shot(number(row,"shot_id")) + fields(row,"d=distance b=bearing c=clino depth datamode"));
     }
     try (Cursor row = rows("plots", "name")) {
       while (row.moveToNext()) plotNames.put(number(row,"id"), string(row,"name"));

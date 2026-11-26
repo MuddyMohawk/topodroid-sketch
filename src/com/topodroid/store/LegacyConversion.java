@@ -23,6 +23,7 @@ import org.json.JSONObject;
 
 /** Reads public legacy files as bytes. Only the private snapshot is opened by SQLite. */
 public final class LegacyConversion {
+  private static final String[] LEGACY_CHILD_TABLES = {"shots","fixeds","stations","plots","photos","sensors","audios","originals"};
   static final String LEGACY = "distox14.sqlite";
   public interface Progress { void survey(String name, int position, int total); }
   interface Hook { void reached(String step, String name); }
@@ -247,7 +248,7 @@ public final class LegacyConversion {
         try {
           db.execSQL("ATTACH DATABASE ? AS legacy",new Object[]{snapshot.getPath()});
           copyTable(db,"surveys",sid);
-          for (String table : ProjectRegistry.CHILD_TABLES) copyTable(db,table,sid);
+          for (String table : LEGACY_CHILD_TABLES) copyTable(db,table,sid);
           ShotOrder.initializeLegacyOrder(db);
           configs = copyConfigs(legacy,db,sid);
           if (hook != null) hook.reached("copied",name);
@@ -258,7 +259,7 @@ public final class LegacyConversion {
         if (count(db,"surveys","",null) != 1 || count(db,"configs","",null) != configs)
           throw new IOException("Survey or config verification failed");
         String[] args = { Long.toString(sid) };
-        for (String table : ProjectRegistry.CHILD_TABLES) {
+        for (String table : LEGACY_CHILD_TABLES) {
           if (count(db,table,"",null) != count(legacy,table," WHERE surveyId=?",args))
             throw new IOException("Row count mismatch in " + table);
         }

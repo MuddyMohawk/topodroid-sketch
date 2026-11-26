@@ -97,6 +97,7 @@ public class ImportZipTask extends ImportTask
         TDToast.makeBad( R.string.import_already );
       } else {
         mMain.get().updateDisplay( );
+        mMain.get().showProjectNotices();
         if ( result == 1 ) {
           TDToast.makeWarn( R.string.import_zip_newer );
         } else { // result == 0

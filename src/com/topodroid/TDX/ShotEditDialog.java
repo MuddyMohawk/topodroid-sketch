@@ -644,6 +644,19 @@ class ShotEditDialog extends MyDialog
    */
   private boolean saveDBlock()
   {
+    try {
+      return TopoDroidApp.mData.writeShots(TDInstance.sid,tx -> saveEdits());
+    } catch (com.topodroid.store.StoreException failure) {
+      mParent.updateDisplay();
+      DBlock stored = TopoDroidApp.mData.selectShot(mBlk.mId,TDInstance.sid);
+      if (stored != null) mBlk = stored;
+      TDToast.makeBad(failure.getMessage());
+      return false;
+    }
+  }
+
+  private boolean saveEdits()
+  {
     // add LRUD at station if any is checked and data have been entered
     // String station = null;
     // if ( mRBfrom.isChecked() ) {
@@ -714,6 +727,18 @@ class ShotEditDialog extends MyDialog
     }
     // TDLog.v( "<" + shot_from + "-" + shot_to + "> do backleg " + can_do_backleg + " value " + backleg_val );
 
+    float lengthOrDepth = 0, bearing = 0, clinoOrLength = 0;
+    boolean diving = TDInstance.datamode == SurveyInfo.DATAMODE_DIVING;
+    if (editable) {
+      try {
+        lengthOrDepth = Float.parseFloat(mETdistance.getText().toString()) / TDSetting.mUnitLength;
+        bearing = Float.parseFloat(mETbearing.getText().toString()) / TDSetting.mUnitAngle;
+        clinoOrLength = Float.parseFloat(mETclino.getText().toString()) / (diving ? TDSetting.mUnitLength : TDSetting.mUnitAngle);
+      } catch (NumberFormatException e) {
+        TDToast.makeWarn(R.string.error_invalid_number);
+        return false;
+      }
+    }
     long flag = DBlock.FLAG_SURVEY;
     if ( TDLevel.overNormal ) {
       if ( mRBdup.isChecked() )       { flag = DBlock.FLAG_DUPLICATE; }
@@ -837,23 +862,9 @@ class ShotEditDialog extends MyDialog
     }
     // mParent.scrollTo( mPos );
 
-    if ( editable ) {
-      try {
-	if ( TDInstance.datamode == SurveyInfo.DATAMODE_DIVING ) {
-          float p = Float.parseFloat( mETdistance.getText().toString() ) / TDSetting.mUnitLength;
-	  float b = Float.parseFloat( mETbearing.getText().toString() )  / TDSetting.mUnitAngle;
-          float d = Float.parseFloat( mETclino.getText().toString() )    / TDSetting.mUnitLength;
-          mParent.updateShotDepthBearingDistance( p, b, d, mBlk );
-	} else { // SurveyInfo.DATAMODE_DEPTH
-          float d = Float.parseFloat( mETdistance.getText().toString() ) / TDSetting.mUnitLength;
-	  float b = Float.parseFloat( mETbearing.getText().toString() )  / TDSetting.mUnitAngle;
-          float c = Float.parseFloat( mETclino.getText().toString() )    / TDSetting.mUnitAngle;
-          mParent.updateShotDistanceBearingClino( d, b, c, mBlk );
-	}
-      } catch (NumberFormatException e ) {
-        TDLog.e( e.getMessage() );
-        return false;
-      }
+    if (editable) {
+      if (diving) mParent.updateShotDepthBearingDistance(lengthOrDepth,bearing,clinoOrLength,mBlk);
+      else mParent.updateShotDistanceBearingClino(lengthOrDepth,bearing,clinoOrLength,mBlk);
     }
 
     // if ( renumber ) {

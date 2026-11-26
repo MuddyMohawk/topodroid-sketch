@@ -12,6 +12,11 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.zip.ZipOutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.Until;
+import androidx.test.uiautomator.UiDevice;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -48,6 +53,91 @@ public class ProjectDumpInstrumentedTest {
         assertEquals("A",row.getString(4));
         assertEquals(1,row.getInt(5));
       }
+    }
+  }
+
+  private static void writeZipWithTwoMissingOriginals(File archive) throws IOException {
+    assertTrue(QaFixtureRule.owns(archive));
+    try (ZipInputStream in = new ZipInputStream(ProjectDumpFixtures.asset("fixtures/Kitchen.zip"));
+         ZipOutputStream out = new ZipOutputStream(new FileOutputStream(archive))) {
+      ZipEntry entry;
+      while ((entry = in.getNextEntry()) != null) {
+        out.putNextEntry(new ZipEntry(entry.getName()));
+        if ("survey.sql".equals(entry.getName())) {
+          ByteArrayOutputStream content = new ByteArrayOutputStream();
+          ProjectDumpFixtures.copy(in,content);
+          String sql = content.toString("UTF-8");
+          int firstShot = sql.indexOf("INSERT into shots ");
+          int validOriginal = sql.indexOf("INSERT into originals ");
+          assertTrue(validOriginal > 0 && validOriginal < firstShot);
+          String orphan = "INSERT into originals values( 1, 99999, 8.25, 90, 2, 0, 0 );\n";
+          sql = sql.substring(0,firstShot) + orphan + sql.substring(firstShot) + orphan;
+          out.write(sql.getBytes(StandardCharsets.UTF_8));
+        } else ProjectDumpFixtures.copy(in,out);
+        out.closeEntry();
+      }
+    }
+  }
+
+  private static final String RECOVERY_NOTICE =
+      "Kitchen: Skipped 2 original measurements because the corresponding shot was missing from the ZIP.";
+
+  @TestTier(TestTier.Tier.UI)
+  @Test public void importingPartialZipShowsTheSkippedCountOnTheSurveyList() throws Exception {
+    VisualTestSupport ui = new VisualTestSupport("zip_recovery_notice");
+    try {
+      ui.prepareForCase(Collections.emptyList());
+      ui.launchMainWindowOnAnyDevice();
+      File archive = ui.getZipFile("Kitchen");
+      writeZipWithTwoMissingOriginals(archive);
+      InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> TopoDroidApp.mMainActivity.importZipFile(archive.getName()));
+      UiDevice device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+      assertTrue("Missing recovery dialog",device.wait(Until.hasObject(By.text(RECOVERY_NOTICE)),15000));
+      assertTrue(TopoDroidApp.mData.getSurveyId("Kitchen") > 0);
+      assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+      device.pressBack();
+    } finally { ui.finish(); }
+  }
+
+  @Test public void nativeZipRecoversValidReadingsAndReportsOnlyTheMissingParents() throws Exception {
+    File archive = new File(QaFixtureRule.root(),"partial-originals.zip");
+    writeZipWithTwoMissingOriginals(archive);
+    byte[] source = LegacySketchJournalFixture.read(archive);
+    try (InputStream in = new FileInputStream(archive)) { assertTrue(Archiver.getOkManifest(fixtures.app,in) >= 0); }
+    try (InputStream in = new FileInputStream(archive)) { assertTrue(Archiver.unArchive(fixtures.app,in) >= 0); }
+    assertArrayEquals(source,LegacySketchJournalFixture.read(archive));
+    TopoDroidApp.mData.closeDatabase();
+    fixtures.open();
+    assertEquals(golden("Kitchen"),dumpTwice(fixtures.activate("Kitchen")));
+    assertEquals(Collections.singletonList(RECOVERY_NOTICE),
+        TopoDroidApp.mData.takeConversionProblems());
+    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+  }
+
+  @Test public void versionSixProjectKeepsShotIdsOrderAndOriginalMeasurements() throws Exception {
+    fixtures.importFileProject("Kitchen");
+    File database = new File(TDPath.getSurveyDir("Kitchen"),ProjectStore.FILE_NAME);
+    TopoDroidApp.mData.closeDatabase();
+    assertTrue(QaFixtureRule.owns(database));
+    assertTrue(SQLiteDatabase.deleteDatabase(database));
+    try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v6.sqlite");
+         OutputStream out = new FileOutputStream(database)) { ProjectDumpFixtures.copy(in,out); }
+    List<String> before = new ArrayList<>();
+    try (SQLiteDatabase old = ProjectStore.openReader(database)) {
+      assertEquals(6,old.getVersion());
+      try (Cursor c = old.rawQuery("SELECT id,ord,hex(cast(distance AS blob)) FROM shots ORDER BY ord,id",null)) {
+        while (c.moveToNext()) before.add(c.getLong(0)+"/"+c.getString(1)+"/"+c.getString(2));
+      }
+    }
+    fixtures.open();
+    long sid = TopoDroidApp.mData.getSurveyId("Kitchen");
+    assertEquals(golden("Kitchen"),dumpTwice(sid));
+    try (ProjectStore project = ProjectStore.open(database);
+         Cursor c = project.db().rawQuery("SELECT id,ord,hex(cast(distance AS blob)) FROM shot ORDER BY ord,id",null)) {
+      List<String> after = new ArrayList<>();
+      while (c.moveToNext()) after.add(c.getLong(0)+"/"+c.getString(1)+"/"+c.getString(2));
+      assertEquals(before,after);
+      try (Cursor fk = project.db().rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
     }
   }
 
@@ -118,7 +208,7 @@ public class ProjectDumpInstrumentedTest {
       while (rows.moveToNext()) { ids.add(rows.getLong(0)); lengths.add(rows.getDouble(1)); }
     }
     try (ProjectStore migrated = ProjectStore.open(file);
-         Cursor rows = migrated.db().rawQuery("SELECT id,distance,ord FROM shots ORDER BY ord,id", null)) {
+         Cursor rows = migrated.db().rawQuery("SELECT id,distance,ord FROM shot ORDER BY ord,id", null)) {
       assertEquals(ids.size(), rows.getCount());
       String key = com.topodroid.store.OrderKey.first();
       for (int i = 0; rows.moveToNext(); ++i) {
@@ -628,7 +718,7 @@ public class ProjectDumpInstrumentedTest {
 
   private static List<Long> ids(SQLiteDatabase db,String table,long sid) {
     List<Long> result = new ArrayList<>();
-    try (Cursor row = db.rawQuery("SELECT id FROM " + table + " WHERE surveyId=? ORDER BY id",new String[]{Long.toString(sid)})) {
+    try (Cursor row = db.rawQuery("SELECT id FROM " + table + " ORDER BY id",null)) {
       while (row.moveToNext()) result.add(row.getLong(0));
     }
     return result;
@@ -636,7 +726,7 @@ public class ProjectDumpInstrumentedTest {
 
   // This test owns the second Kitchen import, including its files. Each domain has a distinct offset.
   private static void rekeyKitchen(SQLiteDatabase db,long sid) throws IOException {
-    List<String> tables = Arrays.asList("shots","plots","photos","audios","sensors","fixeds");
+    List<String> tables = Arrays.asList("shot","plots","photos","audios","sensors","fixeds");
     Map<String,List<Long>> before = new HashMap<>();
     for (String table : tables) before.put(table,ids(db,table,sid));
     Map<String,Integer> offsets = new HashMap<>();
@@ -667,23 +757,24 @@ public class ProjectDumpInstrumentedTest {
     }
     db.beginTransaction();
     try {
+      db.execSQL("PRAGMA defer_foreign_keys=ON");
       for (String table : tables) {
         assertFalse(table,before.get(table).isEmpty());
-        db.execSQL("UPDATE "+table+" SET id=id+? WHERE surveyId=?",new Object[]{offsets.get(table),sid});
+        db.execSQL("UPDATE "+table+" SET id=id+?",new Object[]{offsets.get(table)});
         List<Long> expected = new ArrayList<>();
         for (long id : before.get(table)) expected.add(id + offsets.get(table));
         assertEquals(table,expected,ids(db,table,sid));
       }
-      db.execSQL("UPDATE originals SET shotId=shotId+? WHERE surveyId=?", new Object[]{offsets.get("shots"),sid});
+      db.execSQL("UPDATE shot_original SET shot_id=shot_id+?", new Object[]{offsets.get("shot")});
       for (String table : Arrays.asList("photos","audios","sensors")) {
-        db.execSQL("UPDATE "+table+" SET shotId=shotId+? WHERE surveyId=? AND reftype=1",new Object[]{offsets.get("shots"),sid});
+        db.execSQL("UPDATE "+table+" SET shotId=shotId+? WHERE surveyId=? AND reftype=1",new Object[]{offsets.get("shot"),sid});
         db.execSQL("UPDATE "+table+" SET shotId=shotId+? WHERE surveyId=? AND reftype IN (2,3)",new Object[]{offsets.get("plots"),sid});
       }
       db.execSQL("UPDATE stations SET photoId=photoId+? WHERE surveyId=? AND photoId>0",new Object[]{offsets.get("photos"),sid});
       for (PlotInfo plot : plots) {
         if (com.topodroid.types.PlotType.isMultilegSection(plot.type,plot.view)) {
           db.execSQL("UPDATE plots SET start=? WHERE surveyId=? AND id=?",
-              new Object[]{rekeyLegs(plot.start,offsets.get("shots")),sid,plot.id+offsets.get("plots")});
+              new Object[]{rekeyLegs(plot.start,offsets.get("shot")),sid,plot.id+offsets.get("plots")});
         }
       }
       db.execSQL("UPDATE configs SET value=? WHERE key=?",new Object[]{SketchSummary.encodeOrder(newOrder),SketchManagementService.orderKey(sid)});
@@ -714,25 +805,25 @@ public class ProjectDumpInstrumentedTest {
         }
         assertEquals(baseline,ProjectDump.dump(sid));
       }
-      List<Long> shots = ids(db,"shots",sid);
+      List<Long> shots = ids(db,"shot",sid);
       long a = shots.get(0), b = shots.get(1);
       String firstKey = TopoDroidApp.mData.selectShot(a,sid).mOrd;
       String secondKey = TopoDroidApp.mData.selectShot(b,sid).mOrd;
-      String orderUpdate = "UPDATE shots SET ord=CASE WHEN id="+a+" THEN '%s' ELSE '%s' END WHERE id IN ("+a+","+b+")";
+      String orderUpdate = "UPDATE shot SET ord=CASE WHEN id="+a+" THEN '%s' ELSE '%s' END WHERE id IN ("+a+","+b+")";
       String[] changes = {
-        "UPDATE shots SET distance=distance+0.0000000001 WHERE id="+a,
+        "UPDATE shot SET distance=distance+0.0000000001 WHERE id="+a,
         "UPDATE photos SET shotId="+b+" WHERE id="+photo,
         String.format(Locale.US,orderUpdate,secondKey,firstKey)
       };
       String[] reversals = {
-        "UPDATE shots SET distance=6.25 WHERE id="+a,
+        "UPDATE shot SET distance=6.25 WHERE id="+a,
         "UPDATE photos SET shotId="+a+" WHERE id="+photo,
         String.format(Locale.US,orderUpdate,firstKey,secondKey)
       };
       for (int i=0; i<changes.length; i++) {
-        db.execSQL(changes[i]+" AND surveyId=?",new Object[]{sid});
+        db.execSQL(changes[i]);
         assertNotEquals(changes[i],baseline,ProjectDump.dump(sid));
-        db.execSQL(reversals[i]+" AND surveyId=?",new Object[]{sid});
+        db.execSQL(reversals[i]);
         assertEquals(baseline,ProjectDump.dump(sid));
       }
     }

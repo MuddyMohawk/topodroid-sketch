@@ -664,11 +664,13 @@ public class ShotWindow extends Activity
         }
 
         // mNrDevices = mApp_mData.getCountDevices( TDInstance.sid );
-        if ( StationPolicy.doBacksight() || StationPolicy.doTripod() ) {
-          // FIXME UNTESTED it was: ret = mApp.assignStationsAll( mDataAdapter.getItems( ) ); 
-          ret = mApp.assignStationsAll( mDataAdapter.getItemsForAssign( 2 ) ); // from the 2-nd last leg
-        } else {
-          ret = mApp.assignStationsAll( mDataAdapter.getItemsForAssign( 1 ) ); // from 1-st last leg
+        int previousLegs = StationPolicy.doBacksight() || StationPolicy.doTripod() ? 2 : 1;
+        try {
+          ret = mApp.assignStationsAll(mDataAdapter.getItemsForAssign(previousLegs));
+        } catch (com.topodroid.store.StoreException failure) {
+          updateDisplay();
+          TDToast.makeBad(failure.getMessage());
+          return;
         }
         // mApp_mData.getShotName( TDInstance.sid, blk );
         // TDLog.v( TAG + "data shot window block " + blk.mId + " station assign return " + ret );
@@ -2374,15 +2376,7 @@ public class ShotWindow extends Activity
   {
     // TDLog.v( TAG + "update shot DBC length " + d );
     if ( Math.abs( blk.mLength - d ) < 0.1 && Math.abs( blk.mBearing - b ) < 0.2 && Math.abs( blk.mClino - c ) < 0.2 ) return;
-    if ( ! blk.isManual() ) {
-      if ( ! blk.isTampered() ) {
-        // TDLog.v( "update shot DBC tampered " + blk.mLength + " " + blk.mBearing + " " + blk.mClino + " -> " + d + " " + b + " " + c );
-        blk.setTampered();
-        // mApp_mData.saveShotDistanceBearingClino( TDInstance.sid, blk.mId, blk.mFlag, blk.mLength, blk.mBearing, blk.mClino, 0 ); // 0: mode normal
-        mApp_mData.saveShotDistanceBearingClino( TDInstance.sid, blk );
-      }
-    }
-    mApp_mData.updateShotDistanceBearingClino( blk.mId, TDInstance.sid, d, b, c );
+    mApp_mData.editShotMeasurement(TDInstance.sid,blk,d,b,c,false);
     checkSiblings( blk, blk.mFrom, blk.mTo, d, b, c );
     blk.mLength  = d;
     blk.mBearing = b;
@@ -2402,14 +2396,7 @@ public class ShotWindow extends Activity
   {
     // TDLog.v( TAG + "update shot DBC length " + d );
     if ( Math.abs( blk.mLength - d ) < 0.1 && Math.abs( blk.mBearing - b ) < 0.2 && Math.abs( blk.mDepth - p ) < 0.2 ) return;
-    if ( ! blk.isManual() ) {
-      if ( ! blk.isTampered() ) {
-        blk.setTampered();
-        // mApp_mData.saveShotDepthBearingDistance( TDInstance.sid, blk.mId, blk.mFlag, blk.mDepth, blk.mBearing, blk.mLength, 1 ); // 1: mode diving
-        mApp_mData.saveShotDepthBearingDistance( TDInstance.sid, blk );
-      }
-    }
-    mApp_mData.updateShotDepthBearingDistance( blk.mId, TDInstance.sid, p, b, d );
+    mApp_mData.editShotMeasurement(TDInstance.sid,blk,d,b,p,true);
     checkSiblings( blk, blk.mFrom, blk.mTo, d, b, p );
     blk.mLength  = d;
     blk.mBearing = b;
@@ -2729,6 +2716,18 @@ public class ShotWindow extends Activity
    */
   private void doRenumberBlocks( List< DBlock > blks, String from, String to )  // RENUMBER SELECTED BLOCKS
   {
+    try {
+      mApp_mData.writeShots(TDInstance.sid,tx -> {
+        renumberSelection(blks,from,to);
+        return null;
+      });
+    } catch (com.topodroid.store.StoreException failure) {
+      updateDisplay();
+      TDToast.makeBad(failure.getMessage());
+    }
+  }
+
+  private void renumberSelection(List<DBlock> blks,String from,String to) {
     // TDLog.v( "do Renumber Blocks - size " + blks.size() + " FROM <" + from + "> TO <" + to + ">" );
     if ( from.length() == 0 && to.length() == 0 ) {
       for ( DBlock b : blks ) {

@@ -148,7 +148,7 @@ public class StoreGatewayInstrumentedTest {
     store.write(tx -> { tx.remove("sample",id); return null; });
     assertThrows(StoreException.class, () -> store.write(tx -> { tx.update("sample",id,value("no")); return null; }));
     assertThrows(StoreException.class, () -> store.write(tx -> { tx.restore("sample",999); return null; }));
-    assertThrows(StoreException.class, () -> store.write(tx -> tx.insert("shots",value("no"))));
+    assertThrows(StoreException.class, () -> store.write(tx -> tx.insert("shot",value("no"))));
     assertThrows(SQLiteException.class, () -> store.db().execSQL("UPDATE sample SET value='raw'"));
     assertThrows(SQLiteException.class, () -> store.db().execSQL("UPDATE sample SET uuid=randomblob(16),local_seq=3"));
     assertThrows(SQLiteException.class, () -> store.db().execSQL("DELETE FROM sample"));

@@ -30,18 +30,18 @@ public class SurveyTransferInstrumentedTest {
     try (ProjectStore source=ProjectStore.open(ProjectRegistry.file(root,"Source"));
          ProjectStore target=ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
       SQLiteDatabase from=source.db(), to=target.db();
-      from.execSQL("INSERT INTO shots (surveyId,id,distance) VALUES (?,14,12.3456789012)",new Object[]{a});
-      from.execSQL("INSERT INTO originals (surveyId,shotId,distance) VALUES (?,14,9.8765432109)",new Object[]{a});
-      from.execSQL("CREATE TRIGGER refuse_remove BEFORE DELETE ON shots BEGIN SELECT RAISE(ABORT,'injected source failure'); END");
+      from.execSQL("INSERT INTO shot (id,distance,bearing,clino,ord) VALUES (14,12.3456789012,2,3,'A')");
+      from.execSQL("INSERT INTO shot_original (shot_id,distance) VALUES (14,9.8765432109)");
+      from.execSQL("CREATE TRIGGER refuse_remove BEFORE DELETE ON shot BEGIN SELECT RAISE(ABORT,'injected source failure'); END");
       assertFalse(data.moveShotsBetweenSurveys(a,14,b));
-      assertEquals(1,scalar(from,"SELECT count(*) FROM shots"));
-      assertEquals(1,scalar(to,"SELECT count(*) FROM shots WHERE distance=12.3456789012"));
+      assertEquals(1,scalar(from,"SELECT count(*) FROM shot"));
+      assertEquals(1,scalar(to,"SELECT count(*) FROM shot WHERE distance=12.3456789012"));
       from.execSQL("DROP TRIGGER refuse_remove");
       assertTrue(data.moveShotsBetweenSurveys(a,14,b));
-      assertEquals(0,scalar(from,"SELECT count(*) FROM shots"));
-      assertEquals(0,scalar(from,"SELECT count(*) FROM originals"));
-      assertEquals(1,scalar(to,"SELECT count(*) FROM shots"));
-      assertEquals(1,scalar(to,"SELECT count(*) FROM originals JOIN shots ON shots.id=originals.shotId WHERE originals.distance=9.8765432109"));
+      assertEquals(0,scalar(from,"SELECT count(*) FROM shot"));
+      assertEquals(0,scalar(from,"SELECT count(*) FROM shot_original"));
+      assertEquals(1,scalar(to,"SELECT count(*) FROM shot"));
+      assertEquals(1,scalar(to,"SELECT count(*) FROM shot_original JOIN shot ON shot.id=shot_original.shot_id WHERE shot_original.distance=9.8765432109"));
       assertEquals(0,scalar(to,"SELECT count(*) FROM meta WHERE key LIKE 'pending_transfer:%'"));
     }
   }
@@ -57,8 +57,8 @@ public class SurveyTransferInstrumentedTest {
     try (ProjectStore source = ProjectStore.open(ProjectRegistry.file(root,"Source"));
          ProjectStore target = ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
       com.topodroid.store.SketchImport.importPlot(source,plot,frozen);
-      source.db().execSQL("INSERT INTO shots (surveyId,id,fStation,tStation) VALUES (?,40,'A','B')",new Object[]{oldSid});
-      source.db().execSQL("CREATE TRIGGER fail_split BEFORE DELETE ON shots BEGIN SELECT RAISE(ABORT,'injected failure'); END");
+      source.db().execSQL("INSERT INTO shot (id,fStation,tStation,distance,bearing,clino,ord) VALUES (40,'A','B',1,2,3,'A')");
+      source.db().execSQL("CREATE TRIGGER fail_split BEFORE DELETE ON shot BEGIN SELECT RAISE(ABORT,'injected failure'); END");
       assertFalse(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
       String live = "SELECT count(*) FROM sketch_item WHERE deleted=0";
       long count = scalar(source.db(),live);
@@ -83,14 +83,14 @@ public class SurveyTransferInstrumentedTest {
     ProjectDumpFixtures.write(photo,bytes);
     try (ProjectStore source=ProjectStore.open(ProjectRegistry.file(root,"Source"));
          ProjectStore target=ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
-      source.db().execSQL("INSERT INTO shots (surveyId,id,fStation,tStation) VALUES (?,40,'A','B')",new Object[]{a});
+      source.db().execSQL("INSERT INTO shot (id,fStation,tStation,distance,bearing,clino,ord) VALUES (40,'A','B',1,2,3,'A')");
       source.db().execSQL("INSERT INTO stations (surveyId,name) VALUES (?,'B')",new Object[]{a});
       com.topodroid.store.AssetStore sourceAssets = new com.topodroid.store.AssetStore(source);
       long attachment = sourceAssets.put(photo,com.topodroid.store.AssetStore.PHOTO,"jpg");
       source.db().execSQL("INSERT INTO photos (surveyId,id,shotId,reftype,asset_id) VALUES (?,7,40,1,?)",new Object[]{a,attachment});
       data.transferShots(b,a,40);
-      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM shots"));
-      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM shots JOIN photos ON shots.id=photos.shotId"));
+      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM shot"));
+      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM shot JOIN photos ON shot.id=photos.shotId"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations WHERE name='B'"));
       File transferred = new File(SurveyAssets.photoPath(b,7));
       assertArrayEquals(bytes,LegacySketchJournalFixture.read(transferred));

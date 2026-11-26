@@ -28,10 +28,14 @@ public class SurveySchemaInstrumentedTest {
   @Rule public final QaFixtureRule fixture = new QaFixtureRule();
 
   private static File previous(File root) throws Exception {
+    return previous(root,5);
+  }
+
+  private static File previous(File root,int version) throws Exception {
     File file = ProjectRegistry.file(root,"Kitchen");
     assertTrue(file.getParentFile().mkdirs());
     try (InputStream in = InstrumentationRegistry.getInstrumentation().getContext().getAssets()
-             .open("fixtures/schema/kitchen-v5.sqlite");
+             .open("fixtures/schema/kitchen-v"+version+".sqlite");
          FileOutputStream out = new FileOutputStream(file)) {
       byte[] bytes = new byte[8192];
       int n;
@@ -115,6 +119,55 @@ public class SurveySchemaInstrumentedTest {
     }
   }
 
+  @Test public void shotMigrationReportsMissingParentsAndDefaultsOnce() throws Exception {
+    File root = new File(QaFixtureRule.root(),"shot-report");
+    File file = previous(root,6);
+    try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("INSERT INTO originals(surveyId,shotId) VALUES(2,90001),(2,NULL)");
+      old.execSQL("UPDATE shots SET address=NULL,millis=NULL WHERE id=1");
+    }
+    try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
+      SQLiteDatabase db = registry.db(registry.id("Kitchen"));
+      assertEquals("1",value(db,"SELECT count(*) FROM shot_original WHERE shot_id=1"));
+      assertEquals("1",value(db,"SELECT address='' AND millis IS NULL FROM shot WHERE id=1"));
+      List<String> notices = registry.takeMigrationNotices();
+      assertEquals(1,notices.size());
+      assertTrue(notices.get(0),notices.get(0).contains("Original measurements without a shot: 2"));
+      assertTrue(notices.get(0),notices.get(0).contains("shots.address defaulted: 1"));
+      violates(db,"INSERT INTO shot_original(shot_id) VALUES(90001)");
+      violates(db,"DELETE FROM shot WHERE id=1");
+      violates(db,"INSERT INTO shot(id,distance,bearing,clino,ord) VALUES(1,1,1,1,'A')");
+      violates(db,"UPDATE shot SET ord='' WHERE id=1");
+      violates(db,"UPDATE shot SET distance=NULL WHERE id=1");
+      assertEquals("1",value(db,"SELECT count(*) FROM shot_original"));
+    }
+    try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) { assertTrue(reopened.takeMigrationNotices().isEmpty()); }
+  }
+
+  @Test public void invalidShotMigrationLeavesEveryOriginalRowAvailable() throws Exception {
+    String[] edits = {"UPDATE shots SET distance='bad' WHERE id=1","UPDATE shots SET ord='' WHERE id=1",
+        "UPDATE shots SET surveyId=999 WHERE id=1","INSERT INTO shots SELECT * FROM shots LIMIT 1",
+        "UPDATE originals SET bearing='bad'","UPDATE shots SET clino=NULL WHERE id=1"};
+    for (int i=0; i<edits.length; ++i) {
+      File file = previous(new File(QaFixtureRule.root(),"bad-shot-"+i),6);
+      String revision, count;
+      try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+        old.execSQL(edits[i]);
+        revision = value(old,"SELECT value FROM meta WHERE key='revision'");
+        count = value(old,"SELECT count(*) FROM shots");
+      }
+      try (ProjectStore ignored = ProjectStore.open(file)) { fail(edits[i]); }
+      catch (StoreException expected) { assertFalse(expected.getMessage().isEmpty()); }
+      try (SQLiteDatabase old = ProjectStore.openReader(file)) {
+        assertEquals(6,old.getVersion());
+        assertEquals(count,value(old,"SELECT count(*) FROM shots"));
+        assertEquals("1",value(old,"SELECT count(*) FROM originals"));
+        assertEquals(revision,value(old,"SELECT value FROM meta WHERE key='revision'"));
+        assertEquals("0",value(old,"SELECT count(*) FROM sqlite_master WHERE name IN ('new_shot','shot','shot_original')"));
+      }
+    }
+  }
+
   @Test public void noteAndAllFiveAssetOwnersSurviveWithTheirOriginalBytes() throws Exception {
     File dir = new File(QaFixtureRule.root(),"media");
     assertTrue(dir.mkdir());
@@ -128,7 +181,7 @@ public class SurveySchemaInstrumentedTest {
       old.db().execSQL("INSERT INTO surveys(id,name,note) VALUES(43,'Media','Line one'||char(10)||'café')");
       AssetStore assets = new AssetStore(old);
       for (int i=0; i<ids.length; ++i) ids[i]=assets.put(new ByteArrayInputStream(new byte[]{(byte)(10+i)}),kinds[i],exts[i],null);
-      old.db().execSQL("INSERT INTO shots(surveyId,id,ord) VALUES(43,19,'V00000')");
+      old.db().execSQL("INSERT INTO shots(surveyId,id,ord,distance,bearing,clino) VALUES(43,19,'V00000',1,2,3)");
       old.db().execSQL("INSERT INTO photos(surveyId,id,shotId,reftype,asset_id) VALUES(43,2,19,1,?)",new Object[]{ids[0]});
       old.db().execSQL("INSERT INTO audios(surveyId,id,shotId,reftype,asset_id) VALUES(43,3,19,1,?)",new Object[]{ids[1]});
       old.db().execSQL("INSERT INTO plots(surveyId,id,name,section_jpg_asset_id,section_png_asset_id) VALUES(43,7,'xx0',?,?)",new Object[]{ids[2],ids[3]});
@@ -159,6 +212,16 @@ public class SurveySchemaInstrumentedTest {
         }
       }
     }
+  }
+
+  @Test public void missingProjectReportsTheDeviceWriteFailure() {
+    AtomicReference<StoreException> reported = new AtomicReference<>();
+    StoreFailureHandler.setHandler(reported::set);
+    try {
+      StoreException failure = assertThrows(StoreException.class,() ->
+          TopoDroidApp.mData.insertDistoXShot(-1,-1,10,90,0,0,1,0,"",0));
+      assertSame(failure,reported.get());
+    } finally { StoreFailureHandler.setHandler(null); }
   }
 
   @Test public void failedPublicHeaderWriteRollsBackAndReportsTheSameError() throws Exception {

@@ -160,6 +160,15 @@ class UndeleteDialog extends MyDialog
   @Override
   public void onClick(View v) 
   {
+    try {
+      applySelection(v);
+    } catch (com.topodroid.store.StoreException failure) {
+      mParent.updateDisplay();
+      TDToast.makeBad(failure.getMessage());
+    }
+  }
+
+  private void applySelection(View v) {
     // TDLog.v( "UndeleteDialog onClick() " + v.getId() );
     if ( v.getId() == R.id.button_status ) {
       incrementStatus( );
@@ -207,15 +216,15 @@ class UndeleteDialog extends MyDialog
     // TDLog.v("Append buffer " + mDBlockBuffer.size() );
     if ( mDBlockBuffer == null || mDBlockBuffer.size() == 0 ) return;
     if ( mCBbufferSorted.isChecked() ) mDBlockBuffer.sort();
-    long bid = -1L;
-    for ( DBlock blk : mDBlockBuffer.getBuffer() ) {
-      if ( bid == -1L ) {
-        bid = mData.insertDBlockShot( mSid, blk );
-      } else {
-        mData.insertDBlockShot( mSid, blk );
+    mData.writeShots(mSid,tx -> {
+      long first = -1L;
+      for (DBlock block : mDBlockBuffer.getBuffer()) {
+        long id = mData.insertDBlockShot(mSid,block);
+        if (first < 0) first = id;
       }
-    }
-    if ( bid >= 0 ) mParent.renumberShotsFrom( bid ); // 20251205
+      if (first >= 0) mParent.renumberShotsFrom(first);
+      return null;
+    });
     mParent.updateDisplay(); // this recomputes DistoX accuracy
   }
 
@@ -233,42 +242,28 @@ class UndeleteDialog extends MyDialog
           }
         }
         break;
-      case 1:
-        if ( mShots1 != null ) {
-          for ( UndeleteItem item : mShots1 ) if ( item.flag ) {
-            update = true;
-            mData.undeleteShot( item.id, mSid );
-          }
-        }
-        break;
-      case 2:
-        if ( mShots2 != null ) {
-          for ( UndeleteItem item : mShots2 ) if ( item.flag ) {
-            update = true;
-            mData.undeleteShot( item.id, mSid );
-          }
-        }
-        break;
-      case 3:
-        if ( mShots3 != null ) {
-          for ( UndeleteItem item : mShots3 ) if ( item.flag ) {
-            update = true;
-            mData.undeleteShot( item.id, mSid );
-          }
-        }
-        break;
-      case 4: // BLUNDER
-        if ( /* TDSetting.mBlunderShot && */ mShots4 != null ) { 
-          for ( UndeleteItem item : mShots4 ) if ( item.flag ) {
-            update = true;
-            mData.undeleteShot( item.id, mSid );
-          }
-        }
-        break;
+      case 1: update = recoverShots(mShots1); break;
+      case 2: update = recoverShots(mShots2); break;
+      case 3: update = recoverShots(mShots3); break;
+      case 4: update = recoverShots(mShots4); break;
     }
     if ( update ) {
       mParent.updateDisplay(); // this recomputes DistoX accuracy
     }
+  }
+
+  private boolean recoverShots(java.util.List<UndeleteItem> selected) {
+    if (selected == null) return false;
+    return mData.writeShots(mSid,tx -> {
+      boolean recovered = false;
+      for (UndeleteItem item : selected) {
+        if (item.flag) {
+          mData.undeleteShot(item.id,mSid);
+          recovered = true;
+        }
+      }
+      return recovered;
+    });
   }
 
   @Override

@@ -397,9 +397,56 @@ class ShotNewDialog extends MyDialog
     return bx;
   }
 
-  /** react to a user taps // FIXME synchronized ?
-   * @param v    tapped view
-   */
+  private DBlock saveManualGroup(String from,String to,String distance,String backDistance,String bearing,
+      String backBearing,String clino,String backClino,long extend,long backExtend) {
+    boolean forward = !bearing.isEmpty() && !clino.isEmpty();
+    boolean reverse = !backBearing.isEmpty() && !backClino.isEmpty();
+    boolean leg = !to.isEmpty();
+    if (!forward && !reverse) return null;
+    String station = null;
+    if (leg) {
+      mLRUDatTo = mCBsplayAtTo.isChecked();
+      station = mLRUDatTo ? to : from;
+      if (distance.isEmpty()) distance = backDistance;
+      if (backDistance.isEmpty()) backDistance = distance;
+    }
+    final String splayStation = station;
+    boolean pair = leg && forward && reverse;
+    ManualReading main = forward ? new ManualReading(distance,bearing,clino) : new ManualReading(backDistance,backBearing,backClino);
+    ManualReading back = pair ? new ManualReading(backDistance,backBearing,backClino) : null;
+    if (!main.valid() || (back != null && !back.valid())) {
+      TDToast.makeBad(R.string.illegal_data_value);
+      return null;
+    }
+    return TopoDroidApp.mData.writeShots(TDInstance.sid,tx -> {
+      if (back != null) insertReading(to,from,back,backExtend,DBlock.FLAG_BACKSHOT,null);
+      return forward ? insertReading(from,to,main,extend,DBlock.FLAG_SURVEY,splayStation)
+          : insertReading(to,from,main,backExtend,DBlock.FLAG_SURVEY,splayStation);
+    });
+  }
+
+  private final class ManualReading {
+    final float distance, bearing, clino;
+
+    ManualReading(String lengthField,String bearingField,String slopeField) {
+      float length = Float.parseFloat(lengthField.replace(',','.'));
+      float slope = Float.parseFloat(slopeField.replace(',','.'));
+      distance = diving ? slope : length;
+      clino = diving ? length : slope;
+      bearing = diving ? divingBearing(bearingField) : Float.parseFloat(bearingField.replace(',','.'));
+    }
+
+    boolean valid() { return TopoDroidApp.validManualReading(distance,bearing,clino); }
+  }
+
+  private DBlock insertReading(String from,String to,ManualReading reading,long extend,long flag,String station) {
+    return mApp.insertManualShot(mAt,from,to,reading.distance,reading.bearing,reading.clino,extend,flag,
+        station == null ? null : mETleft.getText().toString().replace(',','.'),
+        station == null ? null : mETright.getText().toString().replace(',','.'),
+        station == null ? null : mETup.getText().toString().replace(',','.'),
+        station == null ? null : mETdown.getText().toString().replace(',','.'),station);
+  }
+
   @Override
   public void onClick(View v) 
   {
@@ -496,124 +543,11 @@ class ShotNewDialog extends MyDialog
 
       DBlock blk = null;
       try {
-        if ( shot_to.length() > 0 ) {
-          mLRUDatTo = mCBsplayAtTo.isChecked();
-          String splay_station = mLRUDatTo ? shot_to : shot_from;
-          // TDLog.v("manual shot at " + mAt + " with TO: " + shot_to + " splays at " + splay_station );
-          if ( distance.length() == 0 ) {
-            distance = backdistance;
-          } else if ( backdistance.length() == 0 ) {
-            backdistance = distance;
-          }
-          if ( bearing.length() > 0 && clino.length() > 0 ) {
-            if ( backbearing.length() > 0 && backclino.length() > 0 ) {
-              if ( diving ) {
-                float bbx = divingBearing( backbearing ); // DIVING_BEARING
-                blk = mApp.insertManualShot( mAt, shot_to, shot_from,
-                             Float.parseFloat(backclino.replace(',','.') ),
-                             bbx, // DIVING_BEARING Float.parseFloat(backbearing.replace(',','.') ),
-                             Float.parseFloat(backdistance.replace(',','.') ),
-                             back_extend, DBlock.FLAG_BACKSHOT, // BACKSHOT DBlock.FLAG_SURVEY,
-                             null, null, null, null, null );
-              } else {
-                blk = mApp.insertManualShot( mAt, shot_to, shot_from,
-                             Float.parseFloat(backdistance.replace(',','.') ),
-                             Float.parseFloat(backbearing.replace(',','.') ),
-                             Float.parseFloat(backclino.replace(',','.') ),
-                             back_extend, DBlock.FLAG_BACKSHOT, // BACKSHOT DBlock.FLAG_SURVEY,
-                             null, null, null, null, null );
-              }
-            }
-	    if ( diving ) {
-              float bx = divingBearing( bearing ); // DIVING_BEARING
-              blk = mApp.insertManualShot( mAt, shot_from, shot_to,
-                               Float.parseFloat( clino.replace(',','.') ),    // diving length
-                               bx, // DIVING_BEARING Float.parseFloat( bearing.replace(',','.') ),
-                               Float.parseFloat( distance.replace(',','.') ), // diving depth
-                               shot_extend, DBlock.FLAG_SURVEY,
-                               mETleft.getText().toString().replace(',','.') , // FIXME NOSPACES
-                               mETright.getText().toString().replace(',','.') ,
-                               mETup.getText().toString().replace(',','.') ,
-                               mETdown.getText().toString().replace(',','.') ,
-                               splay_station );
-	    } else {
-              blk = mApp.insertManualShot( mAt, shot_from, shot_to,
-                               Float.parseFloat( distance.replace(',','.') ), // FIXME NOSPACES
-                               Float.parseFloat( bearing.replace(',','.') ),
-                               Float.parseFloat( clino.replace(',','.') ),
-                               shot_extend, DBlock.FLAG_SURVEY,
-                               mETleft.getText().toString().replace(',','.') ,
-                               mETright.getText().toString().replace(',','.') ,
-                               mETup.getText().toString().replace(',','.') ,
-                               mETdown.getText().toString().replace(',','.') ,
-                               splay_station );
-	    }
-          } else {
-            if ( backbearing.length() > 0 && backclino.length() > 0 ) {
-              if ( diving ) {
-                float bbx = divingBearing( backbearing ); // DIVING_BEARING
-                blk = mApp.insertManualShot( mAt, shot_to, shot_from,
-                             Float.parseFloat( backclino.replace(',','.') ), // FIXME NOSPACES
-                             bbx, // Float.parseFloat( backbearing.replace(',','.') ),
-                             Float.parseFloat( backdistance.replace(',','.') ),
-                             back_extend, DBlock.FLAG_SURVEY,
-                             mETleft.getText().toString().replace(',','.') ,
-                             mETright.getText().toString().replace(',','.') ,
-                             mETup.getText().toString().replace(',','.') ,
-                             mETdown.getText().toString().replace(',','.') ,
-                             splay_station );
-              } else {
-                blk = mApp.insertManualShot( mAt, shot_to, shot_from,
-                             Float.parseFloat( backdistance.replace(',','.') ), // FIXME NOSPACES
-                             Float.parseFloat( backbearing.replace(',','.') ),
-                             Float.parseFloat( backclino.replace(',','.') ),
-                             back_extend, DBlock.FLAG_SURVEY,
-                             mETleft.getText().toString().replace(',','.') ,
-                             mETright.getText().toString().replace(',','.') ,
-                             mETup.getText().toString().replace(',','.') ,
-                             mETdown.getText().toString().replace(',','.') ,
-                             splay_station );
-              }
-            }
-          }
-        } else { // SPLAY SHOT
-          if ( bearing.length() > 0 && clino.length() > 0 ) {
-            if ( diving ) {
-              float bx = divingBearing( bearing ); // DIVING_BEARING
-              blk = mApp.insertManualShot( mAt, shot_from, shot_to,
-                               Float.parseFloat(clino.replace(',','.') ),    // diving length
-                               bx, // Float.parseFloat(bearing.replace(',','.') ),
-                               Float.parseFloat(distance.replace(',','.') ), // diving depth
-                               shot_extend, DBlock.FLAG_SURVEY,
-                               null, null, null, null, null );
-            } else {
-              blk = mApp.insertManualShot( mAt, shot_from, shot_to,
-                               Float.parseFloat(distance.replace(',','.') ),
-                               Float.parseFloat(bearing.replace(',','.') ),
-                               Float.parseFloat(clino.replace(',','.') ),
-                               shot_extend, DBlock.FLAG_SURVEY,
-                               null, null, null, null, null );
-	    }
-          } else if ( /* ! diving) && */ backbearing.length() > 0 && backclino.length() > 0 ) {
-            if ( diving ) {
-              float bbx = divingBearing( backbearing ); // DIVING_BEARING
-              blk = mApp.insertManualShot( mAt, shot_to, shot_from,
-                             Float.parseFloat(backclino.replace(',','.') ),
-                             bbx, // Float.parseFloat(backbearing.replace(',','.') ),
-                             Float.parseFloat(backdistance.replace(',','.') ),
-                             back_extend, DBlock.FLAG_SURVEY,
-                             null, null, null, null, null );
-            } else {
-              blk = mApp.insertManualShot( mAt, shot_to, shot_from,
-                             Float.parseFloat(backdistance.replace(',','.') ),
-                             Float.parseFloat(backbearing.replace(',','.') ),
-                             Float.parseFloat(backclino.replace(',','.') ),
-                             back_extend, DBlock.FLAG_SURVEY,
-                             null, null, null, null, null );
-            }
-          }
-        }
+        blk = saveManualGroup(shot_from,shot_to,distance,backdistance,bearing,backbearing,clino,backclino,shot_extend,back_extend);
         mApp.setCurrentStationName( null );
+      } catch (com.topodroid.store.StoreException failure) {
+        TDToast.makeBad(failure.getMessage());
+        return;
       } catch ( NumberFormatException e ) {
         TDLog.e( "parse Float error: distance " + distance + " bearing " + bearing + " clino " + clino );
       }

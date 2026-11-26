@@ -37,7 +37,7 @@ import java.util.List;
 public class DataHelper extends DataSetObservable implements java.io.Closeable
 {
   private static final String SURVEY_TABLE = "survey";
-  private static final String SHOT_TABLE   = "shots";
+  private static final String SHOT_TABLE   = "shot";
 
   private final static String WHERE_NAME        = "name=?";
   private final static String WHERE_SID         = "surveyId=?";
@@ -101,7 +101,7 @@ public class DataHelper extends DataSetObservable implements java.io.Closeable
     List< DBlock > list = new ArrayList<>();
     if ( myDB == null ) return list;
     Cursor cursor = myDB.query(SHOT_TABLE, mReducedShotFields, // { "id", "millis", "fStation", "tStation", "distance", "bearing", "clino", "flag"};
-                    WHERE_SID_STATUS + " AND fStation!='' AND tStation!=''", new String[]{ Long.toString(sid), Long.toString(status) },
+                    "status=? AND fStation!='' AND tStation!=''", new String[]{ Long.toString(status) },
                     null, null, com.topodroid.store.ShotOrder.ASC );
     if (cursor.moveToFirst()) {
       do {

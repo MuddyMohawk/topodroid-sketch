@@ -1331,8 +1331,7 @@ public class MainWindow extends Activity
       TopoDroidAlertDialog.makeAlert(this,getResources(),e.getMessage());
       return;
     }
-    java.util.List<String> problems = TopoDroidApp.mData.takeConversionProblems();
-    if (!problems.isEmpty()) TopoDroidAlertDialog.makeAlert(this,getResources(),android.text.TextUtils.join("\n",problems));
+    showProjectNotices();
 
     // TDLog.v( "MAIN init environment third done return " + ok_folder );
 
@@ -1446,6 +1445,11 @@ public class MainWindow extends Activity
     if ( TopoDroidApp.sayDialogR() ) {
       android.os.Process.killProcess( android.os.Process.myPid() );
     }
+  }
+
+  public void showProjectNotices() {
+    java.util.List<String> problems = TopoDroidApp.mData.takeConversionProblems();
+    if (!problems.isEmpty()) TopoDroidAlertDialog.makeAlert(this,getResources(),android.text.TextUtils.join("\n",problems));
   }
 
   private boolean doubleBack = false;
@@ -1622,6 +1626,7 @@ public class MainWindow extends Activity
             showArchiveError( ret );
             return null;
           }
+          runOnUiThread(this::showProjectNotices);
         } else {
           TDLog.e("ZIP import: failed manifest error " + manifest_ok );
           showArchiveError( manifest_ok );

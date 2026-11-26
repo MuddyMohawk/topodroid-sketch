@@ -179,7 +179,7 @@ final class ProjectDumpFixtures {
     try (SQLiteDatabase db = writable()) {
       db.delete("meta","key IN ('sketch_authority','media_authority')",null);
       db.execSQL("UPDATE survey SET created=1700000000 WHERE id=1");
-      db.execSQL("UPDATE shots SET millis=1700000000 WHERE surveyId=?",new Object[]{sid});
+      db.execSQL("UPDATE shot SET millis=1700000000");
     }
     assertTrue(new Archiver().archiveSurvey(app,Uri.fromFile(archive)));
   }
@@ -246,7 +246,7 @@ final class ProjectDumpFixtures {
     assertTrue(data.updateSurveyDeclination(sid,0.1234567890123));
     assertTrue(data.insertFixed(sid,-1,"D",-83.123456789012,36.987654321098,431.123456789,410.987654321,"Precision",0,2,0.12,0.34)>=0);
     try (SQLiteDatabase db = writable()) {
-      db.execSQL("UPDATE shots SET millis=1700000001 WHERE surveyId=? AND id IN (?,?)",new Object[]{sid,precise,edit});
+      db.execSQL("UPDATE shot SET millis=1700000001 WHERE id IN (?,?)",new Object[]{precise,edit});
     }
   }
 
@@ -272,13 +272,16 @@ final class ProjectDumpFixtures {
             }
             String names = android.text.TextUtils.join(",",columns);
             String source = table;
-            String fields = names;
+            String owner = "(SELECT value FROM project.meta WHERE key='routing_sid')";
             if ("surveys".equals(table)) {
               source = "survey";
-              columns.set(columns.indexOf("id"),"(SELECT value FROM project.meta WHERE key='routing_sid')");
-              fields = android.text.TextUtils.join(",",columns);
+              columns.set(columns.indexOf("id"),owner);
+            } else if ("shots".equals(table) || "originals".equals(table)) {
+              source = "shots".equals(table) ? "shot" : "shot_original";
+              columns.set(columns.indexOf("surveyId"),owner);
+              if ("originals".equals(table)) columns.set(columns.indexOf("shotId"),"shot_id");
             }
-            db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+fields+" FROM project."+source);
+            db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+android.text.TextUtils.join(",",columns)+" FROM project."+source);
           }
           db.execSQL("DETACH DATABASE project");
         }

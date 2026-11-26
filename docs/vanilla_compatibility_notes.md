@@ -1,5 +1,6 @@
 # Compatibility
 
+- On native ZIP import, original measurements can precede their shots. Match them after reading the survey and report how many were skipped because their shot was absent.
 - TDR user-station markers (`U`) now retain their stored drawing level when opened. Earlier Sketch builds could replace the original level with the default when re-saving. Recovering that layer requires a copy that still contains the original value.
 
 - A Sketch work folder stores each survey in its own `project.sqlite`. In schema v3, check `meta.sketch_authority`. After conversion (`rows`), live strokes are in `sketch_item` and any old TDRs are frozen. Native survey ZIPs still contain ordinary TDR entries and v60 `survey.sql`. A converter reading live Sketch data must open the project folder, since the retained `distox14.sqlite` holds the pre-conversion survey state.

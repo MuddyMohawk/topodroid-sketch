@@ -268,15 +268,17 @@ class DBlockAdapter extends ArrayAdapter< DBlock >
   {
     // TDLog.v("add offset " + offset );
     boolean tamper = Math.abs( offset ) > 0.1;
-    for ( DBlock blk : mSelect ) {
-      if ( tamper && ! blk.isManual() ) {
-        if ( ! blk.isTampered() ) {
-          blk.setTampered();
-          data_helper.saveShotDistanceBearingClino( TDInstance.sid, blk );
-        }
+    long sid = TDInstance.sid;
+    data_helper.writeShots(sid,tx -> {
+      for (DBlock blk : mSelect) {
+        if (tamper && !blk.isManual() && !blk.isTampered()) data_helper.saveUntouchedMeasurement(sid,blk,false);
+        data_helper.updateShotDistance(blk.mId,sid,blk.mLength+offset);
       }
+      return null;
+    });
+    for (DBlock blk : mSelect) {
+      if (tamper && !blk.isManual()) blk.setTampered();
       blk.mLength += offset;
-      data_helper.updateShotDistance( blk.mId, TDInstance.sid, blk.mLength );
       updateBlockView( blk.mId );
     }
   }

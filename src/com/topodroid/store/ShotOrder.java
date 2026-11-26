@@ -8,19 +8,19 @@ import io.requery.android.database.sqlite.SQLiteStatement;
 public final class ShotOrder {
   public static final String ASC = "ord, id";
   public static final String DESC = "ord DESC, id DESC";
-  public static final String BOUNDARY = "(SELECT ord, id FROM shots WHERE id=?)";
+  public static final String BOUNDARY = "(SELECT ord, id FROM shot WHERE id=?)";
 
   private ShotOrder() { }
 
   public static String append(SQLiteDatabase db) {
-    try (Cursor row = db.rawQuery("SELECT ord FROM shots ORDER BY " + DESC + " LIMIT 1", null)) {
+    try (Cursor row = db.rawQuery("SELECT ord FROM shot ORDER BY " + DESC + " LIMIT 1", null)) {
       return row.moveToFirst() ? OrderKey.after(row.getString(0)) : OrderKey.first();
     }
   }
 
   public static String before(SQLiteDatabase db, long id) {
     String[] args = {Long.toString(id)};
-    try (Cursor row = db.rawQuery("SELECT ord FROM shots WHERE (ord,id) <= " + BOUNDARY
+    try (Cursor row = db.rawQuery("SELECT ord FROM shot WHERE (ord,id) <= " + BOUNDARY
         + " ORDER BY " + DESC + " LIMIT 2", args)) {
       if (!row.moveToFirst()) throw new IllegalArgumentException("Missing insertion anchor " + id);
       String next = row.getString(0);

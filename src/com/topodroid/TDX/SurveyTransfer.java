@@ -3,6 +3,7 @@ package com.topodroid.TDX;
 import android.content.ContentValues;
 import android.database.Cursor;
 import com.topodroid.store.ProjectStore;
+import com.topodroid.store.Tx;
 import com.topodroid.store.OrderKey;
 import com.topodroid.store.ShotOrder;
 import com.topodroid.types.LegType;
@@ -66,10 +67,8 @@ final class SurveyTransfer {
     toStore.sketchSaves().flush();
     TopoDroidApp.mData.prepareSketches(oldSid,fromDir.getName(),null);
     TopoDroidApp.mData.prepareSketches(sid,toDir.getName(),null);
-    source.beginTransaction();
-    try {
-      target.beginTransaction();
-      try {
+    fromStore.write(sourceTx -> {
+      toStore.write(targetTx -> {
         String saved = scalar(target,"SELECT value FROM meta WHERE key=?",receipt);
         retry = saved != null;
         JSONArray mapping = new JSONArray();
@@ -88,22 +87,25 @@ final class SurveyTransfer {
             if (!"tdr".equals(pair.getString(0))) addFile(pair.getString(0),pair.getString(1),pair.getString(2));
           }
         } else {
-          long next = Long.parseLong(scalar(target,"SELECT coalesce(max(id),0)+1 FROM shots"));
           String key = ShotOrder.append(target);
-          String suffix = "SELECT id FROM shots WHERE (ord,id) >= " + ShotOrder.BOUNDARY + " ORDER BY " + ShotOrder.ASC;
+          String suffix = "SELECT * FROM shot WHERE (ord,id) >= " + ShotOrder.BOUNDARY + " ORDER BY " + ShotOrder.ASC;
           try (Cursor rows = source.rawQuery(suffix, new String[]{Long.toString(first)})) {
             while (rows.moveToNext()) {
-              long id = rows.getLong(0);
-              if (shots.ids.put(id, next) != null) throw new IOException("Duplicate source shot " + id);
+              ContentValues values = values(rows);
+              long id = values.getAsLong("id");
+              values.remove("id");
+              values.put("ord",key);
+              long next = DataHelper.rowInsert(targetTx,"shot",values);
+              shots.ids.put(id,next);
               positions.put(id, key);
-              mapping.put(new JSONArray().put(id).put(next++).put(key));
+              mapping.put(new JSONArray().put(id).put(next).put(key));
               key = OrderKey.after(key);
             }
           }
           if (mapping.length() == 0) throw new IOException("Missing transfer start shot " + first);
         }
         // When a split starts inside a scan, its moved members need a head in the new survey.
-        String scanRows = "SELECT id,idx FROM shots WHERE idx>0 AND leg BETWEEN ? AND ? ORDER BY " + ShotOrder.ASC;
+        String scanRows = "SELECT id,idx FROM shot WHERE idx>0 AND leg BETWEEN ? AND ? ORDER BY " + ShotOrder.ASC;
         String[] scanTypes = {Integer.toString(LegType.SCAN), Integer.toString(LegType.VSCAN)};
         try (Cursor rows = source.rawQuery(scanRows, scanTypes)) {
           while (rows.moveToNext()) {
@@ -112,8 +114,7 @@ final class SurveyTransfer {
             if (member != null && !shots.ids.containsKey(head)) splitScanHeads.putIfAbsent(head, member);
           }
         }
-        copyRows("shots");
-        copyRows("originals");
+        copyMeasurements(targetTx);
         if (split) { copyRows("stations"); copyRows("fixeds"); copyRows("plots"); }
         if (split) copyDrawings();
         copyRows("photos"); copyRows("audios"); copyRows("sensors");
@@ -127,8 +128,8 @@ final class SurveyTransfer {
           String state = new JSONObject().put("shots",mapping).put("files",pending).toString();
           target.execSQL("INSERT INTO meta (key,value) VALUES (?,?)",new Object[]{receipt,state});
         }
-        target.setTransactionSuccessful();
-      } finally { target.endTransaction(); }
+        return null;
+      });
       if (!plots.isEmpty()) fromStore.write(tx -> {
         for (long plot : plots) {
           ProjectDrawings.removeItems(tx,plot);
@@ -136,15 +137,19 @@ final class SurveyTransfer {
         }
         return null;
       });
+      // Originals must be removed before their parent shot.
+      for (String table : new String[]{"shot_original","shot"}) {
+        for (long id : copied.remove(table)) DataHelper.rowDelete(sourceTx,table,id);
+      }
       for (Map.Entry<String,List<Long>> t : copied.entrySet()) {
         for (long row : t.getValue()) {
           if (source.delete(t.getKey(),"rowid=?",new String[]{Long.toString(row)}) != 1)
             throw new IllegalStateException("Source row changed during transfer");
         }
       }
-      source.setTransactionSuccessful();
-    } finally { source.endTransaction(); }
-    target.delete("meta","key=?",new String[]{receipt});
+      return null;
+    });
+    toStore.write(tx -> tx.db().delete("meta","key=?",new String[]{receipt}));
   }
 
   private void translateAsset(ContentValues row, String column) throws IOException {
@@ -228,23 +233,6 @@ final class SurveyTransfer {
 
   private boolean select(String table, ContentValues row) throws IOException {
     switch (table) {
-      case "shots":
-        long id = row.getAsLong("id");
-        if (!shots.ids.containsKey(id)) return false;
-        stations.add(row.getAsString("fStation")); stations.add(row.getAsString("tStation"));
-        stations.remove(""); stations.remove(null);
-        row.put("id",shots.ids.get(id));
-        row.put("ord",positions.get(id));
-        Long index = row.getAsLong("idx"), leg = row.getAsLong("leg");
-        if (index != null && leg != null && leg >= LegType.SCAN && leg <= LegType.VSCAN && index > 0) {
-          Long head = splitScanHeads.get(index);
-          row.put("idx", head != null ? head : shots.reference(index));
-        }
-        return true;
-      case "originals":
-        long original = row.getAsLong("shotId");
-        if (!shots.ids.containsKey(original)) return false;
-        row.put("shotId",shots.ids.get(original)); return true;
       case "stations":
         if (!stations.contains(row.getAsString("name"))) return false;
         Long photo = row.getAsLong("photoId");
@@ -282,6 +270,65 @@ final class SurveyTransfer {
     }
   }
 
+  private void copyMeasurements(Tx targetTx) throws IOException {
+    List<Long> shotRows = new ArrayList<>(), originalRows = new ArrayList<>();
+    copied.put("shot",shotRows);
+    copied.put("shot_original",originalRows);
+    for (Map.Entry<Long,Long> mapped : shots.ids.entrySet()) {
+      long oldId = mapped.getKey(), newId = mapped.getValue();
+      String[] oldKey = {Long.toString(oldId)}, newKey = {Long.toString(newId)};
+      try (Cursor c = source.query("shot",null,"id=?",oldKey,null,null,null)) {
+        if (!c.moveToFirst()) throw new IOException("Missing source shot " + oldId);
+        ContentValues expected = values(c);
+        stations.add(expected.getAsString("fStation"));
+        stations.add(expected.getAsString("tStation"));
+        expected.put("id",newId);
+        expected.put("ord",positions.get(oldId));
+        Long index = expected.getAsLong("idx"), leg = expected.getAsLong("leg");
+        if (index != null && index > 0 && leg != null && leg >= LegType.SCAN && leg <= LegType.VSCAN) {
+          Long head = splitScanHeads.get(index);
+          long translated = head == null ? shots.reference(index) : head;
+          expected.put("idx",translated);
+          if (!retry && translated != index) {
+            ContentValues change = new ContentValues();
+            change.put("idx",translated);
+            DataHelper.rowUpdate(targetTx,"shot",newId,change);
+          }
+        }
+        try (Cursor installed = target.query("shot",null,"id=?",newKey,null,null,null)) {
+          if (!installed.moveToFirst() || !expected.equals(values(installed)))
+            throw new IOException("Destination shot differs from the source shot " + oldId);
+        }
+        shotRows.add(oldId);
+      }
+      // IDs are local to each project. Check every copied original before releasing its source.
+      try (Cursor originals = source.query("shot_original",null,"shot_id=?",oldKey,null,null,"id")) {
+        if (!retry) {
+          while (originals.moveToNext()) {
+            ContentValues copy = values(originals);
+            copy.remove("id");
+            copy.put("shot_id",newId);
+            DataHelper.rowInsert(targetTx,"shot_original",copy);
+          }
+          originals.moveToPosition(-1);
+        }
+        try (Cursor installed = target.query("shot_original",null,"shot_id=?",newKey,null,null,"id")) {
+          while (originals.moveToNext()) {
+            ContentValues expected = values(originals);
+            originalRows.add(expected.getAsLong("id"));
+            if (!installed.moveToNext()) throw new IOException("Missing destination original for shot " + oldId);
+            expected.put("id",installed.getLong(installed.getColumnIndexOrThrow("id")));
+            expected.put("shot_id",newId);
+            if (!expected.equals(values(installed))) throw new IOException("Changed destination original for shot " + oldId);
+          }
+          if (installed.moveToNext()) throw new IOException("Unexpected destination original for shot " + oldId);
+        }
+      }
+    }
+    stations.remove("");
+    stations.remove(null);
+  }
+
   private void copyRows(String table) throws IOException {
     List<Long> rows = new ArrayList<>();
     copied.put(table,rows);
@@ -290,7 +337,7 @@ final class SurveyTransfer {
         ContentValues row=values(c);
         if (!select(table,row)) continue;
         row.put("surveyId",sid);
-        String key=table.equals("originals") ? "shotId" : table.equals("stations") ? "name" : "id";
+        String key=table.equals("stations") ? "name" : "id";
         String where=key+"=?";
         String[] args={row.getAsString(key)};
         try (Cursor existing=target.query(table,null,where,args,null,null,null)) {

@@ -18,7 +18,7 @@ import java.util.TreeSet;
 
 /** The folder and project database are authoritative. The catalog supplies work-folder lookups. */
 public final class ProjectRegistry implements Closeable {
-  static final String[] CHILD_TABLES = {"shots","fixeds","stations","plots","photos","sensors","audios","originals"};
+  private static final String[] CHILD_TABLES = {"fixeds","stations","plots","photos","sensors","audios"};
   final File root;
   final String appVersion;
   private final SQLiteDatabase catalog;
@@ -55,15 +55,14 @@ public final class ProjectRegistry implements Closeable {
     for (long sid : migrationNotices) {
       try (Connection project = borrow(sid)) {
         if (project.store == null) continue;
-        String message = project.store.write(tx -> {
-          try (Cursor row = tx.db().rawQuery("SELECT value FROM meta WHERE key='migration_notice:6'",null)) {
-            if (!row.moveToFirst()) return null;
-            String report = row.getString(0);
-            tx.db().delete("meta","key='migration_notice:6'",null);
-            return report;
+        notices.addAll(project.store.write(tx -> {
+          List<String> messages = new ArrayList<>();
+          try (Cursor rows = tx.db().rawQuery("SELECT value FROM meta WHERE key GLOB 'migration_notice:*' ORDER BY key",null)) {
+            while (rows.moveToNext()) messages.add(folder(sid) + ": " + rows.getString(0));
           }
-        });
-        if (message != null) notices.add(folder(sid) + ": " + message);
+          tx.db().delete("meta","key GLOB 'migration_notice:*'",null);
+          return messages;
+        }));
       }
     }
     migrationNotices.clear();
@@ -193,7 +192,7 @@ public final class ProjectRegistry implements Closeable {
         catalog.insertOrThrow("project",null,values);
         catalog.setTransactionSuccessful();
       } finally { catalog.endTransaction(); }
-      try (Cursor pending = db.rawQuery("SELECT 1 FROM meta WHERE key='migration_notice:6'",null)) {
+      try (Cursor pending = db.rawQuery("SELECT 1 FROM meta WHERE key GLOB 'migration_notice:*'",null)) {
         if (pending.moveToFirst()) migrationNotices.add(sid);
       }
       if (source != null) legacySources.put(uuidHex,source);

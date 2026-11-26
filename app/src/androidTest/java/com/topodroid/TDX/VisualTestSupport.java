@@ -2851,8 +2851,8 @@ selection.mHotItem.getHandleRole() );
   void captureAndAssertScreen( String assetName ) throws Exception
   {
     enableDemoMode();
-    // A clean work folder's startup toast can still cover the toolbar in a system window.
-    long toastDeadline = SystemClock.uptimeMillis() + 5000;
+    // Startup and import can queue several system toasts. Capture as soon as the last one leaves.
+    long toastDeadline = SystemClock.uptimeMillis() + 30000;
     while (runShellCommand("dumpsys window Toast").contains("Window #")) {
       assertTrue("A toast still covers the screenshot", SystemClock.uptimeMillis() < toastDeadline);
       SystemClock.sleep(100);
