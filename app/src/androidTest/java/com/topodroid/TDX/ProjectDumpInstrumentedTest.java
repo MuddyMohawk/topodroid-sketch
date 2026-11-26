@@ -114,6 +114,90 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
   }
 
+  @Test public void versionNineProjectPreservesStationPhotoAndCoordinatePrecision() throws Exception {
+    fixtures.importFileProject("Kitchen");
+    File file = new File(TDPath.getSurveyDir("Kitchen"),ProjectStore.FILE_NAME);
+    TopoDroidApp.mData.closeDatabase();
+    assertTrue(QaFixtureRule.owns(file));
+    assertTrue(SQLiteDatabase.deleteDatabase(file));
+    try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v9.sqlite");
+         OutputStream out = new FileOutputStream(file)) { ProjectDumpFixtures.copy(in,out); }
+    try (SQLiteDatabase old = ProjectStore.openReader(file)) {
+      assertEquals(9,old.getVersion());
+      assertEquals("-1",textValue(old,"SELECT id FROM fixeds"));
+      assertEquals("3",textValue(old,"SELECT photoId FROM stations WHERE name='B'"));
+    }
+    fixtures.open();
+    long sid = fixtures.activate("Kitchen");
+    assertEquals(golden("Kitchen"),dumpTwice(sid));
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
+      SQLiteDatabase db = project.database;
+      assertEquals("1",textValue(db,"SELECT id>0 AND longitude=-83.01234 AND latitude=36.54321 AND altitude=450.5 "
+          +"AND altimetric=429.2 AND accuracy=1.5 AND accuracy_v=3 FROM fixed"));
+      assertEquals("B",textValue(db,"SELECT name FROM stations JOIN photo ON photo.id=stations.photoId WHERE reftype=4"));
+      try (Cursor fk = db.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
+    }
+  }
+
+  private static File fixedPointZip(String... morePoints) throws IOException {
+    File archive = new File(QaFixtureRule.root(),"fixed-points.zip");
+    try (ZipInputStream in = new ZipInputStream(ProjectDumpFixtures.asset("fixtures/Kitchen.zip"));
+         ZipOutputStream out = new ZipOutputStream(new FileOutputStream(archive))) {
+      ZipEntry entry;
+      while ((entry=in.getNextEntry())!=null) {
+        out.putNextEntry(new ZipEntry(entry.getName()));
+        if ("survey.sql".equals(entry.getName())) {
+          ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+          ProjectDumpFixtures.copy(in,bytes);
+          String sql = bytes.toString("UTF-8");
+          int start = sql.indexOf("INSERT into fixeds ");
+          String point = sql.substring(start,sql.indexOf('\n',start)).trim();
+          StringBuilder rows = new StringBuilder();
+          for (String fields : morePoints)
+            rows.append(point.replace("1, 1, \"A\", -83.0123400",fields)).append('\n');
+          rows.append(point);
+          out.write(sql.replace(point,rows.toString()).getBytes(StandardCharsets.UTF_8));
+        } else ProjectDumpFixtures.copy(in,out);
+        out.closeEntry();
+      }
+    }
+    return archive;
+  }
+
+  private int importZip(File zip) throws Exception {
+    try (InputStream in = new FileInputStream(zip)) { assertTrue(Archiver.getOkManifest(fixtures.app,in)>=0); }
+    try (InputStream in = new FileInputStream(zip)) { return Archiver.unArchive(fixtures.app,in); }
+  }
+
+  @Test public void nativeZipReservesGenuineFixedIdsBeforeRecoveringPlaceholders() throws Exception {
+    File archive = fixedPointZip("1, -1, \"C\", -81.1234567","1, -1, \"D\", -82.2345678");
+    assertTrue(importZip(archive)>=0);
+    long sid = fixtures.activate("Kitchen");
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
+      assertEquals("1",textValue(project.database,"SELECT id=1 AND longitude=-83.01234 FROM fixed WHERE station='A'"));
+      assertEquals("1",textValue(project.database,"SELECT id=2 AND longitude=-81.1234567 FROM fixed WHERE station='C'"));
+      assertEquals("1",textValue(project.database,"SELECT id=3 AND longitude=-82.2345678 FROM fixed WHERE station='D'"));
+    }
+    assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 2"),TopoDroidApp.mData.takeConversionProblems());
+    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+    File exported = new File(QaFixtureRule.root(),"recovered.zip");
+    assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(exported)));
+    TopoDroidApp.mData.doDeleteSurvey(sid);
+    assertTrue(importZip(exported)>=0);
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(fixtures.activate("Kitchen"))) {
+      assertEquals("3",textValue(project.database,"SELECT count(*) FROM fixed WHERE (id=1 AND station='A' AND longitude=-83.01234) "
+          +"OR (id=2 AND station='C' AND longitude=-81.1234567) OR (id=3 AND station='D' AND longitude=-82.2345678)"));
+    }
+    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+  }
+
+  @Test public void duplicateOrInvalidRealFixedIdRejectsTheZipWithoutPublishingIt() throws Exception {
+    for (String id : new String[]{"1","-2","bad"}) {
+      assertTrue(importZip(fixedPointZip("1, "+id+", \"C\", -81.1234567"))<0);
+      assertFalse(TopoDroidApp.mData.hasSurveyName("Kitchen"));
+    }
+  }
+
   @Test public void versionEightProjectKeepsAttachmentsAndCanonicalSurvey() throws Exception {
     fixtures.importFileProject("Kitchen");
     File file = new File(TDPath.getSurveyDir("Kitchen"),ProjectStore.FILE_NAME);
@@ -470,6 +554,32 @@ public class ProjectDumpInstrumentedTest {
     }
   }
 
+  @Test public void releasedDatabaseWithRepeatedPlaceholderFixedIdsConvertsAllLocations() throws Exception {
+    File root = fixtures.switchFolder("released-fixed");
+    ProjectDumpFixtures.unpack(root,ProjectDumpFixtures.asset("fixtures/legacy-workdir-v60.zip"));
+    File legacy = new File(root,"distox14.sqlite");
+    File prepared = new File(root,"fixed-fixture-preparation.sqlite");
+    assertTrue(legacy.renameTo(prepared));
+    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(prepared.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      db.execSQL("INSERT INTO fixeds(surveyId,id,station,longitude,latitude,altitude,altimetric,status) "
+          +"SELECT surveyId,-1,'E',-81.000000123,37.000000456,301.123456,299.654321,0 FROM fixeds WHERE id=-1");
+    }
+    assertTrue(prepared.renameTo(legacy));
+    byte[] frozen = LegacySketchJournalFixture.read(legacy);
+    fixtures.open();
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(fixtures.activate("Kitchen"))) {
+      SQLiteDatabase db = project.database;
+      assertEquals("3",textValue(db,"SELECT count(*) FROM fixed"));
+      assertEquals("0",textValue(db,"SELECT id FROM fixed WHERE station='D'"));
+      assertEquals("2",textValue(db,"SELECT count(DISTINCT id) FROM fixed WHERE id>0 AND station IN ('A','E')"));
+      assertEquals("1",textValue(db,"SELECT longitude=-81.000000123 AND latitude=37.000000456 AND altitude=301.123456 "
+          +"AND altimetric=299.654321 FROM fixed WHERE station='E'"));
+    }
+    assertArrayEquals(frozen,LegacySketchJournalFixture.read(legacy));
+    assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 2"),TopoDroidApp.mData.takeConversionProblems());
+    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+  }
+
   @Test public void conversionRecoversPendingSketchEditsFromCopiedCommitTokens() throws Exception {
     File root = fixtures.switchFolder("journal-conversion");
     ProjectDumpFixtures.unpack(root,ProjectDumpFixtures.asset("fixtures/legacy-workdir-v60.zip"));
@@ -503,6 +613,7 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(prepared.renameTo(legacy));
     byte[] frozen=LegacySketchJournalFixture.read(legacy);
     fixtures.open();
+    assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 1"),TopoDroidApp.mData.takeConversionProblems());
     assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
     assertArrayEquals(frozen,LegacySketchJournalFixture.read(legacy));
     for (String name : Arrays.asList("Demo","Kitchen")) {
@@ -779,7 +890,7 @@ public class ProjectDumpInstrumentedTest {
   private static void rekeyKitchen(com.topodroid.store.Tx tx,long sid) throws IOException {
     SQLiteDatabase db = tx.db();
     db.execSQL("PRAGMA defer_foreign_keys=ON");
-    List<String> tables = Arrays.asList("shot","plot","photo","audio","sensor","fixeds");
+    List<String> tables = Arrays.asList("shot","plot","photo","audio","sensor","fixed");
     Map<String,List<Long>> before = new HashMap<>();
     for (String table : tables) before.put(table,ids(db,table,sid));
     Map<String,Integer> offsets = new HashMap<>();
@@ -812,7 +923,7 @@ public class ProjectDumpInstrumentedTest {
       db.execSQL("UPDATE "+table+" SET shot_id=shot_id+? WHERE shot_id IS NOT NULL",new Object[]{offsets.get("shot")});
       db.execSQL("UPDATE "+table+" SET plot_id=plot_id+? WHERE plot_id IS NOT NULL",new Object[]{offsets.get("plot")});
     }
-    db.execSQL("UPDATE stations SET photoId=photoId+? WHERE surveyId=? AND photoId>0",new Object[]{offsets.get("photo"),sid});
+    db.execSQL("UPDATE stations SET photoId=photoId+? WHERE photoId>0",new Object[]{offsets.get("photo")});
     for (PlotInfo plot : plots) {
       if (com.topodroid.types.PlotType.isMultilegSection(plot.type,plot.view)) {
         db.execSQL("UPDATE plot SET start=? WHERE id=?",

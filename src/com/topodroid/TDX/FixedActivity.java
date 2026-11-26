@@ -539,31 +539,9 @@ public class FixedActivity extends Activity
     return TopoDroidApp.mData.hasFixed( TDInstance.sid, station );
   }
 
-  /** update fixed point data
-   * @param fxd     fixed point
-   * @param lng     longitude [degrees]
-   * @param lat     latitude [degrees]
-   * @param h_ell   ellipsoid altitude [m]
-   * @param h_geo   geoid altitude [m]
-   */
-  void updateFixedData( FixedInfo fxd, double lng, double lat, double h_ell, double h_geo ) // , double accur, double accur_v )
-  {
-    // TDLog.v("FIXED update data " + fxd.name + ": " + lng + " " + lat + " H " + h_ell + " " + h_geo );
-    TopoDroidApp.mData.updateFixedData( fxd.id, TDInstance.sid, lng, lat, h_ell, h_geo ); // , accur, accur_v );
-    // mList.invalidate();
-    refreshList();
-  }
- 
-  /** update fixed point name and comment
-   * @param fxd     fixed point
-   * @param name    station name
-   * @param comment comment
-   */
-  void updateFixedNameComment( FixedInfo fxd, String name, String comment )
-  {
-    // TDLog.v("FIXED update name " + name + " comment " + comment );
-    TopoDroidApp.mData.updateFixedStationComment( fxd.id, TDInstance.sid, name, comment );
-    // mList.invalidate();
+  void saveFixedEdit(FixedInfo point,String station,String comment,boolean coordinatesChanged,
+                     double lng,double lat,double ellipsoid,double geoid,Float declination) {
+    TopoDroidApp.mData.saveFixedEdit(TDInstance.sid,point.id,station,comment,coordinatesChanged,lng,lat,ellipsoid,geoid,declination);
     refreshList();
   }
 
@@ -575,15 +553,6 @@ public class FixedActivity extends Activity
     // TDLog.v("FIXED drop fixed : id " + fxd.id );
     TopoDroidApp.mData.updateFixedStatus( fxd.id, TDInstance.sid, TDStatus.DELETED );
     refreshList();
-  }
-
-  /** set the survey declination
-   * @param decl   declination [degree]
-   */
-  void setDeclination( float decl )
-  {
-    // TDLog.v( "set survey declination " + decl );
-    TopoDroidApp.mData.updateSurveyDeclination( TDInstance.sid, decl );
   }
 
   // private final static int LOCATION_REQUEST = 1;

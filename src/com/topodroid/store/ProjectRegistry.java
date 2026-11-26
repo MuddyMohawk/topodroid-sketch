@@ -18,7 +18,6 @@ import java.util.TreeSet;
 
 /** The folder and project database are authoritative. The catalog supplies work-folder lookups. */
 public final class ProjectRegistry implements Closeable {
-  private static final String[] CHILD_TABLES = {"fixeds","stations"};
   final File root;
   final String appVersion;
   private final SQLiteDatabase catalog;
@@ -168,7 +167,6 @@ public final class ProjectRegistry implements Closeable {
           if (!name.equals(storedName)) setHeaderName(tx,name);
           if (storedId != newId) {
             SurveySchema.setRoutingId(db,newId);
-            for (String table : CHILD_TABLES) db.execSQL("UPDATE " + table + " SET surveyId=?",new Object[]{newId});
             Map<String,String> keys = new HashMap<>();
             try (Cursor c = db.rawQuery("SELECT DISTINCT key FROM configs",null)) {
               while (c.moveToNext()) {

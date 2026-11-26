@@ -23,6 +23,81 @@ public class SurveyTransferInstrumentedTest {
     try (Cursor c=db.rawQuery(sql,null)) { assertTrue(c.moveToFirst()); return c.getLong(0); }
   }
 
+  @Test public void fixedEditsRollBackAndBothCoordinateReadersAgree() {
+    DataHelper data = TopoDroidApp.mData;
+    long sid = data.setSurvey("Coordinates",0);
+    long id = data.insertFixed(sid,-1,"A",-83.123456789,36.543219876,320,310,"before",0,2,1.25,2.5);
+    File file = ProjectRegistry.file(ProjectRegistry.workFolder(),"Coordinates");
+    try (ProjectStore project = ProjectStore.open(file)) {
+      SQLiteDatabase db = project.db();
+      db.execSQL("UPDATE fixed SET cs_name='grid',cs_longitude=234,cs_latitude=567,cs_altitude=600,m_to_units=2,m_to_vunits=3");
+      FixedInfo summary = data.selectSurveyFixed("Coordinates",0);
+      assertEquals(summary.lng,FixedDialog.editedAngle(FixedInfo.double2degree(summary.lng),summary.lng,com.topodroid.util.TDUtil.DEGREE),0);
+      assertEquals(summary.lat,FixedDialog.editedAngle(FixedInfo.double2ddmmss(summary.lat),summary.lat,com.topodroid.util.TDUtil.DDMMSS),0);
+      assertEquals(42.375,FixedDialog.editedHeight("42",42.375),0);
+      assertEquals(45.5,FixedDialog.editedHeight("45.5",42.375),0);
+      assertEquals(-83.123456789,summary.lng,0);
+      assertEquals(36.543219876,summary.lat,0);
+      assertEquals(234,summary.cs_lng,0);
+      assertEquals(567,summary.cs_lat,0);
+      try (com.topodroid.c3db.DataHelper viewer = new com.topodroid.c3db.DataHelper(file)) {
+        com.topodroid.c3db.SurveyFixed point = viewer.getSurveyFixeds(sid).get(0);
+        assertEquals(summary.lng,point.mLongitude,0);
+        assertEquals(summary.lat,point.mLatitude,0);
+        assertEquals(summary.cs_lng,point.mCsLongitude,0);
+        assertEquals(summary.cs_lat,point.mCsLatitude,0);
+        assertEquals(320,point.mEllipAlt,0);
+        assertEquals(310,point.mGeoidAlt,0);
+        assertEquals(600,point.mCsGeoidAlt,0);
+        assertEquals(2,point.mToUnits,0);
+        assertEquals(3,point.mToVUnits,0);
+      }
+      db.execSQL("CREATE TRIGGER reject_decl BEFORE UPDATE OF declination ON survey BEGIN SELECT RAISE(ABORT,'forced'); END");
+      long revision = scalar(db,"SELECT value FROM meta WHERE key='revision'");
+      assertThrows(com.topodroid.store.StoreException.class,() -> data.saveFixedEdit(sid,id,"B","after",true,1,2,3,4,5f));
+      assertEquals(revision,scalar(db,"SELECT value FROM meta WHERE key='revision'"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='A' AND comment='before' AND longitude=-83.123456789"));
+      db.execSQL("DROP TRIGGER reject_decl");
+      data.saveFixedEdit(sid,id,"B","after",false,0,0,0,0,5f);
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='B' AND comment='after' AND longitude=-83.123456789"));
+      assertEquals(5,scalar(db,"SELECT declination FROM survey"));
+      data.updateFixedStatus(id,sid,1);
+      db.execSQL("CREATE TRIGGER reject_fixed BEFORE INSERT ON fixed BEGIN SELECT RAISE(ABORT,'forced'); END");
+      assertThrows(com.topodroid.store.StoreException.class,() -> data.insertFixed(sid,-1,"B",1,2,3,4,"replacement",0,2,0,0));
+      assertEquals(id,scalar(db,"SELECT id FROM fixed WHERE station='B' AND status=1"));
+      db.execSQL("DROP TRIGGER reject_fixed");
+      assertTrue(data.insertFixed(sid,-1,"B",1,2,3,4,"replacement",0,2,0,0)>id);
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed"));
+    }
+  }
+
+  @Test public void prefixAndConflictingRenamePreserveStationAttributesAndTheirPhotoLinks() {
+    DataHelper data = TopoDroidApp.mData;
+    long sid = data.setSurvey("Prefix",0);
+    data.updateStationGeocode(sid,"A","pending");
+    assertNull(data.getStation(sid,"A",null));
+    assertTrue(data.insertStation(sid,"A","first",1,"A",""));
+    assertTrue(data.insertStation(sid,"PA","second",2,"PA",""));
+    data.updateStationPhoto(sid,"A",7);
+    assertTrue(data.insertStation(sid,"A","updated",1,"A","mark"));
+    try (ProjectStore project = ProjectStore.open(ProjectRegistry.file(ProjectRegistry.workFolder(),"Prefix"))) {
+      SQLiteDatabase db = project.db();
+      db.execSQL("INSERT INTO shot(id,fStation,tStation,distance,bearing,clino,ord) VALUES(42,'A','PA',1,2,3,'A')");
+      data.insertFixed(sid,-1,"A",1,2,3,4,"point",0,2,0,0);
+      data.prefixSurveyStations(sid,"P");
+      assertEquals(1,scalar(db,"SELECT count(*) FROM stations WHERE name='PA' AND photoId=7 AND comment='updated' AND code='mark'"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM stations WHERE name='PPA' AND comment='second'"));
+      assertThrows(com.topodroid.store.StoreException.class,() ->
+          data.remapStationNames(sid,java.util.Collections.singletonList(new StationMap("PA","PPA"))));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM shot WHERE fStation='PA' AND tStation='PPA'"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='PA'"));
+      assertEquals(2,scalar(db,"SELECT count(*) FROM stations"));
+      data.remapStationNames(sid,java.util.Collections.singletonList(new StationMap("PA","Q")));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM stations WHERE name='Q' AND photoId=7 AND flag=1"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='Q'"));
+    }
+  }
+
   @Test public void moveRetriedAfterSourceFailureKeepsOneVerifiedCopy() throws Exception {
     DataHelper data=TopoDroidApp.mData;
     long a=data.setSurvey("Source",0), b=data.setSurvey("Target",0);
@@ -67,6 +142,8 @@ public class SurveyTransferInstrumentedTest {
          ProjectStore target = ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
       com.topodroid.store.SketchImport.importPlot(source,plot,frozen);
       source.db().execSQL("INSERT INTO shot (id,fStation,tStation,distance,bearing,clino,ord) VALUES (40,'A','B',1,2,3,'A')");
+      source.db().execSQL("INSERT INTO stations(name,comment,flag) VALUES('B','saved',3)");
+      source.db().execSQL("INSERT INTO fixed(id,station,longitude,latitude,altitude,altimetric,status) VALUES(71,'B',-83.123456789,36.543219876,100,105,0)");
       source.db().execSQL("CREATE TRIGGER fail_split BEFORE DELETE ON shot BEGIN SELECT RAISE(ABORT,'injected failure'); END");
       assertFalse(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
       String live = "SELECT count(*) FROM sketch_item WHERE deleted=0";
@@ -82,6 +159,10 @@ public class SurveyTransferInstrumentedTest {
       assertEquals(count,scalar(source.db(),live));
       data.setValue(targetKey,saved);
       assertTrue(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
+      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM stations"));
+      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM fixed"));
+      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM stations WHERE name='B' AND comment='saved' AND flag=3"));
+      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM fixed WHERE id=71 AND longitude=-83.123456789 AND latitude=36.543219876"));
       assertEquals(0,scalar(source.db(),live));
       assertEquals(count,scalar(target.db(),live));
       assertEquals(count,scalar(source.db(),"SELECT count(*) FROM sketch_item s JOIN plot p ON s.plot_id=p.id WHERE s.deleted=1 AND p.deleted=1"));
@@ -105,7 +186,7 @@ public class SurveyTransferInstrumentedTest {
     try (ProjectStore source=ProjectStore.open(ProjectRegistry.file(root,"Source"));
          ProjectStore target=ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
       source.db().execSQL("INSERT INTO shot (id,fStation,tStation,distance,bearing,clino,ord) VALUES (40,'A','B',1,2,3,'A')");
-      source.db().execSQL("INSERT INTO stations (surveyId,name) VALUES (?,'B')",new Object[]{a});
+      source.db().execSQL("INSERT INTO stations (name) VALUES ('B')");
       com.topodroid.store.AssetStore sourceAssets = new com.topodroid.store.AssetStore(source);
       long attachment = sourceAssets.put(photo,com.topodroid.store.AssetStore.PHOTO,"jpg");
       source.db().execSQL("INSERT INTO photo (id,shot_id,reftype,asset_id) VALUES (7,40,1,?)",new Object[]{attachment});

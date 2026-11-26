@@ -47,7 +47,7 @@ final class ProjectDump {
   }
 
   private Cursor rows(String table, String order) {
-    return db.query(table, null, "surveyId=?", new String[]{Long.toString(sid)}, null, null, order);
+    return db.query(table, null, null, null, null, null, order);
   }
 
   static String escape(String value) {
@@ -125,7 +125,7 @@ final class ProjectDump {
                 photo == 0 ? "NONE" : photos.getOrDefault(photo,"MISSING")));
       }
     }
-    try (Cursor row = rows("fixeds", "station, longitude, latitude, altitude, altimetric, comment, status, source, cs_name, cs_longitude, cs_latitude, cs_altitude, cs_decimals, convergence, accuracy, accuracy_v, m_to_units, m_to_vunits")) {
+    try (Cursor row = rows("fixed", "station, longitude, latitude, altitude, altimetric, comment, status, source, cs_name, cs_longitude, cs_latitude, cs_altitude, cs_decimals, convergence, accuracy, accuracy_v, m_to_units, m_to_vunits")) {
       while (row.moveToNext()) line("FIXED" + fields(row,"station lon=longitude lat=latitude alt=altitude altimetric comment status source cs_name cs_longitude cs_latitude cs_altitude cs_decimals convergence accuracy accuracy_v m_to_units m_to_vunits"));
     }
     sketchOrder();

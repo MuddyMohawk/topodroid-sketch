@@ -276,6 +276,9 @@ final class ProjectDumpFixtures {
             if ("surveys".equals(table)) {
               source = "survey";
               columns.set(columns.indexOf("id"),owner);
+            } else if (table.equals("stations") || table.equals("fixeds")) {
+              source = table.equals("stations") ? "stations" : "fixed";
+              columns.set(columns.indexOf("surveyId"),owner);
             } else if ("plots".equals(table)) {
               source = "plot_live";
               columns.set(columns.indexOf("surveyId"),owner);

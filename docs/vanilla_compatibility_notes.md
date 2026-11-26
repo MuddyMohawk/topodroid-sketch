@@ -24,6 +24,7 @@
 - Repeated readings on a paired backsight, or active repeats left by a deleted shot, could change traverse lengths and angles in processed CSV and Compass DAT. Regenerate affected exports from the original survey using 0.44.15 on the stable branch or 0.45.51 on the experimental branch, or a later build containing the fix.
 - Earlier Compass DAT exports using the optional minimum splay-leg angle could omit perpendicular wall measurements and understate passage dimensions. Re-export with the corrected three-dimensional angle calculation.
 - Compass `.dat` import now uses the Android provider's display name, so valid files exposed through opaque URI IDs retain their `.dat` suffix.
+- Released 0.44.x ZIP imports assigned every imported fixed point the placeholder ID -1. Schema v10 conversion and native ZIP import give each such point a fresh ID after reserving all genuine IDs. Native ZIPs retain the positional `fixeds` records.
 - Native Sketch ZIP import preserves fixed-point horizontal and vertical accuracy even when the point has no converted coordinate system.
 - Native Sketch survey ZIPs serialize shot distances to 0.001 m and bearings and inclinations to 0.01 degrees in `survey.sql`; ZIP round trips can round stored measurements and are not exact-value recovery snapshots.
 - A literal line break in a database comment splits its record in native Sketch `survey.sql`. The current ZIP importer reads one line per record and cannot reconstruct that comment.

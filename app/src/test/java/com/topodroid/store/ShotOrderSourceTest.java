@@ -11,11 +11,21 @@ import static org.junit.Assert.*;
 
 @TestFeatures(TestFeatures.Feature.DATA)
 public class ShotOrderSourceTest {
-  @Test public void surveyQueriesCannotUseShotIdentityAsListPosition() throws Exception {
+  private static String dataHelperSource() throws Exception {
     Path file = Paths.get("src/com/topodroid/TDX/DataHelper.java");
     if (!Files.exists(file)) file = Paths.get("..").resolve(file);
-    String source = new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
+    return new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
         .replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("(?m)//.*$", "");
+  }
+
+  @Test public void projectQueriesCannotFilterByCatalogSurveyId() throws Exception {
+    String source = dataHelperSource().replaceAll(
+        "(?ms)^([ ]+)(?:synchronized )?(?:long loadFromFile|boolean dumpToFile)\\s*\\(.*?^\\1\\}", "");
+    assertFalse("Project tables have no surveyId column",Pattern.compile("\\bsurveyId\\b").matcher(source).find());
+  }
+
+  @Test public void surveyQueriesCannotUseShotIdentityAsListPosition() throws Exception {
+    String source = dataHelperSource();
     assertFalse(source.contains("shiftShotsId"));
     assertFalse(Pattern.compile("(?i)\\bfrom\\s+shots\\b[^\";]*?\\border\\s+by\\s+(?:shots\\.)?id\\b")
         .matcher(source).find());

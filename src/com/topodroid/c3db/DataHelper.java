@@ -40,8 +40,6 @@ public class DataHelper extends DataSetObservable implements java.io.Closeable
   private static final String SHOT_TABLE   = "shot";
 
   private final static String WHERE_NAME        = "name=?";
-  private final static String WHERE_SID         = "surveyId=?";
-  private final static String WHERE_SID_STATUS  = "surveyId=? AND status=?";
 
   // private final static String WHERE_SID_ID      = "surveyId=? AND id=?";
 
@@ -161,9 +159,9 @@ public class DataHelper extends DataSetObservable implements java.io.Closeable
     // TDLog.v("DB get fixed stations" );
     if ( myDB == null ) return null;
     List<SurveyFixed> ret = new ArrayList<>();
-    Cursor cursor = myDB.query( "fixeds", // FIXED_TABLE,
+    Cursor cursor = myDB.query( "fixed", // FIXED_TABLE,
                                new String[] { "station", "longitude", "latitude", "altitude", "altimetric", "cs_name", "cs_longitude", "cs_latitude", "cs_altitude", "convergence", "m_to_units", "m_to_vunits" }, // columns
-                               WHERE_SID_STATUS, new String[] { Long.toString(sid), "0" },
+                               "status=?", new String[]{"0"},
                                null, null, null );
     if (cursor.moveToFirst()) {
       do {

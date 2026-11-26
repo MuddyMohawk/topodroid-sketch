@@ -33,6 +33,7 @@ final class SurveyTransfer {
   private final Map<File,File> files = new HashMap<>();
   private final Map<Long,Long> transferredAssets = new HashMap<>();
   private final Set<String> stations = new HashSet<>();
+  private final List<String> copiedStationNames = new ArrayList<>();
   private final Set<Long> plots = new HashSet<>(), stationPhotos = new HashSet<>();
   private final File fromDir, toDir;
   private final ShotIdMap shots = new ShotIdMap();
@@ -115,7 +116,7 @@ final class SurveyTransfer {
           }
         }
         copyMeasurements(targetTx);
-        if (split) { copyRows("stations",targetTx); copyRows("fixeds",targetTx); copyRows("plot",targetTx); }
+        if (split) { copyRows("stations",targetTx); copyRows("fixed",targetTx); copyRows("plot",targetTx); }
         if (split) copyDrawings();
         copyRows("photo",targetTx); copyRows("audio",targetTx); copyRows("sensor",targetTx);
         for (Map.Entry<File,File> file : files.entrySet()) copyFile(file.getKey(),file.getValue());
@@ -142,11 +143,11 @@ final class SurveyTransfer {
       for (String table : new String[]{"photo","audio","sensor","shot_original","shot"}) {
         for (long id : copied.remove(table)) DataHelper.rowDelete(sourceTx,table,id);
       }
+      for (String name : copiedStationNames) DataHelper.rowDelete(sourceTx,"stations",name);
       for (Map.Entry<String,List<Long>> t : copied.entrySet()) {
         for (long row : t.getValue()) {
           if (t.getKey().equals("plot")) { DataHelper.retirePlot(sourceTx,row); continue; }
-          if (source.delete(t.getKey(),"rowid=?",new String[]{Long.toString(row)}) != 1)
-            throw new IllegalStateException("Source row changed during transfer");
+          DataHelper.rowDelete(sourceTx,t.getKey(),row);
         }
       }
       return null;
@@ -259,7 +260,7 @@ final class SurveyTransfer {
         Long photo = row.getAsLong("photoId");
         if (photo != null && photo > 0) stationPhotos.add(photo);
         return true;
-      case "fixeds": return stations.contains(row.getAsString("station"));
+      case "fixed": return stations.contains(row.getAsString("station"));
       case "plot":
         String start = row.getAsString("start");
         long plotType = row.getAsLong("type");
@@ -352,16 +353,15 @@ final class SurveyTransfer {
 
   private void copyRows(String table,Tx targetTx) throws IOException {
     List<Long> rows = new ArrayList<>();
-    copied.put(table,rows);
     boolean isPlot = table.equals("plot");
-    boolean scoped = table.equals("stations") || table.equals("fixeds");
-    String query = isPlot ? "SELECT id AS source_row,* FROM plot_live ORDER BY ord,id" : "SELECT rowid AS source_row,* FROM "+table+(scoped ? " WHERE surveyId=?" : "");
-    try (Cursor c=source.rawQuery(query,scoped ? new String[]{Long.toString(oldSid)} : null)) {
+    boolean isStation = table.equals("stations");
+    if (!isStation) copied.put(table,rows);
+    String key = isStation ? "name" : "id";
+    String query = isPlot ? "SELECT * FROM plot_live ORDER BY ord,id" : "SELECT * FROM "+table+" ORDER BY "+key;
+    try (Cursor c=source.rawQuery(query,null)) {
       while (c.moveToNext()) {
         ContentValues row=values(c);
         if (!select(table,row)) continue;
-        if (scoped) row.put("surveyId",sid);
-        String key=table.equals("stations") ? "name" : "id";
         String where=key+"=?";
         String[] args={row.getAsString(key)};
         try (Cursor existing=target.query(table,null,where,args,null,null,null)) {
@@ -370,13 +370,14 @@ final class SurveyTransfer {
               throw new IOException("Conflicting "+table+" record "+args[0]+" in destination survey");
           } else {
             if (retry) throw new IOException("Destination record changed during transfer");
-            long inserted=!scoped ? DataHelper.rowInsert(targetTx,table,row) : target.insertOrThrow(table,null,row);
-            try (Cursor check=target.rawQuery("SELECT * FROM "+table+" WHERE rowid=?",new String[]{Long.toString(inserted)})) {
+            DataHelper.rowInsert(targetTx,table,row);
+            try (Cursor check=target.query(table,null,where,args,null,null,null)) {
               if (!check.moveToFirst() || !row.equals(values(check))) throw new IOException("Could not verify transferred "+table+" record");
             }
           }
         }
-        rows.add(c.getLong(0));
+        if (isStation) copiedStationNames.add(row.getAsString(key));
+        else rows.add(row.getAsLong(key));
       }
     }
   }

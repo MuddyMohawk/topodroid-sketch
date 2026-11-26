@@ -276,8 +276,7 @@ public final class SurveyAssets {
         if (station) {
           ContentValues link = new ContentValues();
           link.put("photoId",row);
-          if (tx.db().update("stations",link,"name=?",new String[]{title}) != 1)
-            throw new IOException("Could not link photo to station");
+          DataHelper.rowUpdate(tx,"stations",title,link);
         }
         String ext = format == PhotoInfo.FORMAT_PNG ? "png" : "jpg";
         long asset = new AssetStore(p.store).put(file,AssetStore.PHOTO,ext);

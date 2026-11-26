@@ -73,7 +73,7 @@ public class DataHelper extends DataSetObservable
   private static final String CONFIG_TABLE = "configs";
   private static final String SURVEY_TABLE = "survey";
   private static final String ARCHIVE_SURVEY_TABLE = "surveys";
-  private static final String FIXED_TABLE  = "fixeds";
+  private static final String FIXED_TABLE  = "fixed";
   private static final String SHOT_TABLE   = "shot";
   private static final String ARCHIVE_SHOTS = "shots";
   private static final String STATION_TABLE = "stations";
@@ -86,20 +86,14 @@ public class DataHelper extends DataSetObservable
   private static final String ORIGINALS    = "shot_original";
   private static final String ARCHIVE_ORIGINALS = "originals";
 
-  private final static String WHERE_SID         = "surveyId=?";
-  private final static String WHERE_SID_ID      = "surveyId=? AND id=?";
   // private final static String WHERE_SID_ID_LEGTYPE = "surveyId=? AND id=? AND leg=?";
   private static final String SHOT_FROM_POSITION = "(ord,id) >= " + ShotOrder.BOUNDARY;
-  private final static String WHERE_SID_NAME    = "surveyId=? AND name=?";
-  private final static String WHERE_SID_TYPE    = "surveyId=? AND type=?";
-  private final static String WHERE_SID_STATUS  = "surveyId=? AND status=?";
   private static final String SHOT_STATUS_FROM_POSITION = "status=? AND (ord,id) >= " + ShotOrder.BOUNDARY;
   // private final static String WHERE_SID_STATUS_LEG   = "surveyId=? AND status=? AND leg=?";
   private static final String SHOT_STATUS_LEG = "status=? AND fStation > \"\" AND tStation > \"\"";
   private static final String SHOT_LEG = "fStation > \"\" AND tStation > \"\"";
   private static final String SHOT_FROM_STATION = "fStation > \"\"";
   private static final String SHOT_LEG_THROUGH_POSITION = "(ord,id) <= " + ShotOrder.BOUNDARY + " AND fStation > \"\" AND tStation > \"\"";
-  private final static String WHERE_SID_START   = "surveyId=? AND start=?";
 
   private ProjectRegistry registry;
   private List<String> conversionProblems = java.util.Collections.emptyList();
@@ -556,7 +550,6 @@ public class DataHelper extends DataSetObservable
     writeProject(sid,tx -> {
       SQLiteDatabase db = tx.db();
       renameSectionReferenceStations(sid,null,prefix);
-      Object[] args = {prefix,sid};
       try (Cursor plots = db.rawQuery("SELECT id,start,view,"+STATION_START+" FROM plot_live",null)) {
         while (plots.moveToNext()) {
           ContentValues cv = new ContentValues();
@@ -566,8 +559,23 @@ public class DataHelper extends DataSetObservable
           rowUpdate(tx,PLOT_TABLE,plots.getLong(0),cv);
         }
       }
-      db.execSQL("UPDATE fixeds SET station=? || station WHERE surveyId=? AND station!=''",args);
-      db.execSQL("UPDATE stations SET name=? || name WHERE surveyId=? AND name!=''",args);
+      try (Cursor fixed = db.rawQuery("SELECT id,station FROM fixed WHERE station!=''",null)) {
+        while (fixed.moveToNext()) {
+          ContentValues cv = new ContentValues();
+          cv.put("station",prefix+fixed.getString(1));
+          rowUpdate(tx,FIXED_TABLE,fixed.getLong(0),cv);
+        }
+      }
+      // Rename longer keys first so prefixing A and PA never temporarily claims PA twice.
+      List<String> namesToPrefix = new ArrayList<>();
+      try (Cursor rows = db.rawQuery("SELECT name FROM stations WHERE name!='' ORDER BY length(name) DESC",null)) {
+        while (rows.moveToNext()) namesToPrefix.add(rows.getString(0));
+      }
+      for (String name : namesToPrefix) {
+        ContentValues cv = new ContentValues();
+        cv.put("name",prefix+name);
+        rowUpdate(tx,STATION_TABLE,name,cv);
+      }
       try (Cursor rows = db.rawQuery("SELECT id,fStation,tStation FROM shot WHERE fStation!='' OR tStation!=''",null)) {
         while (rows.moveToNext()) {
           ContentValues names = new ContentValues();
@@ -1048,26 +1056,6 @@ public class DataHelper extends DataSetObservable
   }
   */
 
-  /** DEBUG: log an error
-   * @param msg    message
-   * @param e      exception
-   */
-  private void logError( String msg, Exception e )
-  {
-    TDLog.e("DB " + msg + ": " + e.getMessage() );
-  }
-
-  /** handle a disk error
-   * @param e      disk error
-   */
-  private void handleDiskIOError( SQLiteDiskIOException e )
-  {
-    // TDLog.e( "DB disk IO error " + e.getMessage() );
-    if ( TopoDroidApp.mMainActivity != null ) {
-      TopoDroidApp.mMainActivity.runOnUiThread( new Runnable() { public void run() { TDToast.makeBad( R.string.disk_io_error ); } } );
-    }
-  }
-
   // --------------------------------------------------------------------
   // SURVEY
   // survey attributes renaming are "rare" actions
@@ -1248,6 +1236,16 @@ public class DataHelper extends DataSetObservable
       throw new StoreException("Missing "+table+" record "+id);
   }
 
+  static void rowUpdate(Tx tx,String table,String name,ContentValues values) {
+    if (tx.db().update(table,values,"name=?",new String[]{name})!=1)
+      throw new StoreException("Missing station attributes for "+name);
+  }
+
+  static void rowDelete(Tx tx,String table,String name) {
+    if (tx.db().delete(table,"name=?",new String[]{name})!=1)
+      throw new StoreException("Missing station attributes for "+name);
+  }
+
   static void rowDelete(Tx tx, String table, long id) {
     if (tx.db().delete(table,"id=?",new String[]{Long.toString(id)}) != 1)
       throw new StoreException("Missing "+table+" record "+id);
@@ -1274,140 +1272,7 @@ public class DataHelper extends DataSetObservable
       throw new StoreException("Missing project setting: " + key);
   }
 
-  /** perform a table update
-   * @param table  table name
-   * @param cv     content-value set of the update
-   * @param sid    survey ID
-   * @param msg    message (for error reporting)
-   * @return true if successful
-   */
-  private boolean doUpdate( String table, ContentValues cv, long sid, long id, String msg )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      boolean ret = false;
-      try {
-        database.beginTransaction();
-        database.update( table, cv, WHERE_SID_ID, new String[]{ Long.toString(sid), Long.toString(id) } );
-        database.setTransactionSuccessful();
-        ret = true;
-      } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e );
-      } catch ( SQLiteException e1 )       { logError(msg, e1 );
-      } catch ( IllegalStateException e2 ) { logError(msg, e2 );
-      } finally { database.endTransaction(); }
-      return ret;
-    }
-  }
 
-  /** perform a table update
-   * @param table  table name
-   * @param cv     content-value set of the update
-   * @param where  where string
-   * @param args   where args
-   * @param msg    message (for error reporting)
-   */
-  private void doUpdate( long sid, String table, ContentValues cv, String where, String[] args, String msg )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      try {
-        database.beginTransaction();
-        database.update( table, cv, where, args );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e );
-      } catch ( SQLiteException e1 )       { logError(msg, e1 );
-      } catch ( IllegalStateException e2 ) { logError(msg, e2 );
-      } finally { database.endTransaction(); }
-    }
-  }
-
-  /** perform a table insert
-   * @param table  table name
-   * @param cv     content-value set of the update
-   * @param msg    message (for error reporting)
-   * @return true if successful
-   */
-  private boolean doInsert( long sid, String table, ContentValues cv, String msg )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      boolean ret = false;
-      try {
-        database.beginTransaction();
-        database.insertOrThrow( table, null, cv );
-        database.setTransactionSuccessful();
-        ret = true;
-      } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e );
-      } catch ( SQLiteException e1 )       { logError(msg, e1 );
-      } catch ( IllegalStateException e2 ) { logError(msg, e2 );
-      } finally { database.endTransaction(); }
-      return ret;
-    }
-  }
-
-  /** perform a SQL statement
-   * @param sw     SQL statement
-   * @param msg    message (for error reporting)
-   * @return true if successful
-   */
-  private boolean doExecSQL( long sid, StringWriter sw, String msg )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      boolean ret = false;
-      try {
-        database.beginTransaction();
-        database.execSQL( sw.toString() );
-        database.setTransactionSuccessful();
-        ret = true;
-      } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e );
-      } catch ( SQLiteException e1 )       { logError(msg, e1 );
-      } catch ( IllegalStateException e2 ) { logError(msg, e2 );
-      } finally { database.endTransaction(); }
-      return ret;
-    }
-  }
-
-  /** update the "status" field
-   * @param table    table
-   * @param id       record ID
-   * @param sid      survey ID
-   * @param status   new status
-   */
-  private void updateStatus( String table, long id, long sid, long status )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // if ( database == null ) return; checked by isSurveyMutable
-      if ( ! isSurveyMutable( sid, "updateStatus" ) ) return;
-      ContentValues cv = new ContentValues();
-      cv.put( "status", status );
-      try {
-        database.beginTransaction();
-        database.update( table, cv, WHERE_SID_ID, new String[]{ Long.toString(sid), Long.toString(id) } );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e )  {  handleDiskIOError( e );
-      } catch (SQLiteException e1 )        { logError(table + " update " + id, e1 );
-      } catch ( IllegalStateException e2 ) { logError(table + " update " + id, e2 );
-      } finally { database.endTransaction(); }
-    }
-  }
-
-  // UNUSED
-  // private boolean doStatement( SQLiteStatement stmt, String msg )
-  // {
-  //   boolean ret = false;
-  //   try {
-  //     myDB.beginTransaction();
-  //     stmt.execute();
-  //     myDB.setTransactionSuccessful();
-  //     ret = true;
-  //   } catch ( SQLiteDiskIOException e0 ) { handleDiskIOError( e0 );
-  //   } catch ( SQLiteException e1 )       { logError(msg, e1 ); 
-  //   } catch ( IllegalStateException e2 ) { logError(msg, e2 );
-  //   } finally { myDB.endTransaction(); }
-  //   return ret;
-  // }
 
   // -----------------------------------------------------------------
 
@@ -2646,7 +2511,7 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  // Package A settings use their text primary key. Later tables use numeric IDs.
+  // Project settings are addressed by their text key.
   static void rowDelete(Tx tx, String key) {
     tx.db().delete(CONFIG_TABLE, "key=?", new String[]{key});
   }
@@ -2739,10 +2604,8 @@ public class DataHelper extends DataSetObservable
   private static final String qHasShotId    = "select id from shot where id=?";
   private static final String qNextStation  = "select tStation from shot where fStation=? ORDER BY " + ShotOrder.ASC;
   private static final String qLastStation  = "select fStation, tStation from shot  ORDER BY " + ShotOrder.DESC;
-  private static final String qHasFixedStation = "select id from fixeds where surveyId=? and station=? and id!=? and status=0 ";
   private static final String qjShots       =
     "select s.flag, s.distance, s.fStation, s.tStation, s.clino, z.clino, s.extend from shot as s join shot as z on z.fStation=s.tStation where s.fStation!=\"\" AND s.tStation!=\"\" AND s.status=0 ";
-  private static final String qFixeds = "select A.station, A.latitude, A.longitude, A.altitude, A.altimetric, A.cs_name, A.cs_latitude, A.cs_longitude, A.cs_altitude, A.convergence, A.accuracy, A.accuracy_v, A.m_to_units, A.m_to_vunits, A.status from fixeds as A where A.surveyId=?";
   // private static final String qLength = "select count(), sum(A.distance) from shots as A, surveys as B where A.surveyId=B.id and B.name=? and A.fStation!=\"\" and A.tStation!=\"\"";
 
   /** @return the list of all sensor_info of a survey with a given status
@@ -3353,7 +3216,13 @@ public class DataHelper extends DataSetObservable
   void deletePhotoRecord( long sid, long id ) 
   {
     writeProject(sid,tx -> {
-      if (id>0) tx.db().execSQL("UPDATE stations SET photoId=0 WHERE photoId=?",new Object[]{id});
+      if (id>0) {
+        ContentValues clear = new ContentValues();
+        clear.put("photoId",0);
+        try (Cursor names = tx.db().rawQuery("SELECT name FROM stations WHERE photoId=?",new String[]{Long.toString(id)})) {
+          while (names.moveToNext()) rowUpdate(tx,STATION_TABLE,names.getString(0),clear);
+        }
+      }
       deleteMediaIfPresent(tx,PHOTO_TABLE,id);
       return null;
     });
@@ -3365,147 +3234,40 @@ public class DataHelper extends DataSetObservable
 
   boolean hasFixed( long sid, int status )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false;
-      Cursor cursor = database.query( FIXED_TABLE,
-                                  mFixedFields,
-                                  WHERE_SID_STATUS, new String[] { Long.toString(sid), Long.toString(status) },
-                                  null, null, null );
-      boolean ret = cursor.moveToFirst();
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      return ret;
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.database==null) return false;
+      try (Cursor rows = project.database.query(FIXED_TABLE,new String[]{"id"},"status=?",
+          new String[]{Integer.toString(status)},null,null,null,"1")) {
+        return rows.moveToFirst();
+      }
     }
   }
 
-  List< FixedInfo > selectAllFixed( long sid, int status )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      List< FixedInfo > list = new ArrayList<>();
-      if ( database == null ) return list;
-      Cursor cursor = database.query( FIXED_TABLE,
-                                  mFixedFields,
-                                  WHERE_SID_STATUS, new String[] { Long.toString(sid), Long.toString(status) },
-                                  null, null, null );
-      if (cursor.moveToFirst()) {
-        do {
-          list.add( new FixedInfo( cursor.getLong(0),   // id
-                                   cursor.getString(1), // station
-                                   cursor.getDouble(2), // longitude
-                                   cursor.getDouble(3), // latitude
-                                   cursor.getDouble(4), // ellipsoid height
-                                   cursor.getDouble(5), // geoid height
-                                   cursor.getString(6), // comment
-                                   // skip status
-                                   cursor.getLong(8),   // source type
-                                   cursor.getString(9),  // cs name
-                                   cursor.getDouble(10), // cs longitude
-                                   cursor.getDouble(11), // cs latitude
-                                   cursor.getDouble(12), // cs altitude
-                                                 cursor.getLong(13),   // cs decimals
-                                   cursor.getDouble(14), // convergence
-                                   cursor.getDouble(15), // accuracy
-                                   cursor.getDouble(16), // accuracy V
-                                   cursor.getDouble(17), // meters to units
-                                   cursor.getDouble(18)  // meters to vert units
-          ) );
-        } while (cursor.moveToNext());
-      }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      // TDLog.Log( TDLog.LOG_DB, "select all fixeds " + sid + " size " + list.size() );
-      return list;
-    }
+  // mFixedFields lists WGS84 longitude before latitude, then projected easting before northing.
+  private static FixedInfo readFixed(Cursor c) {
+    return new FixedInfo(c.getLong(0),c.getString(1),c.getDouble(2),c.getDouble(3),c.getDouble(4),c.getDouble(5),
+        c.getString(6),c.getLong(8),c.getString(9),c.getDouble(10),c.getDouble(11),c.getDouble(12),c.getLong(13),
+        c.getDouble(14),c.getDouble(15),c.getDouble(16),c.getDouble(17),c.getDouble(18));
   }
 
-  /** @return first fixed data of the survey (station lat-long-h_geo cs and cs lat-long-h_geo)
-   * @param name   survey name
-   * @param status status of selected fixeds
-   * @note h_geo is geoid altitude
-   */
-  public FixedInfo selectSurveyFixed( String name, int status )
-  {
-    long sid = getSurveyId(name);
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // ArrayList< FixedInfo > ret = new ArrayList<>();
-      FixedInfo info = null;
-      if (database == null) return null;
-      Cursor cursor = database.rawQuery( qFixeds, new String[]{ Long.toString(sid) } );
-      if (cursor.moveToFirst()) {
-        do {
-          if ( cursor.getLong(14) == status ) {
-            info = new FixedInfo( -1, cursor.getString(0), // station
-              cursor.getDouble(1), // latitude
-              cursor.getDouble(2),
-              cursor.getDouble(3), // ellipsoid h (altitude)
-              cursor.getDouble(4), // geoid altitude (altimetric)
-              "", -1,              // comment - source
-              cursor.getString(5), // cs_name
-              cursor.getDouble(6), // cs_latitude
-              cursor.getDouble(7),
-              cursor.getDouble(8), // cs_altitude (geoid)
-              0,                   // nr decimals
-              cursor.getDouble(9),  // convergence
-              cursor.getDouble(10), // accuracy
-              cursor.getDouble(11), // accuracy_v
-              cursor.getDouble(12), // meters to units
-              cursor.getDouble(13)  // meters to vert units
-            );
-            break;
-            // ret.add( info );
-          }
-        } while (cursor.moveToNext());
+  List<FixedInfo> selectAllFixed(long sid,int status) {
+    List<FixedInfo> points = new ArrayList<>();
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.database!=null) {
+        try (Cursor rows = project.database.query(FIXED_TABLE,mFixedFields,"status=?",new String[]{Integer.toString(status)},null,null,"id")) {
+          while (rows.moveToNext()) points.add(readFixed(rows));
+        }
       }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      return info;
     }
+    return points;
   }
 
-  /** @return the list of fixeds at a given station
-   * @param sid   survey ID
-   * @param name  station name
-   */
-  private List< FixedInfo > selectFixedAtStation( long sid, String name )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      List< FixedInfo > list = new ArrayList<>();
-      if ( database == null ) return list;
-      Cursor cursor = database.query( FIXED_TABLE,
-                                  mFixedFields,
-                                  "surveyId=? and station=?",  // selection = WHERE clause (without "WHERE")
-                                  new String[] { Long.toString(sid), name },     // selectionArgs
-                                  null,  // groupBy
-                                  null,  // having
-                                  null ); // order by
-      if (cursor.moveToFirst()) {
-        do {
-          list.add( new FixedInfo( cursor.getLong(0),
-                                   cursor.getString(1),
-                                   cursor.getDouble(2),
-                                   cursor.getDouble(3),
-                                   cursor.getDouble(4),
-                                   cursor.getDouble(5),
-                                   cursor.getString(6),
-                                   // skip status
-                                   cursor.getLong(8),  // source
-                                   cursor.getString(9),
-                                   cursor.getDouble(10),
-                                   cursor.getDouble(11),
-                                   cursor.getDouble(12),
-                                  cursor.getLong(13),  // cs_decimals
-                                   cursor.getDouble(14),
-                                   cursor.getDouble(15),
-                                   cursor.getDouble(16),
-                                   cursor.getDouble(17), // meters to units
-                                   cursor.getDouble(18)  // meters to vert units
-          ) );
-        } while (cursor.moveToNext());
+  public FixedInfo selectSurveyFixed(String name,int status) {
+    try (ProjectRegistry.Connection project = db(getSurveyId(name))) {
+      if (project.database==null) return null;
+      try (Cursor rows = project.database.query(FIXED_TABLE,mFixedFields,"status=?",new String[]{Integer.toString(status)},null,null,"id","1")) {
+        return rows.moveToFirst() ? readFixed(rows) : null;
       }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      // TDLog.Log( TDLog.LOG_DB, "select all fixeds " + sid + " size " + list.size() );
-      return list;
     }
   }
 
@@ -3581,8 +3343,6 @@ public class DataHelper extends DataSetObservable
     writeProject(sid,tx -> {
       SQLiteDatabase database = tx.db();
       ContentValues cv = new ContentValues();
-      String where3 = "surveyId=" + sid + " AND station=?";
-      String where4 = "surveyId=" + sid + " AND name=?";
       String where5 = "start=? AND " + STATION_START;
       String where6 = "view=?";
       String where7 = "hide=? AND ( type=1 OR type=2 OR type=8 )";
@@ -3594,8 +3354,13 @@ public class DataHelper extends DataSetObservable
           cv.put(column,sm.mTo);
           for (long id : matchingIds(tx,SHOT_TABLE,column+"=?",values)) rowUpdate(tx,SHOT_TABLE,id,cv);
         }
-        cv.clear(); cv.put( "station",  sm.mTo ); database.update( FIXED_TABLE,   cv, where3, values );
-        cv.clear(); cv.put( "name",     sm.mTo ); database.update( STATION_TABLE, cv, where4, values );
+        cv.clear(); cv.put( "station",  sm.mTo ); for (long id : matchingIds(tx,FIXED_TABLE,"station=?",values)) rowUpdate(tx,FIXED_TABLE,id,cv);
+        if (stationInfo(database,sm.mFrom)!=null) {
+          if (!sm.mFrom.equals(sm.mTo) && stationInfo(database,sm.mTo)!=null)
+            throw new StoreException("Two saved station records would use the name "+sm.mTo);
+          cv.clear(); cv.put("name",sm.mTo);
+          rowUpdate(tx,STATION_TABLE,sm.mFrom,cv);
+        }
         cv.clear(); cv.put( "start",    sm.mTo ); for (long id : matchingIds(tx,LIVE_PLOTS,where5,values)) rowUpdate(tx,PLOT_TABLE,id,cv);
         cv.clear(); cv.put( "view",     sm.mTo ); for (long id : matchingIds(tx,LIVE_PLOTS,where6,values)) rowUpdate(tx,PLOT_TABLE,id,cv);
         cv.clear(); cv.put( "hide",     sm.mTo ); for (long id : matchingIds(tx,LIVE_PLOTS,where7,values)) rowUpdate(tx,PLOT_TABLE,id,cv);
@@ -3722,8 +3487,7 @@ public class DataHelper extends DataSetObservable
   private PlotInfo makePlotInfo( long sid, Cursor cursor )
   {
     PlotInfo plot = new  PlotInfo ();
-    plot.surveyId = sid;
-    plot.id      = cursor.getLong(0);
+    plot.setId(cursor.getLong(0),sid);
     plot.name    = cursor.getString(1);
     plot.type    = cursor.getInt(2);
     plot.start   = cursor.getString(3);
@@ -4767,7 +4531,7 @@ public class DataHelper extends DataSetObservable
         } while (cursor.moveToNext());
       }
       if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      cursor = database.query(FIXED_TABLE, new String[] { "station" }, WHERE_SID, new String[]{ Long.toString(sid) }, null, null, null );
+      cursor = database.query(FIXED_TABLE, new String[] { "station" }, null, null, null, null, null );
       if (cursor.moveToFirst()) {
         do {
           String f = cursor.getString( 0 );
@@ -4775,7 +4539,7 @@ public class DataHelper extends DataSetObservable
         } while (cursor.moveToNext());
       }
       if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      cursor = database.query(STATION_TABLE, new String[] { "name" }, WHERE_SID, new String[]{ Long.toString(sid) }, null, null, null );
+      cursor = database.query(STATION_TABLE, new String[] { "name" }, null, null, null, null, null );
       if (cursor.moveToFirst()) {
         do {
           String f = cursor.getString( 0 );
@@ -5136,105 +4900,39 @@ public class DataHelper extends DataSetObservable
 
   String getValue( String key )
   {
+    if (TDString.isNullOrEmpty(key)) return null;
     try (ProjectRegistry.Connection connection = configDatabase(key)) {
-      SQLiteDatabase database = connection.database;
-      String configTable = ProjectConfig.owner(key) > 0 ? CONFIG_TABLE : "config";
-      if ( database == null ) {
-        // TDLog.e( "Data Helper::getValue null DB");
-        return null;
+      if (connection.database == null) return null;
+      String table = ProjectConfig.owner(key) > 0 ? CONFIG_TABLE : "config";
+      try (Cursor cursor = connection.database.query(table,new String[]{"value"},"key=?",new String[]{key},null,null,null)) {
+        return cursor.moveToFirst() ? cursor.getString(0) : null;
       }
-      if ( TDString.isNullOrEmpty( key ) ) { // this is not an error
-        return null;
-      }
-      String value = null;
-      Cursor cursor = null;
-      try {
-        cursor = database.query( configTable,
-                             new String[] { "value" }, // columns
-                             "key = ?", new String[] { key },
-                             null, null, null );
-        if ( cursor != null && cursor.moveToFirst() ) {
-          value = cursor.getString( 0 );
-        }
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch ( SQLiteException e ) { logError( "config get " + key, e );
-      // } catch ( android.database.CursorWindowAllocationException e ) {
-      } finally {
-        if ( cursor != null && ! cursor.isClosed()) cursor.close();
-      }
-      return value;
-    }
+    } catch (SQLiteDiskIOException e) { throw StoreException.reported(e); }
   }
 
-  void setValue( String key, String value )
-  {
+  void setValue(String key,String value) {
+    if (TDString.isNullOrEmpty(key) || TDString.isNullOrEmpty(value)) return;
     if (ProjectConfig.owner(key) > 0) {
-      if (!TDString.isNullOrEmpty(value)) putSketchConfig(key, value);
+      putSketchConfig(key,value);
       return;
     }
     try (ProjectRegistry.Connection connection = configDatabase(key)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) {
-        // TDLog.e( "Data Helper::setValue null DB");
-        return;
-      }
-      if ( TDString.isNullOrEmpty( key ) ) {
-        TDLog.e( "DB config: null key");
-        return;
-      }
-      if ( TDString.isNullOrEmpty( value ) ) {
-        TDLog.e( "DB config: null value");
-        return;
-      }
-
-      // TDLog.v("DB set " + key + ": <" + value + ">" );
-      Cursor cursor = null;
-      try {
-        database.beginTransaction();
-        cursor = database.query( "config",
-                             new String[] { "value" }, // columns
-                             "key = ?", new String[] { key },
-                             null, null, null );
-        if ( cursor != null ) {
-          ContentValues cv = new ContentValues();
-          cv.put( "key",     key );
-          cv.put( "value",   value );
-          if (cursor.moveToFirst()) {
-            // updateConfig.bindString( 1, value );
-            // updateConfig.bindString( 2, key );
-            // updateConfig.execute();
-            database.update( "config", cv, "key=?", new String[] { key } );
-          } else {
-            // cv.put( "key",     key );
-            database.insert( "config", null, cv );
-          }
-        } else {
-          TDLog.e( "DB config: cannot get cursor for " + key + " " + value );
-        }
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch (SQLiteException e ) { logError( "set value " + key + " " + value, e );
-      } finally {
-        if ( ! (cursor == null) && ! cursor.isClosed()) cursor.close();
-        database.endTransaction();
-      }
-    }
+      if (connection.database == null) throw StoreException.unavailable();
+      connection.database.execSQL("INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          new Object[]{key,value});
+    } catch (SQLiteException e) { throw StoreException.reported(e); }
   }
 
-  void deleteValue( String key )
-  {
+  void deleteValue(String key) {
+    if (TDString.isNullOrEmpty(key)) return;
     if (ProjectConfig.owner(key) > 0) {
-      putSketchConfig(key, null);
+      putSketchConfig(key,null);
       return;
     }
     try (ProjectRegistry.Connection connection = configDatabase(key)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null || TDString.isNullOrEmpty( key ) ) return;
-      try {
-        database.delete( "config", "key=?", new String[] { key } );
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch ( SQLiteException e ) { logError( "config delete " + key, e ); }
-    }
+      if (connection.database == null) throw StoreException.unavailable();
+      connection.database.delete("config","key=?",new String[]{key});
+    } catch (SQLiteException e) { throw StoreException.reported(e); }
   }
 
   /** delete configuration values whose keys start with the supplied prefix */
@@ -5621,22 +5319,23 @@ public class DataHelper extends DataSetObservable
   public long insertFixed( long sid, long id, String station, double lng, double lat, double h_ell, double h_geo,
                            String comment, long status, long source, double accur, double accur_v )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return -1L;
-      // if ( ! isSurveyMutable( sid, "insertFixed" ) ) return -1L;
-      return insertFixed( sid, id, station, lng, lat, h_ell, h_geo, comment, status, source, "", 0, 0, 0, 2, 0, accur, accur_v, 1, 1 );
-    }
+    if (id!=-1L) return id;
+    return writeProject(sid,tx -> {
+      long existing = fixedId(tx.db(),station);
+      if (existing!=-1L) return existing;
+      dropDeletedFixed(tx,station);
+      return rowInsert(tx,FIXED_TABLE,makeFixedContentValues(-1L,station,lng,lat,h_ell,h_geo,comment,status,source,
+          "",0,0,0,2,0,accur,accur_v,1,1));
+    });
   }
 
-  private ContentValues makeFixedContentValues( long sid, long id, String station, double lng, double lat, double h_ell, double h_geo,
+  private ContentValues makeFixedContentValues( long id, String station, double lng, double lat, double h_ell, double h_geo,
                            String comment, long status, long source,
                            String cs, double cs_lng, double cs_lat, double cs_h_geo, long cs_n_dec, double conv, double accur, double accur_v,
                            double m_to_units, double m_to_vunits )
   {
     ContentValues cv = new ContentValues();
-    cv.put( "surveyId",  sid );
-    cv.put( "id",        id );
+    if (id!=-1L) cv.put("id",id);
     cv.put( "station",   station );
     cv.put( "longitude", lng );
     cv.put( "latitude",  lat );
@@ -5658,24 +5357,7 @@ public class DataHelper extends DataSetObservable
     return cv;
   }
 
-  private long insertFixed( long sid, long id, String station, double lng, double lat, double h_ell, double h_geo,
-                           String comment, long status, long source,
-                           String cs, double cs_lng, double cs_lat, double cs_h_geo, long cs_n_dec, double conv, double accur, double accur_v,
-                           double m_to_units, double m_to_vunits )
-  {
-    // TDLog.v( "insert fixed id " + id + " station " + station );
-    if ( id != -1L ) return id;
-    long fid = getFixedId( sid, station );
-    if ( fid != -1L ) return fid;     // check non-deleted fixeds
-    dropDeletedFixed( sid, station ); // drop deleted fixed if any
 
-    id = nextLegacyId( FIXED_TABLE, sid );
-    // TDLog.Log( TDLog.LOG_DB, "insert Fixed id " + id );
-    ContentValues cv = makeFixedContentValues( sid, id, station, lng, lat, h_ell, h_geo, comment, status, source,
-       	     cs, cs_lng, cs_lat, cs_h_geo, cs_n_dec, conv, accur, accur_v, m_to_units, m_to_vunits );
-    if ( ! doInsert( sid, FIXED_TABLE, cv, "insert fixed" ) ) return -1L;
-    return id;
-  }
 
   /** @return key-value set to insert a plot
    * @param sid     survey ID
@@ -5812,38 +5494,6 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  /** check if there is already a fixed record for the given station
-   * @param id       do not consider record with this fixed ID
-   * @param sid      survey ID
-   * @param station  station name
-   * @return true if found a record, false otherwise
-   */  
-  private boolean hasFixedStation( long id, long sid, String station )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      boolean ret = false;
-      if ( database != null ) {
-        // Cursor cursor = database.query( FIXED_TABLE,
-        //     new String[]{ "id" },
-        //     "surveyId=? and station=? and id!=? and status=0",  // 0 == TDStatus.NORMAL
-        //     new String[]{ Long.toString( sid ), station, Long.toString(id) },
-        //     null, null, null );
-        Cursor cursor = database.rawQuery( qHasFixedStation, new String[]{ Long.toString( sid ), station, Long.toString(id) } );
-        if (cursor != null) {
-          if (cursor.moveToFirst()) {
-            // do {
-            //   if (cursor.getLong( 0 ) != id) ret = true;
-            // } while (cursor.moveToNext());
-          ret = true;
-          }
-          if (!cursor.isClosed()) cursor.close();
-        }
-      }
-      return ret;
-    }
-  }
-  
   /** get the ID of the fixed for the given station
    * @param sid          survey ID
    * @param station      station
@@ -5852,127 +5502,97 @@ public class DataHelper extends DataSetObservable
    */
   private long getFixedId( long sid, String station )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      long ret = -1L;
-      if ( database == null ) return ret;
-      Cursor cursor = database.query( FIXED_TABLE,
-                              new String[] { "id" },
-                              "surveyId=? and station=? and status=0",  // 0 == TDStatus.NORMAL
-                              new String[] { Long.toString( sid ), station },
-                              null, null, null );
-      if (cursor != null ) {
-        if (cursor.moveToFirst() ) {
-          // do {
-            ret = cursor.getLong(0);
-          // } while (cursor.moveToNext());
-        }
-        if (!cursor.isClosed()) cursor.close();
-      }
-      return ret;
+    try (ProjectRegistry.Connection project = db(sid)) {
+      return project.database==null ? -1L : fixedId(project.database,station);
     }
   }
 
-  /** drop deleted fixed with given station
-   */
-  private void dropDeletedFixed( long sid, String station )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      try {
-        database.beginTransaction();
-        database.delete( FIXED_TABLE, "surveyId=? and station=? and status=1", new String[]{ Long.toString(sid), station } );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch (SQLiteException e) { logError("fixed delete", e );
-      } finally { database.endTransaction(); }
+  private static long fixedId(SQLiteDatabase db,String station) {
+    try (Cursor row = db.query(FIXED_TABLE,new String[]{"id"},"station=? AND status=0",new String[]{station},null,null,"id","1")) {
+      return row.moveToFirst() ? row.getLong(0) : -1L;
     }
   }
-  
+
+  private static void dropDeletedFixed(Tx tx,String station) {
+    for (long id : matchingIds(tx,FIXED_TABLE,"station=? AND status=1",new String[]{station})) rowDelete(tx,FIXED_TABLE,id);
+  }
 
   // FIXME DBCHECK
   boolean updateFixedStation( long id, long sid, String station )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false;
-      // if ( ! isSurveyMutable( sid, "updateFixedStation" ) ) return false;
-      // TDLog.v( "update fixed id " + id + " station " + station );
-      boolean ret = false;
-      if ( ! hasFixedStation( id, sid, station ) ) {
-        dropDeletedFixed( sid, station ); // drop deleted fixed at station, if any
-
-        ContentValues cv = new ContentValues();
-        cv.put( "station", station );
-        ret = doUpdate( FIXED_TABLE, cv, sid, id, "fix updt" );
+    return writeProject(sid,tx -> {
+      try (Cursor other = tx.db().query(FIXED_TABLE,new String[]{"id"},"station=? AND id!=? AND status=0",
+          new String[]{station,Long.toString(id)},null,null,null,"1")) {
+        if (other.moveToFirst()) return false;
       }
-      return ret;
-    }
+      dropDeletedFixed(tx,station);
+      ContentValues cv = new ContentValues();
+      cv.put("station",station);
+      rowUpdate(tx,FIXED_TABLE,id,cv);
+      return true;
+    });
   }
 
   void updateFixedStatus( long id, long sid, long status )
   {
-    // isMutable checked in child
-    updateStatus( FIXED_TABLE, id, sid, status );
+    if (!isSurveyMutable(sid,"updateFixedStatus")) return;
+    ContentValues cv = new ContentValues();
+    cv.put("status",status);
+    writeProject(sid,tx -> { rowUpdate(tx,FIXED_TABLE,id,cv); return null; });
+  }
+
+  void saveFixedEdit(long sid,long id,String station,String comment,boolean coordinatesChanged,
+                     double lng,double lat,double ellipsoid,double geoid,Float declination) {
+    writeProject(sid,tx -> {
+      ContentValues cv = new ContentValues();
+      cv.put("station",station);
+      cv.put("comment",comment);
+      if (coordinatesChanged) {
+        cv.put("longitude",lng);
+        cv.put("latitude",lat);
+        cv.put("altitude",ellipsoid);
+        cv.put("altimetric",geoid);
+      }
+      rowUpdate(tx,FIXED_TABLE,id,cv);
+      if (declination!=null) updateSurveyDeclination(sid,declination);
+      return null;
+    });
   }
 
   void updateFixedStationComment( long id, long sid, String station, String comment )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return;
-      // if ( ! isSurveyMutable( sid, "updateFixedStationComment" ) ) return;
-      ContentValues cv = new ContentValues();
-      cv.put( "station", station );
-      cv.put( "comment", comment );
-      doUpdate( FIXED_TABLE, cv, sid, id, "fix cmt" );
-    }
+    ContentValues cv = new ContentValues();
+    cv.put( "station", station );
+    cv.put( "comment", comment );
+    writeProject(sid,tx -> { rowUpdate(tx,FIXED_TABLE,id,cv); return null; });
   }
 
   void updateFixedAltitude( long id, long sid, double h_ell, double h_geo )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return;
-      // if ( ! isSurveyMutable( sid, "updateFixedAltitude" ) ) return;
-      ContentValues cv = new ContentValues();
-      cv.put( "altitude",   h_ell );
-      cv.put( "altimetric", h_geo );
-      doUpdate( FIXED_TABLE, cv, sid, id, "fix alt" );
-    }
+    ContentValues cv = new ContentValues();
+    cv.put( "altitude",   h_ell );
+    cv.put( "altimetric", h_geo );
+    writeProject(sid,tx -> { rowUpdate(tx,FIXED_TABLE,id,cv); return null; });
   }
 
   void updateFixedData( long id, long sid, double lng, double lat, double h_ell ) // ,  double accur, double accur_v  )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( ! isSurveyMutable( sid ) ) return;
-      if ( database == null ) return;
-      ContentValues cv = new ContentValues();
-      cv.put( "longitude",  lng );
-      cv.put( "latitude",   lat );
-      cv.put( "altitude",   h_ell );
-      // cv.put( "accuracy",   accur );
-      // cv.put( "accuracy_v", accur_v );
-      doUpdate( FIXED_TABLE, cv, sid, id, "fix dat1" );
-    }
+    if (!isSurveyMutable(sid)) return;
+    ContentValues cv = new ContentValues();
+    cv.put( "longitude",  lng );
+    cv.put( "latitude",   lat );
+    cv.put( "altitude",   h_ell );
+    writeProject(sid,tx -> { rowUpdate(tx,FIXED_TABLE,id,cv); return null; });
   }
 
   void updateFixedData( long id, long sid, double lng, double lat, double h_ell, double h_geo ) // , double accur, double accur_v )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return;
-      // if ( ! isSurveyMutable( sid, "updateFixedData" ) ) return;
-      ContentValues cv = new ContentValues();
-      cv.put( "longitude",  lng );
-      cv.put( "latitude",   lat );
-      cv.put( "altitude",   h_ell );
-      cv.put( "altimetric", h_geo );
-      // cv.put( "accuracy",   accur );
-      // cv.put( "accuracy_v", accur_v );
-      doUpdate( FIXED_TABLE, cv, sid, id, "fix dat2" );
-    }
+    ContentValues cv = new ContentValues();
+    cv.put( "longitude",  lng );
+    cv.put( "latitude",   lat );
+    cv.put( "altitude",   h_ell );
+    cv.put( "altimetric", h_geo );
+    writeProject(sid,tx -> { rowUpdate(tx,FIXED_TABLE,id,cv); return null; });
   }
 
   /**
@@ -5989,31 +5609,27 @@ public class DataHelper extends DataSetObservable
    */
   void updateFixedCS( long id, long sid, String cs, double lng, double lat, double h_ell, long n_dec, double conv, double m_to_units, double m_to_vunits )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return;
-      ContentValues cv = new ContentValues();
-      if ( cs != null && cs.length() > 0 ) {
-        cv.put( "cs_name", cs );
-        cv.put( "cs_longitude", lng );
-        cv.put( "cs_latitude",  lat );
-        cv.put( "cs_altitude",  h_ell );
-        cv.put( "cs_decimals",  n_dec );
-        cv.put( "convergence",  conv );
-        cv.put( "m_to_units",   m_to_units );
-        cv.put( "m_to_vunits",  m_to_vunits );
-      } else {
-        cv.put( "cs_name", TDString.EMPTY );
-        cv.put( "cs_longitude", 0 );
-        cv.put( "cs_latitude",  0 );
-        cv.put( "cs_altitude",  0 );
-        cv.put( "cs_decimals",  2 );
-        cv.put( "convergence",  0 );
-        cv.put( "m_to_units",   1 );
-        cv.put( "m_to_vunits",  1 );
-      }
-      doUpdate( FIXED_TABLE, cv, sid, id, "fix cs" );
+    ContentValues cv = new ContentValues();
+    if ( cs != null && cs.length() > 0 ) {
+      cv.put( "cs_name", cs );
+      cv.put( "cs_longitude", lng );
+      cv.put( "cs_latitude",  lat );
+      cv.put( "cs_altitude",  h_ell );
+      cv.put( "cs_decimals",  n_dec );
+      cv.put( "convergence",  conv );
+      cv.put( "m_to_units",   m_to_units );
+      cv.put( "m_to_vunits",  m_to_vunits );
+    } else {
+      cv.put( "cs_name", TDString.EMPTY );
+      cv.put( "cs_longitude", 0 );
+      cv.put( "cs_latitude",  0 );
+      cv.put( "cs_altitude",  0 );
+      cv.put( "cs_decimals",  2 );
+      cv.put( "convergence",  0 );
+      cv.put( "m_to_units",   1 );
+      cv.put( "m_to_vunits",  1 );
     }
+    writeProject(sid,tx -> { rowUpdate(tx,FIXED_TABLE,id,cv); return null; });
   }
 
   /** @return true if the database contains the survey name
@@ -6647,14 +6263,13 @@ public class DataHelper extends DataSetObservable
          // "cs_name", "cs_longitude", "cs_latitude", "cs_altitude", "cs_decimals", "convergence", "accuracy", "accuracy_v", "m_to_units", "m_to_vunits"
          cursor = database.query( FIXED_TABLE,
                     mFixedFields,
-                    "surveyId=?", new String[] { Long.toString( sid ) },
-                    null, null, null );
+                    null, null, null, null, "id" );
          if (cursor.moveToFirst()) {
            // TDLog.v("dump FIXED");
            do { // values in the order of the fields of the table
              pw.format(Locale.US,
                "INSERT into %s values( %d, %d, \"%s\", %.7f, %.7f, %.2f, %.2f, \"%s\", %d, %d, \"%s\", %.7f, %.7f, %.1f, %d, %d, %.4f, %.1f, %.1f, %.6f, %.6f );\n",
-               FIXED_TABLE,
+               "fixeds",
                sid,
                cursor.getLong(0),
                TDString.escape( cursor.getString(1) ),
@@ -6682,7 +6297,7 @@ public class DataHelper extends DataSetObservable
          if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
 
          cursor = database.query( STATION_TABLE, mStationFields,
-                              "surveyId=?", new String[] { Long.toString( sid ) },
+                              null, null,
                               null, null, null );
          if (cursor.moveToFirst()) {
            // TDLog.v("dump STATION");
@@ -6769,10 +6384,7 @@ public class DataHelper extends DataSetObservable
      String line;
 
      mColorReset = false;
-     try {
-       // TDLog.v( "DB load survey from file " + filename + " db version " + db_version );
-       FileReader fr = TDFile.getFileReader( filename ); // DistoX-SAF
-       BufferedReader br = new BufferedReader( fr );
+     try (BufferedReader br = new BufferedReader(TDFile.getFileReader(filename))) {
        // first line is survey
        line = br.readLine();
        if ( line == null ) return -1L;
@@ -6808,8 +6420,6 @@ public class DataHelper extends DataSetObservable
 
          if ( hasSurveyName( name ) ) {
            TDLog.e( "DB load survey already exists: <" + name + ">" );
-           br.close();
-           fr.close();
            return -1L;
          }
 
@@ -6827,6 +6437,9 @@ public class DataHelper extends DataSetObservable
            java.util.TreeMap<Long,ContentValues> archivePlots = new java.util.TreeMap<>();
            java.util.TreeMap<Long,ContentValues> archiveShots = new java.util.TreeMap<>();
            int undefinedMedia = 0;
+           List<ContentValues> archiveFixed = new ArrayList<>();
+           List<ContentValues> placeholderFixed = new ArrayList<>();
+           List<ContentValues> archiveStations = new ArrayList<>();
            List<ContentValues> archiveOriginals = new ArrayList<>();
            java.util.Map<String,List<ContentValues>> archiveMedia = new java.util.LinkedHashMap<>();
            for (String mediaTable : new String[]{PHOTO_TABLE,AUDIO_TABLE,SENSOR_TABLE}) archiveMedia.put(mediaTable,new ArrayList<>());
@@ -6838,7 +6451,7 @@ public class DataHelper extends DataSetObservable
              v = vals[3];
              Scanline scanline1 = new Scanline( v, v.indexOf('(')+1, v.lastIndexOf(')') );
              skip_sid = scanline1.longValue( -1 ); // skip survey ID
-             id = scanline1.longValue( -1 );
+             id = scanline1.longValue(table.equals("fixeds") ? Long.MIN_VALUE : -1);
              // TDLog.v("DB table " + table + " id " + id + " v " + v );
 
              if ( table.equals(ARCHIVE_ORIGINALS) ) // ---------------- ORIGINALS
@@ -7022,7 +6635,7 @@ public class DataHelper extends DataSetObservable
 
                // TDLog.v( "DB insert shot " + from + "-" + to + ": " + success );
              }
-	     else if ( table.equals(FIXED_TABLE) )
+	     else if ( table.equals("fixeds") )
 	     {
                // TDLog.v("DB FIXED table " + table + " id " + id + " v " + v );
                station    = TDString.unescape( scanline1.stringValue( ) );
@@ -7064,13 +6677,11 @@ public class DataHelper extends DataSetObservable
                  m_to_units = scanline1.doubleValue( 1 );
                  m_to_vunits = scanline1.doubleValue( 1 );
                }
-               // use id == -1L to force DB get a new id
-               // if ( insertFixed( sid, -1L, station, lng, lat, h_ell, h_geo, comment, status, source, cs, cs_lng, cs_lat, cs_h_geo, cs_n_dec ) < 0 ) {
-	       //   success = false;
-	       // }
-               cv = makeFixedContentValues( sid, -1L, station, lng, lat, h_ell, h_geo, comment, status, source,
-		     cs, cs_lng, cs_lat, cs_h_geo, cs_n_dec, conv, accur, accur_v, m_to_units, m_to_vunits );
-               database.insertOrThrow( FIXED_TABLE, null, cv );
+               if (id < -1) throw new StoreException("Invalid fixed point ID in ZIP");
+               cv = makeFixedContentValues(id,station,lng,lat,h_ell,h_geo,comment,status,source,
+                   cs,cs_lng,cs_lat,cs_h_geo,cs_n_dec,conv,accur,accur_v,m_to_units,m_to_vunits);
+               if (id == -1) placeholderFixed.add(cv);
+               else archiveFixed.add(cv);
              } 
 	     else if ( table.equals(STATION_TABLE) )
 	     {
@@ -7086,14 +6697,22 @@ public class DataHelper extends DataSetObservable
                if ( db_version > 52 ) code = TDString.unescape( scanline1.stringValue( ) );
                long photoId = ( db_version > 58 )? scanline1.longValue( 0 ) : 0 ;
                // success &= insertStation( sid, name, comment, flag );
-               cv = makeStationContentValues( sid, name, comment, flag, presentation, code, photoId );
-               database.insertOrThrow( STATION_TABLE, null, cv );
+               cv = makeStationContentValues( name, comment, flag, presentation, code, photoId );
+               archiveStations.add(cv);
              }
            }
            final int undefinedOwners = undefinedMedia;
            project.store.write(tx -> {
              String order = OrderKey.first();
              String plotOrder = OrderKey.first();
+             for (ContentValues point : archiveFixed) rowInsert(tx,FIXED_TABLE,point);
+             for (ContentValues point : placeholderFixed) rowInsert(tx,FIXED_TABLE,point);
+             if (!placeholderFixed.isEmpty()) {
+               String message = "Fixed points assigned new IDs: "+placeholderFixed.size();
+               tx.db().execSQL("INSERT INTO meta(key,value) VALUES ('migration_report:archive_fixed',?),('migration_notice:archive_fixed',?)",
+                   new Object[]{message,message});
+             }
+             for (ContentValues attrs : archiveStations) rowInsert(tx,STATION_TABLE,attrs);
              for (ContentValues plot : archivePlots.values()) {
                plot.put("ord",plotOrder);
                rowInsert(tx,PLOT_TABLE,plot);
@@ -7137,13 +6756,10 @@ public class DataHelper extends DataSetObservable
            });
            database.setTransactionSuccessful();
 	   success = true;
-         } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e );
-         } catch ( SQLiteException e1 )       { logError("survey info", e1 ); 
-         } catch ( IllegalStateException e2 ) { logError("survey info", e2 );
+         } catch (SQLiteDiskIOException e) { throw StoreException.reported(e);
          } finally { database.endTransaction(); }
          }
        }
-       fr.close();
      } catch ( FileNotFoundException e ) { // DistoX-SAF
        TDLog.e( e.getMessage() );
      } catch ( IOException e ) {
@@ -7169,10 +6785,9 @@ public class DataHelper extends DataSetObservable
    }
 
    // ----------------------------------------------------------------------
-  private ContentValues makeStationContentValues( long sid, String name, String comment, long flag, String presentation, String code, long photoId )
+  private ContentValues makeStationContentValues( String name, String comment, long flag, String presentation, String code, long photoId )
   {
     ContentValues cv = new ContentValues();
-    cv.put( "surveyId",  sid );
     cv.put( "name",      name );
     cv.put( "comment",   comment );
     cv.put( "flag",      flag );
@@ -7191,52 +6806,17 @@ public class DataHelper extends DataSetObservable
    */
   public boolean insertStation( long sid, String name, String comment, long flag, String presentation, String code )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false;
-      // if ( ! isSurveyMutable( sid, "insertStation" ) ) return false;
-      boolean ret = false;
-      if ( comment == null ) comment = TDString.EMPTY;
-      Cursor cursor = database.query( STATION_TABLE, mStationFields,
-                             "surveyId=? and name=?", new String[] { Long.toString( sid ), name },
-                             null, null, null );
-      if (cursor.moveToFirst()) {
-        // StringWriter sw = new StringWriter();
-        // PrintWriter  pw = new PrintWriter( sw );
-        // pw.format( Locale.US, "UPDATE stations SET comment=\"%s\", flag=%d WHERE surveyId=%d AND name=\"%s\"",
-        //            comment, flag, sid, name );
-        // database.execSQL( sw.toString() );
-        ContentValues cv = new ContentValues();
-        cv.put("comment", comment );
-        cv.put("flag", flag );
-        cv.put("presentation", ( presentation == null )? name : presentation );
-        cv.put("code", (code == null)? "" : code );
-        doUpdate( sid, STATION_TABLE, cv, "surveyId=? AND name=?", new String[]{ Long.toString(sid), name }, "station" );
-        // try {
-        //   database.beginTransaction();
-        //   database.update( STATION_TABLE, cv, "surveyId=? AND name=?", new String[]{ Long.toString(sid), name } );
-        //   database.setTransactionSuccessful();
-        // } catch ( SQLiteDiskIOException e )  { handleDiskIOError( e ); ret = false;
-        // } catch ( SQLiteException e1 )       { logError("survey rename " + name, e1 ); ret =false;
-        // } catch ( IllegalStateException e2 ) { logError("survey rename", e2 ); ret = false;
-        // } finally { database.endTransaction(); }
-
-        // if ( updateStationCommentStmt == null ) {
-        //    updateStationCommentStmt = database.compileStatement( "UPDATE stations SET comment=?, flag=? WHERE surveyId=? AND name=?" );
-        // }
-        // updateStationCommentStmt.bindString( 1, comment );
-        // updateStationCommentStmt.bindLong(   2, flag );
-        // updateStationCommentStmt.bindLong(   3, sid );
-        // updateStationCommentStmt.bindString( 4, name );
-        // // ret =
-        // doStatement( updateStationCommentStmt, "station update" );
-      } else {
-        ContentValues cv = makeStationContentValues( sid, name, comment, flag, ((presentation == null)? name : presentation), ((code == null)? "" : code), 0 );
-        ret = doInsert( sid, STATION_TABLE, cv, "station insert" );
+    ContentValues cv = makeStationContentValues(name,comment==null ? "" : comment,flag,
+        presentation==null ? name : presentation,code,0);
+    return writeProject(sid,tx -> {
+      if (stationInfo(tx.db(),name)==null) rowInsert(tx,STATION_TABLE,cv);
+      else {
+        cv.remove("name");
+        cv.remove("photoId");
+        rowUpdate(tx,STATION_TABLE,name,cv);
       }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      return ret;
-    }
+      return true;
+    });
   }
 
   /** update the station geocode
@@ -7246,18 +6826,14 @@ public class DataHelper extends DataSetObservable
    */
   void updateStationGeocode( long sid, String name, String geocode )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return;
-      // if ( ! isSurveyMutable( sid, "updateStationGeocode" ) ) return;
-      if ( TDString.isNullOrEmpty( name ) ) return;
-      ContentValues cv = new ContentValues();
-      // cv.put("comment", comment );
-      // cv.put("flag", flag );
-      // cv.put("presentation", ( presentation == null )? name : presentation );
-      cv.put("code", (geocode == null)? "" : geocode );
-      doUpdate( sid, STATION_TABLE, cv, "surveyId=? AND name=?", new String[]{ Long.toString(sid), name }, "station geocode" );
-    }
+    if (TDString.isNullOrEmpty(name)) return;
+    ContentValues cv = new ContentValues();
+    cv.put("code",geocode==null ? "" : geocode);
+    writeProject(sid,tx -> {
+      // The dialog also edits an unsaved station. Its Save action creates the row with the selected code.
+      if (stationInfo(tx.db(),name)!=null) rowUpdate(tx,STATION_TABLE,name,cv);
+      return null;
+    });
   }
 
   /** update the photo ID of a station
@@ -7267,23 +6843,18 @@ public class DataHelper extends DataSetObservable
    */
   public void updateStationPhoto( long sid, String name, long photoId )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return;
-      // if ( ! isSurveyMutable( sid, "insertStation" ) ) return false;
-      // Cursor cursor = database.query( STATION_TABLE, mStationFields,
-      //                        "surveyId=? and name=?", new String[] { Long.toString( sid ), name },
-      //                        null, null, null );
-      // if (cursor.moveToFirst()) {
-        // TODO if station already has a photo delete the photo
-        ContentValues cv = new ContentValues();
-        cv.put("photoId", photoId );
-        doUpdate( sid, STATION_TABLE, cv, "surveyId=? AND name=?", new String[]{ Long.toString(sid), name }, "station photo" );
-      // }
-      // if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-    }
+    if (TDString.isNullOrEmpty(name)) return;
+    ContentValues cv = new ContentValues();
+    cv.put("photoId",photoId);
+    writeProject(sid,tx -> { rowUpdate(tx,STATION_TABLE,name,cv); return null; });
   }
    
+  private StationInfo stationInfo(SQLiteDatabase db,String name) {
+    try (Cursor c = db.query(STATION_TABLE,mStationFields,"name=?",new String[]{name},null,null,null)) {
+      return c.moveToFirst() ? new StationInfo(c.getString(0),c.getString(1),c.getLong(2),c.getString(3),c.getString(4),c.getLong(5)) : null;
+    }
+  }
+
   /** @return a station
    * @param sid          survey ID
    * @param name         station name (ID)
@@ -7291,26 +6862,20 @@ public class DataHelper extends DataSetObservable
    */
   StationInfo getStation( long sid, String name, String presentation )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( TDString.isNullOrEmpty( name ) ) return null;
-      StationInfo cs = null;
-      if ( database != null ) {
-        Cursor cursor = database.query( STATION_TABLE, mStationFields,
-            "surveyId=? and name=?", new String[]{ Long.toString( sid ), name },
-            null, null, null );
-        if (cursor.moveToFirst()) {
-          cs = new StationInfo( cursor.getString( 0 ), cursor.getString( 1 ), cursor.getLong( 2 ), cursor.getString(3), cursor.getString(4), cursor.getLong(5) );
-        }
-        if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
+    if (TDString.isNullOrEmpty(name)) return null;
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.database==null) {
+        if (presentation!=null) throw StoreException.unavailable();
+        return null;
       }
-      if ( cs == null && presentation != null ) {
-        ContentValues cv = makeStationContentValues( sid, name, TDString.EMPTY, 0, presentation, "", 0 );
-        if ( doInsert( sid, STATION_TABLE, cv, "station insert" ) ) {
-          cs = new StationInfo( name, TDString.EMPTY, 0, presentation, "", 0 );
-        }
-      }
-      return cs;
+      StationInfo existing = stationInfo(project.database,name);
+      if (existing!=null || presentation==null) return existing;
+      return project.store.write(tx -> {
+        StationInfo station = stationInfo(tx.db(),name);
+        if (station!=null) return station;
+        rowInsert(tx,STATION_TABLE,makeStationContentValues(name,"",0,presentation,"",0));
+        return new StationInfo(name,"",0,presentation,"",0);
+      });
     }
   }
 
@@ -7325,7 +6890,7 @@ public class DataHelper extends DataSetObservable
       ArrayList< StationInfo > ret = new ArrayList<>();
       if ( database == null ) return ret;
       Cursor cursor = database.query( STATION_TABLE, mStationFields,
-                             "surveyId=?", new String[] { Long.toString( sid ) },
+                             null, null,
                              null, null, null );
       if (cursor.moveToFirst()) {
         do {
@@ -7346,13 +6911,13 @@ public class DataHelper extends DataSetObservable
   long deleteStation( long sid, String name )
   {
     return writeProject(sid,tx -> {
-      String[] args = {Long.toString(sid),name};
+      String[] args = {name};
       long photoId;
-      try (Cursor c = tx.db().query(STATION_TABLE,new String[]{"photoId"},"surveyId=? AND name=?",args,null,null,null)) {
+      try (Cursor c = tx.db().query(STATION_TABLE,new String[]{"photoId"},"name=?",args,null,null,null)) {
         if (!c.moveToFirst()) return 0L;
         photoId = c.getLong(0);
       }
-      tx.db().delete(STATION_TABLE,"surveyId=? AND name=?",args);
+      rowDelete(tx,STATION_TABLE,name);
       if (photoId>0) deleteMediaIfPresent(tx,PHOTO_TABLE,photoId);
       return photoId;
     });
@@ -7474,30 +7039,6 @@ public class DataHelper extends DataSetObservable
 
   // ----------------------------------------------------------------------
   // DATABASE TABLES
-
-  /** @return the maximum ID in a table for a given survey
-   * @param table   table
-   * @param sid     survey ID
-   */
-  private long nextLegacyId( String table, long sid )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      long id = 1;
-      if ( database == null ) return 1L;
-      Cursor cursor = database.query( table, new String[] { "max(id)" },
-                           "surveyId=?",
-                           new String[] { Long.toString(sid) },
-                           null, null, null );
-      if (cursor != null ) {
-        if (cursor.moveToFirst() ) {
-          id = 1 + cursor.getLong(0);
-        }
-        if (!cursor.isClosed()) cursor.close();
-      }
-      return id;
-    }
-  }
 
   // /** @return the minimum ID in a table for a given survey
   //  * @param table   table

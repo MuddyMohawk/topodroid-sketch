@@ -166,10 +166,7 @@ public final class ProjectStore implements Closeable {
         }
       }
     } catch (Throwable error) {
-      StoreException failure = StoreException.wrap(error);
-      try { StoreFailureHandler.report(failure); }
-      catch (RuntimeException handlerFailure) { if (handlerFailure != failure) failure.addSuppressed(handlerFailure); }
-      throw failure;
+      throw StoreException.reported(error);
     }
   }
 

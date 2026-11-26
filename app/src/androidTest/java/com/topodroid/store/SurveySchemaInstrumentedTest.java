@@ -63,6 +63,7 @@ public class SurveySchemaInstrumentedTest {
     File file = previous(root);
     String revision;
     try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE fixeds SET id=1 WHERE id=-1");
       old.execSQL("UPDATE surveys SET team=NULL,xsections=NULL,created=NULL,immutable=NULL,note=NULL");
       revision = value(old,"SELECT value FROM meta WHERE key='revision'");
     }
@@ -119,11 +120,71 @@ public class SurveySchemaInstrumentedTest {
     }
   }
 
+  @Test public void stationAndFixedMigrationPreservesEveryLocationAndReportsOnlyRepairs() throws Exception {
+    File root = new File(QaFixtureRule.root(),"fixed-recovery");
+    File file = previous(root,9);
+    String revision;
+    try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE stations SET comment=NULL,flag=NULL,presentation=NULL,code=NULL,photoId=NULL");
+      old.execSQL("UPDATE fixeds SET cs_name=NULL,accuracy_v=NULL,m_to_units=NULL");
+      old.execSQL("INSERT INTO fixeds(surveyId,id,station,longitude,latitude,altitude,altimetric,status) "
+          +"VALUES(2,-1,'C',-82.123456789,37.234567891,123,125,1),(2,20,'D',0,0,0,0,0)");
+      revision = value(old,"SELECT value FROM meta WHERE key='revision'");
+    }
+    try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
+      SQLiteDatabase db = registry.db(registry.id("Kitchen"));
+      assertEquals(10,db.getVersion());
+      assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
+      assertEquals("1",value(db,"SELECT comment IS NULL AND flag=0 AND presentation='NIL' AND code='NIL' AND photoId=0 FROM stations WHERE name='B'"));
+      assertEquals("1",value(db,"SELECT id=21 AND longitude=-83.01234 AND latitude=36.54321 AND cs_name IS NULL AND accuracy=1.5 AND accuracy_v=-1 AND m_to_units=1 FROM fixed WHERE station='A'"));
+      assertEquals("1",value(db,"SELECT id=22 AND status=1 AND longitude=-82.123456789 AND latitude=37.234567891 AND altitude=123 AND altimetric=125 FROM fixed WHERE station='C'"));
+      assertEquals("1",value(db,"SELECT id=20 AND longitude=0 AND latitude=0 FROM fixed WHERE station='D'"));
+      assertEquals("3",value(db,"SELECT count(*) FROM fixed"));
+      String report = value(db,"SELECT value FROM meta WHERE key='migration_report:10'");
+      for (String term : new String[]{"Fixed points assigned new IDs: 2","stations.flag defaulted: 1","stations.photoId defaulted: 1",
+          "stations.presentation defaulted: 1","stations.code defaulted: 1","fixeds.accuracy_v defaulted: 1","fixeds.m_to_units defaulted: 1"})
+        assertTrue(report,report.contains(term));
+      assertEquals(java.util.Collections.singletonList("Kitchen: "+report),registry.takeMigrationNotices());
+      assertTrue(registry.takeMigrationNotices().isEmpty());
+      violates(db,"INSERT INTO stations(name) VALUES('B')");
+      violates(db,"INSERT INTO stations(name) VALUES(NULL)");
+      violates(db,"INSERT INTO fixed(id,station,longitude,latitude,altitude,altimetric,status) VALUES(20,'D',0,0,0,0,0)");
+      violates(db,"UPDATE fixed SET longitude='bad' WHERE id=20");
+      try (Cursor fk = db.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
+    }
+    try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) { assertTrue(reopened.takeMigrationNotices().isEmpty()); }
+  }
+
+  @Test public void invalidStationsOrFixedPointsLeaveBothOldTablesIntact() throws Exception {
+    String[] invalid = {"INSERT INTO stations SELECT * FROM stations","UPDATE stations SET name=NULL","UPDATE stations SET flag='bad'",
+        "UPDATE fixeds SET latitude='bad'","UPDATE fixeds SET altitude=NULL","UPDATE fixeds SET id=-2","UPDATE fixeds SET surveyId=31",
+        "UPDATE fixeds SET id=4;INSERT INTO fixeds SELECT * FROM fixeds"};
+    for (int i=0;i<invalid.length;i++) {
+      File file = previous(new File(QaFixtureRule.root(),"invalid-station-fixed-"+i),9);
+      String revision, count;
+      try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+        for (String statement : invalid[i].split(";")) old.execSQL(statement);
+        revision=value(old,"SELECT value FROM meta WHERE key='revision'");
+        count=value(old,"SELECT count(*) FROM fixeds");
+      }
+      try (ProjectStore ignored = ProjectStore.open(file)) { fail(invalid[i]); }
+      catch (StoreException expected) { assertFalse(expected.getMessage().isEmpty()); }
+      try (SQLiteDatabase old = ProjectStore.openReader(file)) {
+        assertEquals(9,old.getVersion());
+        assertEquals(revision,value(old,"SELECT value FROM meta WHERE key='revision'"));
+        assertEquals(count,value(old,"SELECT count(*) FROM fixeds"));
+        assertEquals("1",value(old,"SELECT count(*) FROM pragma_table_info('stations') WHERE name='surveyId'"));
+        assertEquals("0",value(old,"SELECT count(*) FROM sqlite_master WHERE name IN ('fixed','new_fixed','new_stations')"));
+      }
+    }
+  }
+
   @Test public void mediaMigrationKeepsRolesStationBacklinksAndUnownedRecords() throws Exception {
     File root = new File(QaFixtureRule.root(),"media-report");
     File file = previous(root,8);
     String revision;
     try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      db.execSQL("UPDATE fixeds SET id=1 WHERE id=-1");
       db.execSQL("INSERT INTO photos(surveyId,id,shotId,reftype) VALUES(2,4,1,3),(2,5,999,2),(2,6,1,0)");
       db.execSQL("UPDATE photos SET camera=NULL,code=NULL WHERE id=4");
       db.execSQL("UPDATE audios SET shotId=999,reftype=1 WHERE id=11");
@@ -184,6 +245,7 @@ public class SurveySchemaInstrumentedTest {
     File root = new File(QaFixtureRule.root(),"plot-report");
     File file = previous(root,7);
     try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      db.execSQL("UPDATE fixeds SET id=1 WHERE id=-1");
       db.execSQL("UPDATE plots SET orientation=NULL,view=NULL WHERE id=1");
     }
     try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
@@ -226,6 +288,7 @@ public class SurveySchemaInstrumentedTest {
     File root = new File(QaFixtureRule.root(),"shot-report");
     File file = previous(root,6);
     try (SQLiteDatabase old = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE fixeds SET id=1 WHERE id=-1");
       old.execSQL("INSERT INTO originals(surveyId,shotId) VALUES(2,90001),(2,NULL)");
       old.execSQL("UPDATE shots SET address=NULL,millis=NULL WHERE id=1");
     }

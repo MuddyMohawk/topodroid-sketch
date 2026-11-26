@@ -202,7 +202,7 @@ class FixedDialog extends MyDialog
     setLngLatText();
 
     // mTVh_ell.setText( String.format( Locale.US, "%.0f", mFxd.h_ell ) );
-    mTVh_geo.setText( String.format( Locale.US, "%.0f", mFxd.h_geo ) );
+    mTVh_geo.setText(displayHeight(mFxd.h_geo));
 
     // mKeyboard = new MyKeyboard( mContext, (KeyboardView)findViewById( R.id.keyboardview ), R.xml.my_keyboard, -1 );
     mKeyboard = MyKeyboard.getMyKeyboard( mContext, findViewById( R.id.keyboardview ), R.xml.my_keyboard, -1 );
@@ -252,13 +252,23 @@ class FixedDialog extends MyDialog
 
   private void setLngLatText() 
   {
-    if ( mUnitLocation == TDUtil.DEGREE ) {
-      mTVlng.setText( FixedInfo.double2degree( mFxd.lng ) );
-      mTVlat.setText( FixedInfo.double2degree( mFxd.lat ) );
-    } else { // TDUtil.DDMMSS
-      mTVlng.setText( FixedInfo.double2ddmmss( mFxd.lng ) );
-      mTVlat.setText( FixedInfo.double2ddmmss( mFxd.lat ) );
-    }
+    mTVlng.setText(displayAngle(mFxd.lng,mUnitLocation));
+    mTVlat.setText(displayAngle(mFxd.lat,mUnitLocation));
+  }
+
+  private static String displayAngle(double angle,int unit) {
+    return unit==TDUtil.DEGREE ? FixedInfo.double2degree(angle) : FixedInfo.double2ddmmss(angle);
+  }
+
+  private static String displayHeight(double height) { return String.format(Locale.US,"%.0f",height); }
+
+  // Text fields round the displayed value. Saving a comment must keep the original measurement.
+  static double editedAngle(CharSequence text,double stored,int unit) {
+    return displayAngle(stored,unit).contentEquals(text) ? stored : FixedInfo.string2double(text);
+  }
+
+  static double editedHeight(CharSequence text,double stored) {
+    return displayHeight(stored).contentEquals(text) ? stored : FixedInfo.string2real(text);
   }
 
   @Override
@@ -297,33 +307,30 @@ class FixedDialog extends MyDialog
       // mETstation.setText( station );
       
       String comment = TDUtil.getTextOrEmpty( mETcomment );
-      if ( mButtonDecl.isChecked() && mTVdecl.getText() != null ) {
-        String decl_str = mTVdecl.getText().toString();
-        if ( TDString.isNullOrEmpty( decl_str ) ) {
-          decl_str = TDString.commaToPoint( decl_str );
-          try {
-            mParent.setDeclination( Float.parseFloat( decl_str ) );
-          } catch ( NumberFormatException e ) {
-            mTVdecl.setError( resString( R.string.error_declination_number ) );
-            return;
-          }
+      Float declination = null;
+      if (mButtonDecl.isChecked() && mTVdecl.getText()!=null) {
+        try {
+          declination = Float.parseFloat(TDString.commaToPoint(mTVdecl.getText().toString()));
+          if (Float.isInfinite(declination) || Float.isNaN(declination)) throw new NumberFormatException();
+        } catch (NumberFormatException invalid) {
+          mTVdecl.setError(resString(R.string.error_declination_number));
+          return;
         }
       }
-
-      mFxd.name = station;
-      mFxd.comment = comment;
-      mParent.updateFixedNameComment( mFxd, station, comment );
-
-      if ( editable_h ) {
-        double lat = FixedInfo.string2double( mTVlat.getText() );
-        double lng = FixedInfo.string2double( mTVlng.getText() );
-        // double h_ell = FixedInfo.string2real( mTVh_ell.getText() );
-        double h_geo = FixedInfo.string2real( mTVh_geo.getText() );
-        if ( lat != mFxd.lat || lng != mFxd.lng /* || h_ell != mFxd.h_ell */ || h_geo != mFxd.h_geo ) {
-          // get ellipsoid height from geoid height
-          double h_ell = mWMM.geoidToEllipsoid( lat, lng, h_geo );
-          mParent.updateFixedData( mFxd, lng, lat, h_ell, h_geo ); // , mFxd.getAccuracy(), mFxd.getAccuracyVert() );
-        }
+      double lng = mFxd.lng, lat = mFxd.lat, ellipsoid = mFxd.h_ell, geoid = mFxd.h_geo;
+      boolean coordinatesChanged = false;
+      if (editable_h) {
+        if (editable) lat = editedAngle(mTVlat.getText(),lat,mUnitLocation);
+        if (editable) lng = editedAngle(mTVlng.getText(),lng,mUnitLocation);
+        geoid = editedHeight(mTVh_geo.getText(),geoid);
+        coordinatesChanged = lat!=mFxd.lat || lng!=mFxd.lng || geoid!=mFxd.h_geo;
+        if (coordinatesChanged) ellipsoid = mWMM.geoidToEllipsoid(lat,lng,geoid);
+      }
+      try {
+        mParent.saveFixedEdit(mFxd,station,comment,coordinatesChanged,lng,lat,ellipsoid,geoid,declination);
+      } catch (com.topodroid.store.StoreException failure) {
+        TDToast.makeBad(failure.getMessage());
+        return;
       }
     } else if ( b == mButtonClearConvert ) {
       mTVcrs.setText( "" );
