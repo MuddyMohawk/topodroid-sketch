@@ -49,7 +49,11 @@ final class SurveyTransfer {
 
   static synchronized boolean move(ProjectStore source,ProjectStore target,long oldSid,long sid,long first,boolean split) {
     if (source == null || target == null || oldSid == sid) return false;
-    try { new SurveyTransfer(source,target,oldSid,sid,first,split).run(); return true; }
+    try {
+      if (split) checkSplit(source.db(),first);
+      new SurveyTransfer(source,target,oldSid,sid,first,split).run();
+      return true;
+    }
     catch (IOException | JSONException | RuntimeException e) {
       TDLog.e("Survey transfer: " + e.getMessage());
       new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> TDToast.makeBad(e.getMessage()));
@@ -61,6 +65,38 @@ final class SurveyTransfer {
     try (Cursor c = db.rawQuery(sql,args)) { return c.moveToFirst() ? c.getString(0) : null; }
   }
 
+  private static boolean movesPlot(long type,String start,String view,Set<Long> shots,Set<String> stations) {
+    if (!com.topodroid.types.PlotType.isMultilegSection(type,view)) return stations.contains(start);
+    if (start==null || start.trim().isEmpty()) return false;
+    for (String token : start.trim().split("\\s+")) {
+      try { if (!shots.contains(Long.parseLong(token))) return false; }
+      catch (NumberFormatException e) { return false; }
+    }
+    return true;
+  }
+
+  static void checkSplit(SQLiteDatabase db,long first) {
+    Set<Long> shotIds=new HashSet<>();
+    Set<String> labels=new HashSet<>();
+    try (Cursor c=db.rawQuery("SELECT id,fStation,tStation FROM shot_live WHERE (ord,uuid)>="+ShotOrder.BOUNDARY,
+        new String[]{Long.toString(first)})) {
+      while (c.moveToNext()) {
+        shotIds.add(c.getLong(0));
+        labels.add(c.getString(1)); labels.add(c.getString(2));
+      }
+    }
+    labels.remove(""); labels.remove(null);
+    try (Cursor c=db.rawQuery("SELECT child.name,child.type,child.start,child.view,owner.name,parent.type,parent.start,parent.view"
+        +" FROM plot p JOIN plot_live child ON child.id=p.id JOIN plot owner ON owner.id=p.parent_plot"
+        +" LEFT JOIN plot_live parent ON parent.id=owner.id",null)) {
+      while (c.moveToNext()) {
+        if (movesPlot(c.getLong(1),c.getString(2),c.getString(3),shotIds,labels)!=
+            (!c.isNull(5) && movesPlot(c.getLong(5),c.getString(6),c.getString(7),shotIds,labels)))
+          throw new com.topodroid.store.StoreException("Cannot split private section "+c.getString(0)+" from its parent "+c.getString(4));
+      }
+    }
+  }
+
   private void run() throws IOException, JSONException {
     String sourceUuid = scalar(source,"SELECT hex(value) FROM meta WHERE key='project_uuid'");
     String receipt = "pending_transfer:" + sourceUuid + ":" + first + ":" + split;
@@ -69,6 +105,7 @@ final class SurveyTransfer {
     TopoDroidApp.mData.prepareSketches(oldSid,fromDir.getName(),null);
     TopoDroidApp.mData.prepareSketches(sid,toDir.getName(),null);
     fromStore.write(sourceTx -> {
+      if (split) checkSplit(source,first);
       toStore.write(targetTx -> {
         String saved = scalar(target,"SELECT value FROM meta WHERE key=?",receipt);
         retry = saved != null;
@@ -238,7 +275,7 @@ final class SurveyTransfer {
     return SketchDrawingRewrite.translateShotReferences(codec, renamed, shots);
   }
 
-  private boolean select(String table, ContentValues row) throws IOException {
+  private boolean select(String table, ContentValues row,Tx targetTx) throws IOException {
     switch (table) {
       case "stations":
         if (!stations.contains(row.getAsString("name"))) return false;
@@ -250,14 +287,10 @@ final class SurveyTransfer {
         String start = row.getAsString("start");
         long plotType = row.getAsLong("type");
         String view = row.getAsString("view");
+        if (!movesPlot(plotType,start,view,shots.ids.keySet(),stations)) return false;
         if (com.topodroid.types.PlotType.isMultilegSection(plotType, view)) {
-          if (start == null || start.trim().isEmpty()) return false;
-          for (String token : start.trim().split("\\s+")) {
-            try { if (!shots.ids.containsKey(Long.parseLong(token))) return false; }
-            catch (NumberFormatException e) { return false; }
-          }
           row.put("start", shots.plotStart(plotType, view, start));
-        } else if (!stations.contains(start)) return false;
+        }
         translateAsset(row,"section_jpg_asset_id");
         translateAsset(row,"section_png_asset_id");
         plots.add(row.getAsLong("id"));
@@ -270,6 +303,10 @@ final class SurveyTransfer {
           row.put("shot_id",destination);
         } else if (plot!=null) {
           if (!plots.contains(plot)) return false;
+        } else if (row.getAsLong("station_id")!=null) {
+          String label=scalar(source,"SELECT label FROM station_live WHERE id=?",row.getAsString("station_id"));
+          if (!split || !stations.contains(label)) return false;
+          row.put("station_id",com.topodroid.store.StationSchema.stationId(targetTx,label));
         } else if (!table.equals("photo") || row.getAsInteger("reftype")!=MediaInfo.TYPE_STATION
             || !stationPhotos.contains(row.getAsLong("id"))) return false;
         translateAsset(row,"asset_id");
@@ -349,10 +386,11 @@ final class SurveyTransfer {
     if (!isStation) copied.put(table,rows);
     String key = isStation ? "name" : "id";
     String query = isPlot ? "SELECT * FROM plot_live ORDER BY ord,id" :  "SELECT * FROM "+table+"_live ORDER BY "+key;
+    List<ContentValues> pendingPlots=new ArrayList<>();
     try (Cursor c=source.rawQuery(query,null)) {
       while (c.moveToNext()) {
         ContentValues row=values(c);
-        if (!select(table,row)) continue;
+        if (!select(table,row,targetTx)) continue;
         if (isStation) row.remove("id");
         String where=key+"=?";
         String[] args={row.getAsString(key)};
@@ -362,14 +400,27 @@ final class SurveyTransfer {
               throw new IOException("Conflicting "+table+" record "+args[0]+" in destination survey");
           } else {
             if (retry) throw new IOException("Destination record changed during transfer");
-            DataHelper.rowInsert(targetTx,table,row);
-            try (Cursor check=target.query(table+"_live",null,where,args,null,null,null)) {
-              if (!check.moveToFirst() || !samePayload(row,check,isStation)) throw new IOException("Could not verify transferred "+table+" record");
+            if (isPlot) {
+              ContentValues payload=new ContentValues(row);
+              String parent=scalar(source,"SELECT parent_plot FROM plot WHERE id=?",args);
+              if (parent!=null) payload.put("parent_plot",Long.parseLong(parent));
+              DataHelper.rowInsert(targetTx,table,payload);
+              pendingPlots.add(row);
+            } else {
+              DataHelper.rowInsert(targetTx,table,row);
+              try (Cursor check=target.query(table+"_live",null,where,args,null,null,null)) {
+                if (!check.moveToFirst() || !samePayload(row,check,isStation)) throw new IOException("Could not verify transferred "+table+" record");
+              }
             }
           }
         }
         if (isStation) copiedStationNames.add(row.getAsString(key));
         else rows.add(row.getAsLong(key));
+      }
+    }
+    for (ContentValues plot : pendingPlots) {
+      try (Cursor c=target.query("plot_live",null,"id=?",new String[]{plot.getAsString("id")},null,null,null)) {
+        if (!c.moveToFirst() || !samePayload(plot,c,false)) throw new IOException("Could not verify transferred plot "+plot.getAsString("name"));
       }
     }
   }

@@ -18,6 +18,7 @@ final class SyncTables {
   SyncTables() {
     names.addAll(SURVEY);
     register("station");
+    register("plot_hidden_station");
     register("sketch_item");
     register("asset");
   }

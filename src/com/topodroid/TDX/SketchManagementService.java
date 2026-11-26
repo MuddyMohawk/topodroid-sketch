@@ -213,7 +213,6 @@ final class SketchManagementService {
           for (PlotInfo plot : plots) {
             boolean changed = false;
             if (renamePlots.containsKey(plot.name)) { plot.name = renamePlots.get(plot.name); changed = true; }
-            if (plot.isSectionPrivate() && renamePlots.containsKey(plot.hide)) { plot.hide = renamePlots.get(plot.hide); changed = true; }
             if (plot.id == sketch.plan.id || plot.id == sketch.profile.id) { plot.start = draft.origin; changed = true; }
             if (changed) data.updateSketchRow(sid,plot,-1);
           }

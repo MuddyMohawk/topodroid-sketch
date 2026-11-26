@@ -271,13 +271,17 @@ public final class SurveyAssets {
               "",date,comment,camera,code,type,format);
           DataHelper.rowUpdate(tx,"photo",row,replacement);
         } else {
-          row = data.insertPhotoRecord(sid,id,item,station ? "" : title,date,comment,camera,code,type,format);
+          row = data.insertPhotoRecord(sid,id,item,type==MediaInfo.TYPE_STATION ? "" : title,date,comment,camera,code,type,format);
           if (row < 0) throw new IOException("Could not record photo");
         }
         if (station) {
           ContentValues link = new ContentValues();
           link.put("photoId",row);
           DataHelper.rowUpdate(tx,"stations",title,link);
+        } else if (type==MediaInfo.TYPE_STATION && title!=null && !title.isEmpty()) {
+          ContentValues owner=new ContentValues();
+          owner.put("station_id",com.topodroid.store.StationSchema.stationId(tx,title));
+          tx.update("photo",row,owner);
         }
         String ext = format == PhotoInfo.FORMAT_PNG ? "png" : "jpg";
         long asset = new AssetStore(p.store).put(file,AssetStore.PHOTO,ext);

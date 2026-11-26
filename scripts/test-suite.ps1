@@ -114,16 +114,24 @@ function Run-QaGroup([object[]]$Tests,[string]$Target,[string]$Name,[switch]$Phy
     Save-QaRun
     return
   }
+  # Windows must fit the adb executable, switches and all method selectors into one 32,767-character command.
+  $methods = $Tests.id -join ','
+  if ($methods.Length -gt 30000 -and $Tests.Count -gt 1) {
+    $half = [int][Math]::Floor($Tests.Count / 2)
+    Run-QaGroup $Tests[0..($half-1)] $Target "$Name-part1" -Physical:$Physical -Record:$Record
+    Run-QaGroup $Tests[$half..($Tests.Count-1)] $Target "$Name-part2" -Physical:$Physical -Record:$Record
+    return
+  }
   $script:activeGroup=$Name
   Save-QaRun
   $log=Join-Path $OutputDirectory ($Name+'.log')
-  $args=@('shell','am','instrument','-w','-r','-e','class',($Tests.id -join ','))
+  $args=@('shell','am','instrument','-w','-r','-e','class',$methods)
   if ($Physical) { $args+=@('-e','qa_physical','true') }
   if ($Record) { $args+=@('-e','visual_baseline_mode','record','-e','qa_authoring','true') }
   $args+=$instrumentation
   $timer=[Diagnostics.Stopwatch]::StartNew()
   $isUiGroup=@($Tests | Where-Object {$_.tier -in @('UI','SMOKE')}).Count -gt 0
-  $timeout=if($Name -eq 'fast'){150}elseif(@($Tests | Where-Object tier -eq 'COMPAT').Count){600}elseif($isUiGroup){[Math]::Max(180,$Tests.Count*180)}else{[Math]::Max(180,$Tests.Count*120)}
+  $timeout=if($Tests[0].tier -eq 'FAST'){150}elseif(@($Tests | Where-Object tier -eq 'COMPAT').Count){600}elseif($isUiGroup){[Math]::Max(180,$Tests.Count*180)}else{[Math]::Max(180,$Tests.Count*120)}
   if($Physical -and $Name -eq 'com.topodroid.TDX.RenderPerfInstrumentedTest'){$timeout=720} # Eight 100-frame measurements on a field tablet.
   if($Record){$timeout=[Math]::Max(360,$timeout)} # Three independent exports; each file retains its 45s deadline.
   $physicalJournal=if($Physical){Join-Path $OutputDirectory ($Name+'-cwd.json')}else{''}

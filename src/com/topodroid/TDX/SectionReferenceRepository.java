@@ -88,6 +88,15 @@ public final class SectionReferenceRepository
     }
   }
 
+  /** Extract both ordered station sets using the same version and type checks as the dialog. */
+  public static Boolean stationChoices(String json,Set<String> selected,Set<String> hidden) {
+    SectionReferenceSelection selection = storedSelection(json);
+    if (selection==null) return null;
+    selected.addAll(selection.stations);
+    hidden.addAll(selection.hiddenSplays);
+    return selection.showOutOfPlane;
+  }
+
   private static void readNames( JSONArray names, Set<String> target ) throws JSONException
   {
     for ( int i = 0; i < names.length(); ++i ) {

@@ -53,15 +53,6 @@ public final class StationSchema {
     }
   }
 
-  /** Discover names introduced by plot writes while those fields still use the name-based format. */
-  public static void rememberPlot(Tx tx,long plot,ContentValues change) {
-    if (!change.containsKey("start") && !change.containsKey("view") && !change.containsKey("hide")
-        && !change.containsKey("type") && !change.containsKey("section_refs")) return;
-    Set<String> names = new TreeSet<>();
-    collectPlotLabels(tx.db(),names," WHERE id=?",new String[]{Long.toString(plot)});
-    for (String name : names) stationId(tx,name);
-  }
-
   static void rebuild(SQLiteDatabase db) {
     Set<String> names = new TreeSet<>();
     collectPlotLabels(db,names,"",null);

@@ -56,15 +56,15 @@ public class SurveyTransferInstrumentedTest {
       long revision = scalar(db,"SELECT value FROM meta WHERE key='revision'");
       assertThrows(com.topodroid.store.StoreException.class,() -> data.saveFixedEdit(sid,id,"B","after",true,1,2,3,4,5f));
       assertEquals(revision,scalar(db,"SELECT value FROM meta WHERE key='revision'"));
-      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='A' AND comment='before' AND longitude=-83.123456789"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed_live WHERE station='A' AND comment='before' AND longitude=-83.123456789"));
       db.execSQL("DROP TRIGGER reject_decl");
       data.saveFixedEdit(sid,id,"B","after",false,0,0,0,0,5f);
-      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='B' AND comment='after' AND longitude=-83.123456789"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed_live WHERE station='B' AND comment='after' AND longitude=-83.123456789"));
       assertEquals(5,scalar(db,"SELECT declination FROM survey"));
       data.updateFixedStatus(id,sid,1);
       db.execSQL("CREATE TRIGGER reject_fixed BEFORE INSERT ON fixed BEGIN SELECT RAISE(ABORT,'forced'); END");
       assertThrows(com.topodroid.store.StoreException.class,() -> data.insertFixed(sid,-1,"B",1,2,3,4,"replacement",0,2,0,0));
-      assertEquals(id,scalar(db,"SELECT id FROM fixed WHERE station='B' AND status=1"));
+      assertEquals(id,scalar(db,"SELECT id FROM fixed_live WHERE station='B' AND status=1"));
       db.execSQL("DROP TRIGGER reject_fixed");
       assertTrue(data.insertFixed(sid,-1,"B",1,2,3,4,"replacement",0,2,0,0)>id);
       assertEquals(1,scalar(db,"SELECT count(*) FROM fixed_live"));
@@ -90,11 +90,11 @@ public class SurveyTransferInstrumentedTest {
       assertThrows(com.topodroid.store.StoreException.class,() ->
           data.remapStationNames(sid,java.util.Collections.singletonList(new StationMap("PA","PPA"))));
       assertEquals(1,scalar(db,"SELECT count(*) FROM shot_live WHERE fStation='PA' AND tStation='PPA'"));
-      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='PA'"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed_live WHERE station='PA'"));
       assertEquals(2,scalar(db,"SELECT count(*) FROM stations_live"));
       data.remapStationNames(sid,java.util.Collections.singletonList(new StationMap("PA","Q")));
       assertEquals(1,scalar(db,"SELECT count(*) FROM stations_live WHERE name='Q' AND photoId=7 AND flag=1"));
-      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed WHERE station='Q'"));
+      assertEquals(1,scalar(db,"SELECT count(*) FROM fixed_live WHERE station='Q'"));
     }
   }
 
@@ -129,7 +129,7 @@ public class SurveyTransferInstrumentedTest {
     File frozen = SketchManagementService.drawingFile("Source","mainp");
     ProjectDumpFixtures.write(frozen,drawing);
     long plot = data.insertPlot(oldSid,7,"mainp",com.topodroid.types.PlotType.PLOT_PLAN,0,"B","",0,0,1,0,0,"","",0);
-    long section = data.insertPlot(oldSid,-1,"xs-B",com.topodroid.types.PlotType.PLOT_X_SECTION,0,"B","",0,0,1,0,0,"","",0);
+    long section = data.insertPlot(oldSid,-1,"xs-B",com.topodroid.types.PlotType.PLOT_X_SECTION,0,"B","",0,0,1,0,0,"mainp","",0);
     SectionReferenceSelection choices = new SectionReferenceSelection();
     choices.setStation("B",true);
     choices.setSplays("B",false);
@@ -176,6 +176,26 @@ public class SurveyTransferInstrumentedTest {
     }
   }
 
+  @Test public void splitRejectsSeparatingPrivateDrawingsBeforeEitherProjectChanges() {
+    DataHelper data=TopoDroidApp.mData;
+    long sourceId=data.setSurvey("Source",0), targetId=data.setSurvey("Target",0);
+    data.insertPlot(sourceId,1,"parent",1,0,"A","",0,0,1,0,0,"","",0);
+    data.insertPlot(sourceId,2,"section",5,0,"C","D",0,0,1,0,0,"parent","",0);
+    try (ProjectRegistry.Connection source=data.db(sourceId); ProjectRegistry.Connection target=data.db(targetId)) {
+      FixtureRows.insert(source.store,"shot","id,fStation,tStation,distance,bearing,clino,ord",1,"A","B",1,2,3,"A");
+      FixtureRows.insert(source.store,"shot","id,fStation,tStation,distance,bearing,clino,ord",2,"C","D",4,5,6,"B");
+      long beforeSource=source.store.revision(),beforeTarget=target.store.revision();
+      RuntimeException conflict=assertThrows(com.topodroid.store.StoreException.class,()->SurveyTransfer.checkSplit(source.database,2));
+      assertTrue(conflict.getMessage().contains("section"));
+      assertTrue(conflict.getMessage().contains("parent"));
+      assertFalse(data.transferShots(targetId,sourceId,2));
+      assertEquals(beforeSource,source.store.revision());
+      assertEquals(beforeTarget,target.store.revision());
+      assertEquals(2,scalar(source.database,"SELECT count(*) FROM shot_live"));
+      assertEquals(0,scalar(target.database,"SELECT count(*) FROM shot_live"));
+    }
+  }
+
   @Test public void splitMovesStationAndShotAttachmentsWithTheirFiles() throws Exception {
     DataHelper data=TopoDroidApp.mData;
     long a=data.setSurvey("Source",0), b=data.setSurvey("Target",0);
@@ -190,14 +210,14 @@ public class SurveyTransferInstrumentedTest {
       com.topodroid.store.AssetStore sourceAssets = new com.topodroid.store.AssetStore(source);
       long attachment = sourceAssets.put(photo,com.topodroid.store.AssetStore.PHOTO,"jpg");
       FixtureRows.insert(source,"photo","id,shot_id,reftype,asset_id",7,40,1,attachment);
-      FixtureRows.insert(source,"photo","id,station_id,reftype,asset_id",8,0,4,attachment);
+      FixtureRows.insert(source,"photo","id,legacy_station_item,reftype,asset_id",8,0,4,attachment);
       FixtureRows.update(source,"stations",FixtureRows.values("photoId",8),scalar(source.db(),"SELECT id FROM stations_live WHERE name='B'"));
       FixtureRows.insert(source,"sensor","id,title,reftype",9,"detached",1);
       FixtureRows.insert(source,"sensor","id,shot_id,reftype,value",10,40,1,"12.3400");
       data.transferShots(b,a,40);
       assertEquals(1,scalar(source.db(),"SELECT count(*) FROM sensor WHERE id=9 AND shot_id IS NULL"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM sensor JOIN shot ON shot.id=sensor.shot_id WHERE value='12.3400'"));
-      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM photo f JOIN stations_live s ON s.photoId=f.id WHERE f.station_id=0 AND s.name='B'"));
+      assertEquals(1,scalar(target.db(),"SELECT count(*) FROM photo f JOIN stations_live s ON s.photoId=f.id WHERE f.station_id=s.station_id AND f.legacy_station_item=0 AND s.name='B'"));
       assertArrayEquals(bytes,LegacySketchJournalFixture.read(new File(SurveyAssets.photoPath(b,8))));
       assertEquals(0,scalar(source.db(),"SELECT count(*) FROM shot_live"));
       assertEquals(1,scalar(target.db(),"SELECT count(*) FROM shot JOIN photo ON shot.id=photo.shot_id"));

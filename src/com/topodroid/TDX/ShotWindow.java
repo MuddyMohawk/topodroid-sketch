@@ -1393,7 +1393,8 @@ public class ShotWindow extends Activity
         if (bitmap == null || !bitmap.compress(Bitmap.CompressFormat.PNG,0,fos)) throw new IOException("Could not save annotated photo");
       }
       // N.B. use the next photo ID
-      SurveyAssets.savePhoto( TDInstance.sid, photo_id, mMediaManager.getItemId(), "", TDUtil.currentDateTime(),
+      String station = mMediaManager.getRefType()==MediaInfo.TYPE_STATION ? mMediaManager.getTitle() : "";
+      SurveyAssets.savePhoto( TDInstance.sid, photo_id, mMediaManager.getItemId(), station, TDUtil.currentDateTime(),
         mMediaManager.getComment(), mMediaManager.getCamera(), mMediaManager.getCode(), mMediaManager.getRefType(), PhotoInfo.FORMAT_PNG, file_path );
     } catch ( IOException e ) {
       TDToast.makeBad(e.getMessage());

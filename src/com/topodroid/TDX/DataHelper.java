@@ -20,6 +20,7 @@ import com.topodroid.store.ProjectConfig;
 import com.topodroid.store.OrderKey;
 import com.topodroid.store.ShotOrder;
 import com.topodroid.store.StationSchema;
+import com.topodroid.store.PlotStationLinks;
 import com.topodroid.store.StoreException;
 import com.topodroid.store.Tx;
 import com.topodroid.store.ProjectRegistry;
@@ -1183,8 +1184,31 @@ public class DataHelper extends DataSetObservable
   }
 
   static void rowUpdate(Tx tx, String table, long id, ContentValues values) {
+    if (PLOT_TABLE.equals(table)) {
+      PlotStationLinks edit=PlotStationLinks.edit(tx,id,values);
+      tx.update(table,id,edit.fields());
+      edit.writeMembers(tx,id);
+      return;
+    }
     tx.update(table,id,stationLinks(tx,table,values));
-    if (PLOT_TABLE.equals(table)) StationSchema.rememberPlot(tx,id,values);
+    if (STATION_TABLE.equals(table)) linkDetailsPhoto(tx,id,values);
+  }
+
+  private static void linkDetailsPhoto(Tx tx,long details,ContentValues values) {
+    Long photo=values.getAsLong("photoId");
+    if (photo==null || photo<=0) return;
+    try (Cursor c=tx.db().rawQuery("SELECT 1 FROM stations_live a JOIN stations_live b ON a.photoId=b.photoId"
+        +" WHERE a.id=? AND b.station_id!=a.station_id LIMIT 1",new String[]{Long.toString(details)})) {
+      if (c.moveToFirst()) throw new StoreException("Multiple stations claim photo "+photo);
+    }
+    try (Cursor c=tx.db().rawQuery("SELECT d.station_id FROM stations_live d JOIN photo_live f ON f.id=d.photoId"
+        +" WHERE d.id=? AND f.reftype=4 AND f.station_id IS NOT d.station_id",new String[]{Long.toString(details)})) {
+      if (c.moveToFirst()) {
+        ContentValues owner=new ContentValues();
+        owner.put("station_id",c.getLong(0));
+        tx.update(PHOTO_TABLE,photo,owner);
+      }
+    }
   }
 
   static final String DETAILS_FOR_LABEL = "station_id=("+StationSchema.FIRST_BY_LABEL+")";
@@ -1196,13 +1220,12 @@ public class DataHelper extends DataSetObservable
   }
 
   private static ContentValues stationLinks(Tx tx,String table,ContentValues supplied) {
-    if (FIXED_TABLE.equals(table)) StationSchema.stationId(tx,supplied.getAsString("station"));
-    if (!SHOT_TABLE.equals(table) && !STATION_TABLE.equals(table)) return supplied;
+    if (!SHOT_TABLE.equals(table) && !STATION_TABLE.equals(table) && !FIXED_TABLE.equals(table)) return supplied;
     ContentValues fields = new ContentValues(supplied);
     if (SHOT_TABLE.equals(table)) {
       link(tx,fields,"fStation","from_station");
       link(tx,fields,"tStation","to_station");
-    } else link(tx,fields,"name","station_id");
+    } else link(tx,fields,FIXED_TABLE.equals(table) ? "station" : "name","station_id");
     return fields;
   }
 
@@ -1238,7 +1261,19 @@ public class DataHelper extends DataSetObservable
   }
 
   static long rowInsert(Tx tx, String table, ContentValues values) {
-    values = stationLinks(tx,table,values);
+    PlotStationLinks edit=PLOT_TABLE.equals(table) ? PlotStationLinks.edit(tx,null,values) : null;
+    values = edit==null ? stationLinks(tx,table,values) : edit.fields();
+    if (PHOTO_TABLE.equals(table) && values.containsKey("id") && values.getAsLong("id")>0 &&
+        values.containsKey("reftype") && values.getAsLong("reftype")==MediaInfo.TYPE_STATION && !values.containsKey("station_id")) {
+      try (Cursor c=tx.db().rawQuery("SELECT DISTINCT station_id FROM stations_live WHERE photoId=?",new String[]{values.getAsString("id")})) {
+        if (c.moveToFirst()) {
+          long owner=c.getLong(0);
+          if (c.moveToNext()) throw new StoreException("Multiple stations claim photo "+values.getAsLong("id"));
+          values=new ContentValues(values);
+          values.put("station_id",owner);
+        }
+      }
+    }
     long id;
     if (values.containsKey("id")) {
       ContentValues payload = new ContentValues(values);
@@ -1246,7 +1281,8 @@ public class DataHelper extends DataSetObservable
       payload.remove("id");
       tx.insertWithId(table,id,payload);
     } else id = tx.insert(table,values);
-    if (PLOT_TABLE.equals(table)) StationSchema.rememberPlot(tx,id,values);
+    if (edit!=null) edit.writeMembers(tx,id);
+    if (STATION_TABLE.equals(table)) linkDetailsPhoto(tx,id,values);
     return id;
   }
 
@@ -2145,11 +2181,11 @@ public class DataHelper extends DataSetObservable
    * @param old_id  ID of first shot of the source survey that is transferred
    * @note transferShots is called also by SurveyNewDialog
    */
-  void transferShots( long sid, long old_sid, long old_id )
+  boolean transferShots( long sid, long old_sid, long old_id )
   {
-    if (!isSurveyMutable(old_sid) || !isSurveyMutable(sid)) return;
+    if (!isSurveyMutable(old_sid) || !isSurveyMutable(sid)) return false;
     try (ProjectRegistry.Connection source = db(old_sid); ProjectRegistry.Connection target = db(sid)) {
-      SurveyTransfer.move(source.store,target.store,old_sid,sid,old_id,true);
+      return SurveyTransfer.move(source.store,target.store,old_sid,sid,old_id,true);
     }
   }
 
@@ -2403,6 +2439,8 @@ public class DataHelper extends DataSetObservable
   }
 
   static void retirePlot(Tx tx,long pid) {
+    for (long member : matchingIds(tx,"plot_hidden_station","plot_id=?",new String[]{Long.toString(pid)}))
+      tx.remove("plot_hidden_station",member);
     tx.remove(PLOT_TABLE,pid);
   }
 
@@ -2520,7 +2558,6 @@ public class DataHelper extends DataSetObservable
     ContentValues cv = new ContentValues();
     cv.put("name",plot.name);
     cv.put("start",plot.start);
-    cv.put("hide",plot.hide);
     if (status >= 0) cv.put("status",status);
     savePlot(sid,plot.id,cv);
   }
@@ -2536,7 +2573,7 @@ public class DataHelper extends DataSetObservable
   private static final String qShotIdx = "select idx from shot_live where id=? ";
 
   private static final String MEDIA_OWNER = "coalesce((SELECT id FROM shot_live WHERE id=shot_id),"
-      +"(SELECT id FROM plot_live WHERE id=plot_id),station_id)";
+      +"(SELECT id FROM plot_live WHERE id=plot_id),legacy_station_item)";
   private static final String qSensors1     = "select id, " + MEDIA_OWNER + ", title, date, comment, type, value, reftype from sensor_live where status=? ";
   private static final String qSensors2     = "select id, " + MEDIA_OWNER + ", title, date, comment, type, value, reftype from sensor_live where shot_id=? AND shot_id IN (SELECT id FROM shot_live) ";
 
@@ -2755,7 +2792,7 @@ public class DataHelper extends DataSetObservable
     cv.put("reftype",role);
     if (role == MediaInfo.TYPE_SHOT) cv.put("shot_id",item);
     else if (role == MediaInfo.TYPE_PLOT || role == MediaInfo.TYPE_XSECTION) cv.put("plot_id",item);
-    else if (role == MediaInfo.TYPE_STATION) cv.put("station_id",item);
+    else if (role == MediaInfo.TYPE_STATION) cv.put("legacy_station_item",item);
     return cv;
   }
 
@@ -6597,7 +6634,20 @@ public class DataHelper extends DataSetObservable
                    new Object[]{message,message});
              }
              for (ContentValues attrs : archiveStations) rowInsert(tx,STATION_TABLE,attrs);
+             // A private section can appear before its parent in the v60 plot order.
+             java.util.Map<String,Long> parentIds=new java.util.HashMap<>();
              for (ContentValues plot : archivePlots.values()) {
+               String plotName=plot.getAsString("name");
+               if (parentIds.containsKey(plotName)) parentIds.put(plotName,null);
+               else parentIds.put(plotName,plot.getAsLong("id"));
+             }
+             for (ContentValues plot : archivePlots.values()) {
+               String parent=plot.getAsString("hide");
+               if (PlotType.isAnySectionOrPhoto(plot.getAsLong("type")) && parent!=null && !parent.isEmpty()) {
+                 Long owner=parentIds.get(parent);
+                 if (owner==null) throw new StoreException("Missing or ambiguous archive parent "+parent+" for "+plot.getAsString("name"));
+                 plot.put("parent_plot",owner);
+               }
                plot.put("ord",plotOrder);
                rowInsert(tx,PLOT_TABLE,plot);
                plotOrder = OrderKey.after(plotOrder);

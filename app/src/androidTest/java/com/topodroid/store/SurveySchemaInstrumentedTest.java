@@ -158,9 +158,9 @@ public class SurveySchemaInstrumentedTest {
       assertEquals(Migrations.VERSION,db.getVersion());
       assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
       assertEquals("1",value(db,"SELECT comment IS NULL AND flag=0 AND presentation='NIL' AND code='NIL' AND photoId=0 FROM stations_live WHERE name='B'"));
-      assertEquals("1",value(db,"SELECT id=21 AND longitude=-83.01234 AND latitude=36.54321 AND cs_name IS NULL AND accuracy=1.5 AND accuracy_v=-1 AND m_to_units=1 FROM fixed WHERE station='A'"));
-      assertEquals("1",value(db,"SELECT id=22 AND status=1 AND longitude=-82.123456789 AND latitude=37.234567891 AND altitude=123 AND altimetric=125 FROM fixed WHERE station='C'"));
-      assertEquals("1",value(db,"SELECT id=20 AND longitude=0 AND latitude=0 FROM fixed WHERE station='D'"));
+      assertEquals("1",value(db,"SELECT id=21 AND longitude=-83.01234 AND latitude=36.54321 AND cs_name IS NULL AND accuracy=1.5 AND accuracy_v=-1 AND m_to_units=1 FROM fixed_live WHERE station='A'"));
+      assertEquals("1",value(db,"SELECT id=22 AND status=1 AND longitude=-82.123456789 AND latitude=37.234567891 AND altitude=123 AND altimetric=125 FROM fixed_live WHERE station='C'"));
+      assertEquals("1",value(db,"SELECT id=20 AND longitude=0 AND latitude=0 FROM fixed_live WHERE station='D'"));
       assertEquals("3",value(db,"SELECT count(*) FROM fixed"));
       String report = value(db,"SELECT value FROM meta WHERE key='migration_report:10'");
       for (String term : new String[]{"Fixed points assigned new IDs: 2","stations.flag defaulted: 1","stations.photoId defaulted: 1",
@@ -170,7 +170,7 @@ public class SurveySchemaInstrumentedTest {
       assertTrue(registry.takeMigrationNotices().isEmpty());
       rejectsRow(db,"stations","station_id","(SELECT id FROM station WHERE label='B')");
       rejectsRow(db,"stations","station_id","NULL");
-      rejectsRow(db,"fixed","id,station,longitude,latitude,altitude,altimetric,status","20,'D',0,0,0,0,0");
+      rejectsRow(db,"fixed","id,station_id,longitude,latitude,altitude,altimetric,status","20,(SELECT id FROM station_live WHERE label='D'),0,0,0,0,0");
       violates(db,"UPDATE fixed SET local_seq=local_seq+1,longitude='bad' WHERE id=20");
       try (Cursor fk = db.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
     }
@@ -219,7 +219,7 @@ public class SurveySchemaInstrumentedTest {
       assertEquals("1",value(db,"SELECT shot_id=1 AND plot_id IS NULL FROM photo WHERE id=1 AND reftype=1"));
       assertEquals("1",value(db,"SELECT plot_id=1 AND shot_id IS NULL FROM photo WHERE id=2 AND reftype=2"));
       assertEquals("1",value(db,"SELECT plot_id=1 AND camera=0 AND code='NIL' FROM photo WHERE id=4 AND reftype=3"));
-      assertEquals("0",value(db,"SELECT photo.station_id FROM photo JOIN stations_live s ON s.photoId=photo.id WHERE s.name='B'"));
+      assertEquals("1",value(db,"SELECT photo.station_id=s.station_id AND photo.legacy_station_item=0 FROM photo JOIN stations_live s ON s.photoId=photo.id WHERE s.name='B'"));
       assertEquals("2",value(db,"SELECT count(*) FROM photo WHERE id IN (5,6) AND coalesce(shot_id,plot_id,station_id) IS NULL"));
       assertEquals("1",value(db,"SELECT shot_id IS NULL AND reftype=1 FROM audio WHERE id=11"));
       assertEquals("12.3",value(db,"SELECT value FROM sensor WHERE shot_id=1"));
@@ -272,7 +272,7 @@ public class SurveySchemaInstrumentedTest {
     }
     try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
       SQLiteDatabase db = registry.db(registry.id("Kitchen"));
-      assertEquals("1",value(db,"SELECT orientation=0 AND view IS NULL FROM plot WHERE id=1"));
+      assertEquals("1",value(db,"SELECT orientation=0 AND view IS NULL FROM plot_live WHERE id=1"));
       List<String> messages = registry.takeMigrationNotices();
       assertEquals(1,messages.size());
       assertTrue(messages.get(0),messages.get(0).contains("plots.orientation defaulted: 1"));

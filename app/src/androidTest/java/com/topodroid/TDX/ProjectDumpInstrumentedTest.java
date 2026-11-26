@@ -151,6 +151,111 @@ public class ProjectDumpInstrumentedTest {
     }
   }
 
+  @Test public void schemaTwelvePreservesPlotAndMediaOwnersAndTheGoldenDump() throws Exception {
+    File file=stageKitchenWithAssets(12);
+    String identity="id,hex(uuid),lamport,writer,local_seq,hex(vv),deleted";
+    List<List<String>> plots, fixed;
+    try (SQLiteDatabase old=ProjectStore.openReader(file)) {
+      assertEquals(12,old.getVersion());
+      plots=stringRows(old,"SELECT "+identity+",type,start,view,hide,section_refs,ord FROM plot ORDER BY id");
+      fixed=stringRows(old,"SELECT "+identity+",station,longitude,latitude FROM fixed ORDER BY id");
+    }
+    fixtures.open();
+    long sid=fixtures.activate("Kitchen");
+    assertEquals(golden("Kitchen"),dumpTwice(sid));
+    try (com.topodroid.store.ProjectRegistry.Connection p=TopoDroidApp.mData.db(sid)) {
+      SQLiteDatabase db=p.database;
+      assertEquals(plots,stringRows(db,"SELECT "+identity+",type,start,view,hide,section_refs,ord FROM plot_live ORDER BY id"));
+      assertEquals(fixed,stringRows(db,"SELECT "+identity+",station,longitude,latitude FROM fixed_live ORDER BY id"));
+      assertEquals("1",textValue(db,"SELECT child.parent_plot=parent.id FROM plot child JOIN plot parent ON parent.name='mainp' WHERE child.name='xx0'"));
+      assertEquals("1",textValue(db,"SELECT f.station_id=d.station_id AND f.legacy_station_item=0 FROM photo f JOIN stations d ON d.photoId=f.id WHERE f.reftype=4"));
+      assertTrue(stringRows(db,"PRAGMA foreign_key_check").isEmpty());
+    }
+  }
+
+  @Test public void missingParentRollsBackTheWholePlotMigration() throws Exception {
+    File file=stageKitchenWithAssets(12);
+    try (SQLiteDatabase old=SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE plot SET hide='missing',local_seq=local_seq+1 WHERE name='xx0'");
+    }
+    assertThrows(com.topodroid.store.StoreException.class,()->ProjectStore.open(file));
+    try (SQLiteDatabase db=ProjectStore.openReader(file)) {
+      assertEquals(12,db.getVersion());
+      assertEquals("missing",textValue(db,"SELECT hide FROM plot WHERE name='xx0'"));
+      assertEquals("0",textValue(db,"SELECT count(*) FROM sqlite_master WHERE name IN ('plot_hidden_station','new_plot')"));
+      assertTrue(stringRows(db,"PRAGMA foreign_key_check").isEmpty());
+    }
+  }
+
+  @Test public void legacyStationMediaNumbersCannotClaimAnUnrelatedStation() throws Exception {
+    File file=stageKitchenWithAssets(12);
+    String revision;
+    try (SQLiteDatabase old=SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE stations SET photoId=0,local_seq=local_seq+1 WHERE photoId=3");
+      old.execSQL("UPDATE photo SET station_id=(SELECT id FROM station WHERE label='A'),local_seq=local_seq+1 WHERE id=3");
+      old.execSQL("UPDATE plot SET hide=?,local_seq=local_seq+1 WHERE name='mainp'",new Object[]{"A\tListOnly"});
+      revision=textValue(old,"SELECT value FROM meta WHERE key='revision'");
+    }
+    fixtures.open();
+    try (com.topodroid.store.ProjectRegistry.Connection p=TopoDroidApp.mData.db(fixtures.activate("Kitchen"))) {
+      assertEquals("1",textValue(p.database,"SELECT station_id IS NULL AND asset_id IS NOT NULL AND reftype=4"
+          +" AND legacy_station_item=(SELECT id FROM station WHERE label='A') FROM photo WHERE id=3"));
+      assertEquals("A\tListOnly",textValue(p.database,"SELECT hide FROM plot_live WHERE name='mainp'"));
+      assertEquals("1",textValue(p.database,"SELECT count(*) FROM plot_hidden_station_live m JOIN station_live s ON s.id=m.station_id WHERE s.label='ListOnly'"));
+      assertEquals(revision,textValue(p.database,"SELECT value FROM meta WHERE key='revision'"));
+    }
+  }
+
+  @Test public void stationImagesKeepTheirOwnersAndBytesAcrossNativeZip() throws Exception {
+    DataHelper data=TopoDroidApp.mData;
+    long sid=fixtures.importAsset("Kitchen");
+    long annotation=data.nextPhotoId(sid);
+    File file=new File(QaFixtureRule.root(),"annotation.png");
+    byte[] bytes={7,12,0,5};
+    ProjectDumpFixtures.write(file,bytes);
+    assertTrue(SurveyAssets.savePhoto(sid,annotation,0,"B","2026.01.01","map",0,"",MediaInfo.TYPE_STATION,PhotoInfo.FORMAT_PNG,file.getPath()));
+    data.insertPlot(sid,100,"later-parent",1,0,"A","",0,0,1,0,0,"","",0);
+    data.insertPlot(sid,99,"earlier-section",5,0,"A","B",0,0,1,0,0,"later-parent","",0);
+    File zip=new File(QaFixtureRule.root(),"station-images.zip");
+    assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(zip)));
+    try (java.util.zip.ZipFile archive=new java.util.zip.ZipFile(zip)) {
+      assertNotNull(archive.getEntry(StationMediaArchive.ENTRY));
+    }
+    fixtures.switchFolder("station-images");
+    fixtures.open();
+    assertTrue(new Archiver().unArchive(fixtures.app,zip.getPath(),false)>=0);
+    long copy=fixtures.activate("Kitchen");
+    try (com.topodroid.store.ProjectRegistry.Connection p=TopoDroidApp.mData.db(copy)) {
+      assertEquals("2",textValue(p.database,"SELECT count(*) FROM photo_live f JOIN station_live s ON s.id=f.station_id WHERE s.label='B' AND f.reftype=4"));
+      assertEquals("3",textValue(p.database,"SELECT photoId FROM stations_live WHERE name='B'"));
+      assertEquals("later-parent",textValue(p.database,"SELECT hide FROM plot_live WHERE name='earlier-section'"));
+      assertArrayEquals(bytes,LegacySketchJournalFixture.read(new File(SurveyAssets.photoPath(copy,annotation))));
+    }
+  }
+
+  @Test public void plotStationMembershipsFollowRenamesWithoutRewritingPlotsOrFixedPoints() throws Exception {
+    long sid=fixtures.importAsset("Kitchen");
+    DataHelper data=TopoDroidApp.mData;
+    try (com.topodroid.store.ProjectRegistry.Connection p=data.db(sid)) {
+      long plot=data.getPlotInfo(sid,"mainp").id;
+      data.updatePlotHide(plot,sid," A  B ");
+      data.updatePlotView(plot,sid,"B A");
+      String stamps="SELECT hex(uuid),local_seq FROM %s ORDER BY id";
+      List<List<String>> members=stringRows(p.database,String.format(stamps,"plot_hidden_station"));
+      List<List<String>> fixed=stringRows(p.database,String.format(stamps,"fixed"));
+      List<List<String>> plots=stringRows(p.database,String.format(stamps,"plot"));
+      data.remapStationNames(sid,Arrays.asList(new StationMap("A","B"),new StationMap("B","A")));
+      assertEquals(" B  A ",data.getPlotInfo(sid,"mainp").hide);
+      assertEquals("A B",data.getPlotInfo(sid,"mainp").view);
+      assertEquals("1",textValue(p.database,"SELECT count(*) FROM fixed_live WHERE station='B'"));
+      assertEquals(members,stringRows(p.database,String.format(stamps,"plot_hidden_station")));
+      assertEquals(fixed,stringRows(p.database,String.format(stamps,"fixed")));
+      assertEquals(plots,stringRows(p.database,String.format(stamps,"plot")));
+      data.updatePlotHide(plot,sid,"B");
+      assertEquals("1",textValue(p.database,"SELECT count(*) FROM plot_hidden_station WHERE role=0 AND deleted=1"));
+    }
+  }
+
   @Test public void batchRenamePreservesStationAndShotIdentitiesAndRejectsOccupiedTargets() throws Exception {
     DataHelper data = TopoDroidApp.mData;
     long sid = fixtures.importAsset("Kitchen");
@@ -319,8 +424,8 @@ public class ProjectDumpInstrumentedTest {
         assertNull(archive.getEntry("Kitchen-retired.tdr"));
         for (String line; (line=sql.readLine())!=null;) assertFalse(line.contains("\"retired\""));
       }
-      assertEquals(clock+2,Long.parseLong(textValue(db,"SELECT value FROM meta WHERE key='lamport'")));
-      assertEquals(sequence+2,Long.parseLong(textValue(db,"SELECT value FROM meta WHERE key='local_seq'")));
+      assertEquals(clock+3,Long.parseLong(textValue(db,"SELECT value FROM meta WHERE key='lamport'")));
+      assertEquals(sequence+3,Long.parseLong(textValue(db,"SELECT value FROM meta WHERE key='local_seq'")));
       Set<String> identities = new HashSet<>();
       for (String table : new String[]{"survey","shot","shot_original","stations","plot","fixed","photo","audio","sensor"}) {
         try (Cursor rows = db.rawQuery("SELECT hex(uuid),lamport,local_seq,writer=(SELECT value FROM meta WHERE key='self_replica'),"
@@ -483,9 +588,9 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(importZip(archive)>=0);
     long sid = fixtures.activate("Kitchen");
     try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
-      assertEquals("1",textValue(project.database,"SELECT id=1 AND longitude=-83.01234 FROM fixed WHERE station='A'"));
-      assertEquals("1",textValue(project.database,"SELECT id=2 AND longitude=-81.1234567 FROM fixed WHERE station='C'"));
-      assertEquals("1",textValue(project.database,"SELECT id=3 AND longitude=-82.2345678 FROM fixed WHERE station='D'"));
+      assertEquals("1",textValue(project.database,"SELECT id=1 AND longitude=-83.01234 FROM fixed_live WHERE station='A'"));
+      assertEquals("1",textValue(project.database,"SELECT id=2 AND longitude=-81.1234567 FROM fixed_live WHERE station='C'"));
+      assertEquals("1",textValue(project.database,"SELECT id=3 AND longitude=-82.2345678 FROM fixed_live WHERE station='D'"));
     }
     assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 2"),TopoDroidApp.mData.takeConversionProblems());
     assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
@@ -494,7 +599,7 @@ public class ProjectDumpInstrumentedTest {
     TopoDroidApp.mData.doDeleteSurvey(sid);
     assertTrue(importZip(exported)>=0);
     try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(fixtures.activate("Kitchen"))) {
-      assertEquals("3",textValue(project.database,"SELECT count(*) FROM fixed WHERE (id=1 AND station='A' AND longitude=-83.01234) "
+      assertEquals("3",textValue(project.database,"SELECT count(*) FROM fixed_live WHERE (id=1 AND station='A' AND longitude=-83.01234) "
           +"OR (id=2 AND station='C' AND longitude=-81.1234567) OR (id=3 AND station='D' AND longitude=-82.2345678)"));
     }
     assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
@@ -610,8 +715,8 @@ public class ProjectDumpInstrumentedTest {
         assertFalse(Arrays.equals(projectId,replicaId));
         assertEquals(android.os.Build.MODEL,c.getString(1));
         assertArrayEquals(projectId,c.getBlob(2));
-          assertEquals(2,c.getLong(3)); // One stamp for the v11 identities and one for the v12 stations.
-          assertEquals(2,c.getLong(4));
+          assertEquals(3,c.getLong(3)); // Identities, stations and plot memberships each receive a migration stamp.
+          assertEquals(3,c.getLong(4));
         assertFalse(c.moveToNext());
       }
     }
@@ -880,10 +985,10 @@ public class ProjectDumpInstrumentedTest {
     try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(fixtures.activate("Kitchen"))) {
       SQLiteDatabase db = project.database;
       assertEquals("3",textValue(db,"SELECT count(*) FROM fixed"));
-      assertEquals("0",textValue(db,"SELECT id FROM fixed WHERE station='D'"));
-      assertEquals("2",textValue(db,"SELECT count(DISTINCT id) FROM fixed WHERE id>0 AND station IN ('A','E')"));
+      assertEquals("0",textValue(db,"SELECT id FROM fixed_live WHERE station='D'"));
+      assertEquals("2",textValue(db,"SELECT count(DISTINCT id) FROM fixed_live WHERE id>0 AND station IN ('A','E')"));
       assertEquals("1",textValue(db,"SELECT longitude=-81.000000123 AND latitude=37.000000456 AND altitude=301.123456 "
-          +"AND altimetric=299.654321 FROM fixed WHERE station='E'"));
+          +"AND altimetric=299.654321 FROM fixed_live WHERE station='E'"));
     }
     assertArrayEquals(frozen,LegacySketchJournalFixture.read(legacy));
     assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 2"),TopoDroidApp.mData.takeConversionProblems());
@@ -1252,11 +1357,18 @@ public class ProjectDumpInstrumentedTest {
     }
     offsetReferences(tx,"stations","photoId",offsets.get("photo"));
     offsetReferences(tx,"stations","station_id",offsets.get("station"));
+    offsetReferences(tx,"fixed","station_id",offsets.get("station"));
+    offsetReferences(tx,"plot","origin_station",offsets.get("station"));
+    offsetReferences(tx,"plot","view_station",offsets.get("station"));
+    offsetReferences(tx,"plot","parent_plot",offsets.get("plot"));
+    offsetReferences(tx,"plot_hidden_station","plot_id",offsets.get("plot"));
+    offsetReferences(tx,"plot_hidden_station","station_id",offsets.get("station"));
+    for (String table : Arrays.asList("photo","audio","sensor")) offsetReferences(tx,table,"station_id",offsets.get("station"));
     offsetReferences(tx,"shot","from_station",offsets.get("station"));
     offsetReferences(tx,"shot","to_station",offsets.get("station"));
     for (PlotInfo plot : plots) {
       if (com.topodroid.types.PlotType.isMultilegSection(plot.type,plot.view)) {
-        tx.update("plot",plot.id+offsets.get("plot"),FixtureRows.values("start",rekeyLegs(plot.start,offsets.get("shot"))));
+        tx.update("plot",plot.id+offsets.get("plot"),FixtureRows.values("start_value",rekeyLegs(plot.start,offsets.get("shot"))));
       }
     }
   }

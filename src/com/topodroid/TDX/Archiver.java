@@ -391,6 +391,12 @@ public class Archiver
       TDLog.v("ZIP archive post-sqlite returns " + ret );
 
       String section_choices = SectionReferenceRepository.exportArchive( app_data, sid );
+      String stationMedia=StationMediaArchive.export(app_data,sid);
+      if (stationMedia!=null) {
+        zos.putNextEntry(new ZipEntry(StationMediaArchive.ENTRY));
+        zos.write(stationMedia.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        zos.closeEntry();
+      }
       if ( section_choices != null ) {
         zos.putNextEntry( new ZipEntry( SectionReferenceRepository.ARCHIVE_ENTRY ) );
         zos.write( section_choices.getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
@@ -763,6 +769,7 @@ public class Archiver
     boolean sql_success = false;
     long loaded_survey_id = -1;
     String section_choices = null;
+    String stationMedia = null;
     String sketch_order = null;
     String pathname;
     java.util.Map<String,File> drawings = new java.util.LinkedHashMap<>();
@@ -805,6 +812,8 @@ public class Archiver
           pathname = null;
           if (ze.getName().equals(SketchManagementService.ARCHIVE_ENTRY)) {
             sketch_order = readSectionChoices(zin);
+          } else if (ze.getName().equals(StationMediaArchive.ENTRY)) {
+            stationMedia=readSectionChoices(zin);
           } else if ( ze.getName().equals( SectionReferenceRepository.ARCHIVE_ENTRY ) ) {
             section_choices = readSectionChoices( zin );
           } else if ( ze.getName().equals( "survey.sql" ) ) {
@@ -850,8 +859,9 @@ public class Archiver
       }
       zin.close();
       if (ok_manifest >= ERR_OK && sqlFile != null) {
-        final String choices = section_choices, order = sketch_order;
+        final String choices = section_choices, order = sketch_order, mediaOwners=stationMedia;
         loaded_survey_id = app_data.loadFromFile(sqlFile.getPath(),mManifestDbVersion,(sid,project) -> {
+          StationMediaArchive.restore(project,mediaOwners);
           Set<String> matched = new HashSet<>();
           for (PlotInfo plot : app_data.selectAllPlots(sid)) {
             String filename = mManifestSurveyname + "-" + plot.name + ".tdr";

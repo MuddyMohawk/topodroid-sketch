@@ -198,7 +198,7 @@ public class SectionReferencesInstrumentedTest
     data.putSketchConfig(first,"original");
     try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid)) {
       long revision = project.store.revision();
-      project.database.execSQL("CREATE TRIGGER fail_section BEFORE UPDATE OF section_refs ON plot WHEN NEW.id="
+      project.database.execSQL("CREATE TRIGGER fail_section BEFORE UPDATE OF section_opaque ON plot WHEN NEW.id="
           + b + " BEGIN SELECT RAISE(ABORT,'forced'); END");
       java.util.Map<Long,String> batch = new java.util.LinkedHashMap<>();
       batch.put(a,"changed");

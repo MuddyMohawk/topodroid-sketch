@@ -275,6 +275,11 @@ class SurveyNewDialog extends MyDialog
     if ( TDLevel.overExpert && TDSetting.mDivingMode && mCBdatamode.isChecked() ) datamode = SurveyInfo.DATAMODE_DIVING;
 
     try {
+      if (mOldSid>=0 && mOldId>=0) {
+        try (com.topodroid.store.ProjectRegistry.Connection source=TopoDroidApp.mData.db(mOldSid)) {
+          SurveyTransfer.checkSplit(source.database,mOldId);
+        }
+      }
       TopoDroidApp.mData.createSurveyWithInfo(name,datamode,date,team,decl,comment,init_station,xsections);
     } catch (com.topodroid.store.StoreException | IllegalStateException failure) {
       TDToast.makeBad(failure.getMessage());
@@ -283,7 +288,7 @@ class SurveyNewDialog extends MyDialog
     if (mApp.setSurveyFromName(name,datamode,true,true) <= 0) return false;
 
     if ( mOldSid >= 0L && mOldId >= 0L ) {  // SPLIT_SURVEY
-      TopoDroidApp.mData.transferShots( TDInstance.sid, mOldSid, mOldId );
+      if (!TopoDroidApp.mData.transferShots(TDInstance.sid,mOldSid,mOldId)) return false;
       mOldSid = -1L;
       mOldId = -1L;
     }

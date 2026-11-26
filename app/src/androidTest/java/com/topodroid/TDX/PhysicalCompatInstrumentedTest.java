@@ -111,9 +111,20 @@ public class PhysicalCompatInstrumentedTest
     createCanonicalSurveyAndOpenSketch( mSurveyName );
     progress( "draw styled Sketch compatibility probe" );
     drawCanonicalSketch();
+    long sid=requireSurveyId(mSurveyName);
+    File image=new File(SurveyAssets.scratch("png"));
+    android.graphics.Bitmap annotation=android.graphics.Bitmap.createBitmap(2,2,android.graphics.Bitmap.Config.ARGB_8888);
+    try (FileOutputStream out=new FileOutputStream(image)) {
+      assertTrue(annotation.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));
+    } finally { annotation.recycle(); }
+    assertTrue(SurveyAssets.savePhoto(sid,TopoDroidApp.mData.nextPhotoId(sid),0,"1","2026.01.01","",0,"",
+        MediaInfo.TYPE_STATION,PhotoInfo.FORMAT_PNG,image.getPath()));
     progress( "export Sketch ZIP" );
     File sketchZip = exportSketchZip( mSurveyName );
     mSupport.assertZipContainsSurveyCore( sketchZip );
+    try (java.util.zip.ZipFile archive=new java.util.zip.ZipFile(sketchZip)) {
+      assertNotNull(archive.getEntry(StationMediaArchive.ENTRY));
+    }
 
     progress( "import Sketch ZIP into vanilla" );
     importZipWithIntent( mVanillaPackage, sketchZip );
