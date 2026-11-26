@@ -35,6 +35,8 @@ final class SchemaChecks {
         reject(db,"SELECT rowid FROM "+table+" WHERE "+filter+" AND "+col+" IS NOT NULL AND typeof("+col+") NOT IN ("+allowed+") LIMIT 1",
             "Invalid "+table+"."+col);
         String defaultValue = schema.getString(4);
+        // The legacy DDL used the unquoted text literal NIL for photo.code.
+        if (type.equals("TEXT") && "NIL".equals(defaultValue)) defaultValue = "'NIL'";
         if (defaultValue == null || col.equals("ord")) {
           expressions.add(col);
         } else {

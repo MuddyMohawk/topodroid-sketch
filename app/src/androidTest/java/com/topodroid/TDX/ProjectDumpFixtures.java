@@ -279,6 +279,10 @@ final class ProjectDumpFixtures {
             } else if ("plots".equals(table)) {
               source = "plot_live";
               columns.set(columns.indexOf("surveyId"),owner);
+            } else if (table.equals("photos") || table.equals("audios") || table.equals("sensors")) {
+              source = table.substring(0,table.length()-1);
+              columns.set(columns.indexOf("surveyId"),owner);
+              columns.set(columns.indexOf("shotId"),"coalesce(shot_id,plot_id,station_id,0)");
             } else if ("shots".equals(table) || "originals".equals(table)) {
               source = "shots".equals(table) ? "shot" : "shot_original";
               columns.set(columns.indexOf("surveyId"),owner);

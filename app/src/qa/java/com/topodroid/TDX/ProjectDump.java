@@ -116,7 +116,7 @@ final class ProjectDump {
       }
     }
     List<String> media = new ArrayList<>();
-    for (String table : new String[]{"photos", "audios", "sensors"}) media.addAll(media(table));
+    for (String table : new String[]{"photo", "audio", "sensor"}) media.addAll(media(table));
     try (Cursor row = rows("stations", "name")) {
       while (row.moveToNext()) {
         long photo = number(row,"photoId");
@@ -201,17 +201,17 @@ final class ProjectDump {
   }
 
   private List<String> media(String table) throws IOException {
-    boolean photo = table.equals("photos"), audio = table.equals("audios");
+    boolean photo = table.equals("photo"), audio = table.equals("audio");
     List<String[]> entries = new ArrayList<>();
-    try (Cursor row = rows(table, null)) {
+    try (Cursor row = db.query(table,null,null,null,null,null,null)) {
       while (row.moveToNext()) {
-        long id = number(row,"id"), target = number(row,"shotId");
+        long id = number(row,"id");
         int type = (int)number(row,"reftype");
         String ref;
         switch (type) {
-          case MediaInfo.TYPE_SHOT: ref = "shot:" + shot(target); break;
+          case MediaInfo.TYPE_SHOT: ref = "shot:" + shot(number(row,"shot_id")); break;
           case MediaInfo.TYPE_PLOT: case MediaInfo.TYPE_XSECTION:
-            ref = "plot:" + escape(plotNames.getOrDefault(target,"MISSING")); break;
+            ref = "plot:" + escape(row.isNull(row.getColumnIndexOrThrow("plot_id")) ? "MISSING" : plotNames.getOrDefault(number(row,"plot_id"),"MISSING")); break;
           case MediaInfo.TYPE_STATION: ref = "station:" + escape(photo ? stationPhotos.getOrDefault(id,"MISSING") : "MISSING"); break;
           case MediaInfo.TYPE_UNDEFINED: ref = "none"; break;
           default: throw new IOException("Unknown media reference type " + type);

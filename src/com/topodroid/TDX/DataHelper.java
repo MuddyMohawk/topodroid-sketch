@@ -80,9 +80,9 @@ public class DataHelper extends DataSetObservable
   private static final String PLOT_TABLE   = "plot";
   private static final String LIVE_PLOTS = "plot_live";
   // private static final String SKETCH_TABLE = "sketches";
-  private static final String PHOTO_TABLE  = "photos";
-  private static final String SENSOR_TABLE = "sensors";
-  private static final String AUDIO_TABLE  = "audios";
+  private static final String PHOTO_TABLE  = "photo";
+  private static final String SENSOR_TABLE = "sensor";
+  private static final String AUDIO_TABLE  = "audio";
   private static final String ORIGINALS    = "shot_original";
   private static final String ARCHIVE_ORIGINALS = "originals";
 
@@ -99,7 +99,6 @@ public class DataHelper extends DataSetObservable
   private static final String SHOT_LEG = "fStation > \"\" AND tStation > \"\"";
   private static final String SHOT_FROM_STATION = "fStation > \"\"";
   private static final String SHOT_LEG_THROUGH_POSITION = "(ord,id) <= " + ShotOrder.BOUNDARY + " AND fStation > \"\" AND tStation > \"\"";
-  private final static String WHERE_SID_SHOTID  = "surveyId=? AND shotId=?";
   private final static String WHERE_SID_START   = "surveyId=? AND start=?";
 
   private ProjectRegistry registry;
@@ -2695,59 +2694,42 @@ public class DataHelper extends DataSetObservable
   private static final String qShotsByStations = "select id, distance, bearing, clino from shot where status=0 AND fStation=? AND tStation=? ";
   private static final String qShotIdx = "select idx from shot where id=? ";
 
-  // FIXME TODO these can be improved with a JOIN select on sensors and shots
-  private static final String qSensors1     = "select id, shotId, title, date, comment, type, value, reftype from sensors where surveyId=? AND status=? ";
-  private static final String qSensors2     = "select id, shotId, title, date, comment, type, value, reftype from sensors where surveyId=? AND shotId=? ";
+  private static final String MEDIA_OWNER = "coalesce(shot_id,plot_id,station_id)";
+  private static final String qSensors1     = "select id, " + MEDIA_OWNER + ", title, date, comment, type, value, reftype from sensor where status=? ";
+  private static final String qSensors2     = "select id, " + MEDIA_OWNER + ", title, date, comment, type, value, reftype from sensor where shot_id=? ";
 
+  private static final String qAudioShot    = "select id, date from audio where shot_id=? AND reftype=1 "; // shot-item = 1
+  private static final String qAudioPlot    = "select id, date from audio where id=? AND plot_id=? AND reftype=2 "; // plot-item = 1
 
-  // private static final String qAudio        = "select id, date, type from audios where surveyId=? AND shotId=? ";
-  private static final String qAudioShot    = "select id, date from audios where surveyId=? AND shotId=? AND reftype=1 "; // shot-item = 1
-  private static final String qAudioPlot    = "select id, date from audios where surveyId=? AND id=? AND shotId=? AND reftype=2 "; // plot-item = 1
+  private static final String qAudioIdItem  = "select id from audio where " + MEDIA_OWNER + "=? AND reftype=? ";
 
-  private static final String qAudioIdItem  = "select id from audios where surveyId=? AND shotId=? AND reftype=? "; 
+  private static final String qAudiosAll    = "select id, " + MEDIA_OWNER + ", date, reftype from audio order by reftype";
 
-  private static final String qAudiosAll    = "select id, shotId, date, reftype from audios where surveyId=? order by reftype";
+  private static final String qAudiosByReftype = "select id, " + MEDIA_OWNER + ", date from audio where reftype=?";
 
-  private static final String qAudiosByReftype = "select id, shotId, date from audios where surveyId=? and reftype=?";
+  private static final String qPhotosAll    = "select id, " + MEDIA_OWNER + ", status, title, date, comment, camera, code, reftype, format from photo ";
 
-  private static final String qPhotosAll    = "select id, shotId, status, title, date, comment, camera, code, reftype, format from photos where surveyId=? ";
+  private static final String qjPhoto       = "select id, " + MEDIA_OWNER + " from photo where id=? and reftype=?";
 
-  private static final String qjPhoto       = "select id, shotId from photos where surveyId=? and id=? and reftype=?";
-
-  private static final String qjCountPhoto  = "select count() from photos where surveyId=? and status=?";
+  private static final String qjCountPhoto  = "select count() from photo where status=?";
   private static final String qCountOriginals  = "select count() from shot_original where shot_id=?";
   private static final String qOriginalsAll = "select shot_id, distance, bearing, clino, depth, datamode from shot_original ";
 
   private static final String qjPhotoFields  =
-    "select p.id, p.shotId, p.status, p.title, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p where p.surveyId=? AND id=? AND reftype=?";
+    "select p.id, coalesce(p.shot_id,p.plot_id,p.station_id), p.status, p.title, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photo as p where id=? AND reftype=?";
 
-  // used in selectAllPhotosShot
   private static final String qjPhotosShot  =
-    "select p.id, s.id, p.title, s.fStation, s.tStation, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p join shot as s on p.shotId=s.id where p.surveyId=? and p.status=? and p.reftype=1";
-  // 20241018 was p.status
-  //  "select p.id, COALESCE(s.id, -1), p.title, s.fStation, s.tStation, p.date, p.comment, p.camera, p.code from photos as p left join shots as s on p.shotId=s.id where p.surveyId=? and (s.surveyId=? OR p.shotId=-1) and p.status=? ";
-  // private static String qShotPhoto    = "select id, shotId, title, date, comment from photos where surveyId=? AND shotId=? ";
+    "select p.id, s.id, p.title, s.fStation, s.tStation, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photo as p join shot as s on p.shot_id=s.id where p.status=? and p.reftype=1";
 
-  // used in selectAllPhotosPlot
   private static final String qjPhotosPlot  =
-    "select p.id, q.id, p.title, q.name, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p join plot_live as q on p.shotId=q.id where p.surveyId=? and q.status=? and p.reftype=2";
-  // 20241018 was p.status
+    "select p.id, q.id, p.title, q.name, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photo as p join plot_live as q on p.plot_id=q.id where q.status=? and p.reftype=2";
 
-  // used in selectAllPhotoAtShot
   private static final String qjShotPhotos  =
-    "select p.id, s.id, p.title, s.fStation, s.tStation, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p join shot as s on p.shotId=s.id where p.surveyId=? AND p.shotId=? AND p.reftype=1";
+    "select p.id, s.id, p.title, s.fStation, s.tStation, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photo as p join shot as s on p.shot_id=s.id where p.shot_id=? AND p.reftype=1";
 
-  // used in selectAllPhotoXSection
   private static final String qjPhotosXSection  =
-    "select p.id, x.id, p.title, x.name, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p join plot_live as x on p.shotId=x.id where p.surveyId=? AND x.status=? AND p.reftype=3";
-  // 20241018 was p.status
+    "select p.id, x.id, p.title, x.name, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photo as p join plot_live as x on p.plot_id=x.id where x.status=? AND p.reftype=3";
 
-  private static final String qjStationPhotos = 
-    "select p.id, p.title, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p where p.surveyId=? AND p.reftype=4";
-
-  // // used in countAllShotPhotos
-  // private static final String cntShotPhotos      =
-  //   "select count(p.id) from photos as p join shots as s on p.shotId=s.id where p.surveyId=? and s.surveyId=? and p.status=? AND p.reftype=1";
 
   private static final String qFirstStation = "select fStation from shot where fStation!=\"\" AND tStation!=\"\" ORDER BY " + ShotOrder.ASC + " LIMIT 1";
   private static final String qHasStation   = "select id, fStation, tStation from shot where ( fStation=? or tStation=? ) ORDER BY " + ShotOrder.ASC;
@@ -2773,19 +2755,12 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< SensorInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      // Cursor cursor = database.query( SENSOR_TABLE,
-      //    		         new String[] { "id", "shotId", "title", "date", "comment", "type", "value", "reftype" }, // columns
-      //                             WHERE_SID_STATUS,
-      //                             new String[] { Long.toString(sid), Long.toString(status) },
-      //                             null,  // groupBy
-      //                             null,  // having
-      //                             null ); // order by
-      Cursor cursor = database.rawQuery( qSensors1, new String[] { Long.toString(sid), Long.toString(status) } );
+      Cursor cursor = database.rawQuery( qSensors1, new String[] { Long.toString(status) } );
       if (cursor.moveToFirst()) {
         do {
           list.add( new SensorInfo( sid,
                                    cursor.getLong(0),   // id
-                                   cursor.getLong(1),   // shot-id
+                                   cursor.isNull(1) ? -1L : cursor.getLong(1),   // shot-id
                                    cursor.getString(2), // title
                                    null,                // shot name
                                    cursor.getString(3), // date
@@ -2801,6 +2776,7 @@ public class DataHelper extends DataSetObservable
       // String[] where = new String[2];
       // where[0] = Long.toString(sid);
       for ( SensorInfo si : list ) { // set shot-names to the sensor infos
+        if (si.getRefType()!=MediaInfo.TYPE_SHOT) continue;
         // where[1] = Long.toString( si.getItemId() );
         // TDLog.v("shot ID " + si.getItemId() );
         // cursor = database.query( SHOT_TABLE, new String[] { "fStation", "tStation" }, WHERE_SID_ID, where, null, null, null );
@@ -2824,14 +2800,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< SensorInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      // Cursor cursor = database.query( SENSOR_TABLE,
-      //                             new String[] { "id", "shotId", "title", "date", "comment", "type", "value", "reftype" }, // columns
-      //                             "surveyId=? AND shotId=?",
-      //                             new String[] { Long.toString(sid), Long.toString(shotid) },
-      //                             null,  // groupBy
-      //                             null,  // having
-      //                             null ); // order by
-      Cursor cursor = database.rawQuery( qSensors2, new String[] { Long.toString(sid), Long.toString(shotid) } );
+      Cursor cursor = database.rawQuery( qSensors2, new String[] { Long.toString(shotid) } );
       if (cursor.moveToFirst()) {
         do {
           list.add( new SensorInfo( sid,
@@ -2850,6 +2819,7 @@ public class DataHelper extends DataSetObservable
       // TDLog.Log( TDLog.LOG_DB, "select All Sensors list size " + list.size() );
       if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
       for ( SensorInfo si : list ) { // set shot-names to the sensor infos
+        if (si.getRefType()!=MediaInfo.TYPE_SHOT) continue;
         // cursor = database.query( SHOT_TABLE, new String[] { "fStation", "tStation" }, WHERE_SID_ID, where, null, null, null );
         cursor = database.rawQuery( qShotStations, new String[]{Long.toString(si.getItemId())} );
         if (cursor.moveToFirst()) {
@@ -2873,11 +2843,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       if ( database == null ) return null;
       AudioInfo ret = null;
-      // Cursor cursor = database.query( AUDIO_TABLE,
-      //                             new String[] { "id", "date" }, // columns
-      //                             WHERE_SID_SHOTID, new String[] { Long.toString(sid), Long.toString(bid) },
-      //                             null, null,  null );
-      Cursor cursor = database.rawQuery( qAudioShot, new String[] { Long.toString(sid), Long.toString(bid) } );
+      Cursor cursor = database.rawQuery( qAudioShot, new String[] { Long.toString(bid) } );
       if (cursor.moveToFirst()) { // update
         ret = new AudioInfo( sid,
                              cursor.getLong(0),   // id
@@ -2902,11 +2868,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       if ( database == null ) return null;
       AudioInfo ret = null;
-      // Cursor cursor = database.query( AUDIO_TABLE,
-      //                             new String[] { "id", "date" }, // columns
-      //                             WHERE_SID_SHOTID, new String[] { Long.toString(sid), Long.toString(bid) },
-      //                             null, null,  null );
-      Cursor cursor = database.rawQuery( qAudioPlot, new String[] { Long.toString(sid), Long.toString(aid), Long.toString(bid) } );
+      Cursor cursor = database.rawQuery( qAudioPlot, new String[] { Long.toString(aid), Long.toString(bid) } );
       if (cursor.moveToFirst()) { // update
         ret = new AudioInfo( sid,
                              cursor.getLong(0),   // id
@@ -2920,20 +2882,41 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  // negative id used for sketch audios
-  // positive id used for blocks audios
-  /** @return new audio record ID
-   * @param sid        survey ID
-   * @param item_id    reference item ID: use 0 
-   * @param reftype    reference item type
-   */
-  long nextAudioId( long sid ) // , long item_id, long reftype )
+  /** Reserve a recording ID while the capture dialog is open. */
+  long nextAudioId( long sid )
   {
-    // long id = minId( AUDIO_TABLE, sid );
-    long id = nextLegacyId( AUDIO_TABLE, sid );  // FIXME replaced min with max
-    // TDLog.v( "Next audio sid " + sid + " id " + id );
-    // insertAudio( sid, id, item_id, TDUtil.currentDate(), reftype );
-    return id;
+    return writeProject(sid,tx -> reserveMediaId(tx,AUDIO_TABLE));
+  }
+
+  // A canceled recording and a removed drawing symbol can both release the same capture.
+  private static void deleteMediaIfPresent(Tx tx,String table,long id) {
+    try (Cursor c = tx.db().query(table,new String[]{"id"},"id=?",new String[]{Long.toString(id)},null,null,null)) {
+      if (c.moveToFirst()) rowDelete(tx,table,id);
+    }
+  }
+
+  // Capture dialogs need a durable ID before they have any metadata or bytes to save.
+  private static long reserveMediaId(Tx tx,String table) {
+    try (Cursor c = tx.db().rawQuery("SELECT seq FROM sqlite_sequence WHERE name=?",new String[]{table})) {
+      if (c.moveToFirst()) {
+        long previous = c.getLong(0);
+        if (previous == Long.MAX_VALUE) throw new StoreException("No more IDs available for "+table);
+        tx.db().execSQL("UPDATE sqlite_sequence SET seq=? WHERE name=?",new Object[]{previous+1,table});
+        return previous+1;
+      }
+    }
+    tx.db().execSQL("INSERT INTO sqlite_sequence(name,seq) VALUES(?,1)",new Object[]{table});
+    return 1L;
+  }
+
+  private static ContentValues mediaValues(long id,long item,long role) {
+    ContentValues cv = new ContentValues();
+    if (id != -1L) cv.put("id",id);
+    cv.put("reftype",role);
+    if (role == MediaInfo.TYPE_SHOT) cv.put("shot_id",item);
+    else if (role == MediaInfo.TYPE_PLOT || role == MediaInfo.TYPE_XSECTION) cv.put("plot_id",item);
+    else if (role == MediaInfo.TYPE_STATION) cv.put("station_id",item);
+    return cv;
   }
 
   /** @return the audio ID for given item ID and reference type (next audio ID if not found; -1 on error)
@@ -2944,53 +2927,20 @@ public class DataHelper extends DataSetObservable
    */
   long getAudioIdByItem( long sid, long item_id, long reftype )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return -1L;
-      long ret = -1;
-      // TDLog.v("get audio by item: sid " + sid + " item " + item_id + " type " + reftype );
-      Cursor cursor = database.rawQuery( qAudioIdItem, new String[] { Long.toString(sid), Long.toString(item_id), Long.toString(reftype) } );
-      if (cursor.moveToFirst()) { // update
-        ret = cursor.getLong(0);
-        // TDLog.v("   found " + ret );
-      } else {
-        ret = nextAudioId( sid ); // , item_id, reftype );
-        // TDLog.v("   not found " + ret );
+    return writeProject(sid,tx -> {
+      try (Cursor c = tx.db().rawQuery(qAudioIdItem,new String[]{Long.toString(item_id),Long.toString(reftype)})) {
+        if (c.moveToFirst()) return c.getLong(0);
       }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-      return ret;
-    }
+      return reserveMediaId(tx,AUDIO_TABLE);
+    });
   }
     
 
-  private ContentValues makeAudioContentValues( long sid, long id, long item_id, String date, long reftype )
+  private ContentValues makeAudioContentValues( long id, long item_id, String date, long reftype )
   {
-    ContentValues cv = new ContentValues();
-    cv.put( "surveyId", sid );
-    cv.put( "id",       id );
-    cv.put( "shotId",   item_id );
+    ContentValues cv = mediaValues(id,item_id,reftype);
     cv.put( "date",     date );
-    cv.put( "reftype",  reftype );
     return cv;
-  }
-
-  /** insert audio record
-   * @param sid      survey id
-   * @param id       audio ID
-   * @param item_id  shot-id or sketch audio index
-   * @param date     date (can be null)
-   * @param reftype  reference item type (used only for new audio record)
-   */
-  private long insertAudio( long sid, long id, long item_id, String date, long reftype )
-  {
-    // if ( myDB == null ) return -1L;
-    if ( ! isSurveyMutable( sid, "insertAudio" ) ) return -1L;
-    // TDLog.v("Insert audio: SID " + sid + " ID " + id + " item " + item_id + " type " + reftype );
-    if ( id == -1L ) id = nextLegacyId( AUDIO_TABLE, sid );
-    if ( date == null ) date = TDUtil.currentDate();
-    ContentValues cv = makeAudioContentValues( sid, id, item_id, date, reftype );
-    if ( ! doInsert( sid, AUDIO_TABLE, cv, "insert audio" ) ) return -1L;
-    return id;
   }
 
   /** update or insert audio record
@@ -3003,35 +2953,24 @@ public class DataHelper extends DataSetObservable
    */
   void updateAudio( long sid, long id, long bid, String date, long reftype )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // if ( database == null ) return; // false;
-      if ( ! isSurveyMutable( sid, "updateAudio" ) ) return;
-      // boolean ret = false;
-      // TDLog.v("Update audio: SID " + sid + " ID " + id + " item " + bid + " type " + reftype );
-      if ( id >= 0 ) {
-        String[] args = new String[] { Long.toString(sid), Long.toString(id) };
-        Cursor cursor = database.query( AUDIO_TABLE, new String[] { "date" }, WHERE_SID_ID, args, null, null,  null );
-        if (cursor.moveToFirst()) { // update
-          // String where = "WHERE surveyId=? AND id=?";
-          ContentValues cv = new ContentValues();
-          cv.put( "date", date );
-          // ret = ( database.update( AUDIO_TABLE, cv, WHERE_SID_SHOTID, args ) > 0 );
-          // TDLog.v("Set audio - update ... sid " + sid + " id " + id + " (bid " + bid + ")" );
-          database.update( AUDIO_TABLE, cv, WHERE_SID_ID, args );
-          if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-          // updateAudioStmt.bindString( 1, date );
-          // updateAudioStmt.bindString( 2, Long.toString(sid) );
-          // updateAudioStmt.bindString( 3, Long.toString(bid) );
-          // ret = doStatement( updateAudioStmt, "audio update" );
-          return;
+    if (!isSurveyMutable(sid,"updateAudio")) return;
+    writeProject(sid,tx -> {
+      if (id >= 0) {
+        try (Cursor c = tx.db().rawQuery("SELECT "+MEDIA_OWNER+",reftype FROM audio WHERE id=?",new String[]{Long.toString(id)})) {
+          if (c.moveToFirst()) {
+            long owner = c.isNull(0) ? -1L : c.getLong(0);
+            if (c.getLong(1)!=reftype || (reftype!=MediaInfo.TYPE_UNDEFINED && owner!=bid))
+              throw new StoreException("Recording belongs to a different item");
+            ContentValues cv = new ContentValues();
+            cv.put("date",date);
+            rowUpdate(tx,AUDIO_TABLE,id,cv);
+            return null;
+          }
         }
-        if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
       }
-      // insert
-      // TDLog.v("Set audio - insert ... sid " + sid + " id " + id + " bid " + bid );
-      insertAudio( sid, id, bid, date, reftype ); // id was -1
-    }
+      rowInsert(tx,AUDIO_TABLE,makeAudioContentValues( id,bid,date==null ? TDUtil.currentDate() : date,reftype));
+      return null;
+    });
   }
 
   /** update a audio record datetime
@@ -3041,15 +2980,10 @@ public class DataHelper extends DataSetObservable
    */
   void setAudioTime( long sid, long id, String date )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return; // false;
-      if ( ! isSurveyMutable( sid, "setAudioTime " + date ) ) return;
-      String[] args = new String[] { Long.toString(sid), Long.toString(id) };
-      ContentValues cv = new ContentValues();
-      cv.put( "date", date );
-      database.update( AUDIO_TABLE, cv, WHERE_SID_ID, args );
-    }
+    if (!isSurveyMutable(sid,"setAudioTime")) return;
+    ContentValues cv = new ContentValues();
+    cv.put("date",date);
+    writeProject(sid,tx -> { rowUpdate(tx,AUDIO_TABLE,id,cv); return null; });
   }
 
   /** @return the list of all the audio of a survey (ordered by reference type)
@@ -3061,18 +2995,13 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< AudioInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      // Cursor cursor = database.query( AUDIO_TABLE,
-      //                             new String[] { "id", "shotId", "date" }, // columns
-      //                             WHERE_SID, new String[] { Long.toString(sid) },
-      //                             null, null,  null );
-      // TDLog.v("Select all audio: sid " + sid );
-      Cursor cursor = database.rawQuery( qAudiosAll, new String[] { Long.toString(sid) } );
+      Cursor cursor = database.rawQuery( qAudiosAll, null );
       if (cursor.moveToFirst()) {
         do {
           // TDLog.v("Select all audio: " + sid + " " + cursor.getLong(0) + " " + cursor.getLong(1) );
           list.add( new AudioInfo( sid,
                                    cursor.getLong(0),   // id
-                                   cursor.getLong(1),   // shotId
+                                   cursor.isNull(1) ? -1L : cursor.getLong(1),   // shotId
                                    cursor.getString(2), // date
                                    (int)(cursor.getLong(3)) // reftype
                                  ) );
@@ -3094,16 +3023,12 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< AudioInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      // Cursor cursor = database.query( AUDIO_TABLE,
-      //                             new String[] { "id", "shotId", "date" }, // columns
-      //                             WHERE_SID, new String[] { Long.toString(sid) },
-      //                             null, null,  null );
-      Cursor cursor = database.rawQuery( qAudiosByReftype, new String[] { Long.toString(sid), Long.toString(reftype) } );
+      Cursor cursor = database.rawQuery( qAudiosByReftype, new String[] { Long.toString(reftype) } );
       if (cursor.moveToFirst()) {
         do {
           list.add( new AudioInfo( sid,
                                    cursor.getLong(0),   // id
-                                   cursor.getLong(1),   // shotId
+                                   cursor.isNull(1) ? -1L : cursor.getLong(1),   // shotId
                                    cursor.getString(2), // date
                                    reftype
                                  ) );
@@ -3134,12 +3059,7 @@ public class DataHelper extends DataSetObservable
    */
   void deleteAudioRecord( long sid, long id ) 
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // isSurveyMutable checked by child
-      if ( database == null ) return;
-      deleteFromTable( sid, id, AUDIO_TABLE );
-    }
+    writeProject(sid,tx -> { deleteMediaIfPresent(tx,AUDIO_TABLE,id); return null; });
   }
 
   // // delete a neg audio record 
@@ -3167,7 +3087,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       if ( database == null ) return -1;
       int ret = 0;
-      Cursor cursor = database.rawQuery( qjCountPhoto, new String[] { Long.toString(sid), Long.toString(status) } );
+      Cursor cursor = database.rawQuery( qjCountPhoto, new String[] { Long.toString(status) } );
       if ( cursor.moveToFirst() ) { // update
         ret = (int)cursor.getLong(0);
       }
@@ -3206,7 +3126,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< PhotoInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      Cursor cursor = database.rawQuery( qjPhotosPlot, new String[] { Long.toString(sid), Long.toString(status) } );
+      Cursor cursor = database.rawQuery( qjPhotosPlot, new String[] { Long.toString(status) } );
       if (cursor.moveToFirst()) {
         do {
           list.add( new PhotoInfo( sid,
@@ -3239,7 +3159,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< PhotoInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      Cursor cursor = database.rawQuery( qjPhotosXSection, new String[] { Long.toString(sid), Long.toString(status) } );
+      Cursor cursor = database.rawQuery( qjPhotosXSection, new String[] { Long.toString(status) } );
       if (cursor.moveToFirst()) {
         do {
           list.add( new PhotoInfo( sid,
@@ -3273,7 +3193,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< PhotoInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      Cursor cursor = database.rawQuery( qjPhotosShot, new String[] { Long.toString(sid), Long.toString(status) } );
+      Cursor cursor = database.rawQuery( qjPhotosShot, new String[] { Long.toString(status) } );
       if (cursor.moveToFirst()) {
         do {
           String name = cursor.getString(3) + "-" + cursor.getString(4);
@@ -3332,26 +3252,18 @@ public class DataHelper extends DataSetObservable
    */
   long insertOrUpdatePhoto( long sid, long id, long item_id, String title, String date, String comment, int camera, String geocode, int reftype, int format )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // if ( database == null ) return -1;
-      if ( ! isSurveyMutable( sid, "insertOrUpdatePhoto" ) ) return -1L;
-      TDLog.v("insert / update photo: id " + id + " item_id " + item_id + " title " + title + " reftype " + reftype );
-      boolean insert = (id < 0);
-      Cursor cursor = null;
-      if ( ! insert ) {
-        cursor = database.rawQuery( qjPhoto, new String[] { Long.toString(sid), Long.toString(id), Long.toString(reftype) } );
-        if ( cursor.moveToFirst() ) { // update
-          updatePhoto( sid, id, title, date, comment, camera, geocode );
-          // TODO handle return
-        } else {
-          insert = true;
+    if (!isSurveyMutable(sid,"insertOrUpdatePhoto")) return -1L;
+    return writeProject(sid,tx -> {
+      if (id>=0) {
+        try (Cursor c = tx.db().rawQuery(qjPhoto,new String[]{Long.toString(id),Integer.toString(reftype)})) {
+          if (c.moveToFirst() && !c.isNull(1) && c.getLong(1)==item_id) {
+            updatePhoto(sid,id,title,date,comment,camera,geocode);
+            return id;
+          }
         }
-        if ( ! cursor.isClosed() ) cursor.close();
       }
-      if ( insert ) id = insertPhotoRecord( sid, -1L, item_id, title, date, comment, camera, geocode, reftype, format );
-      return id;
-    }
+      return insertPhotoRecord(sid,-1L,item_id,title,date,comment,camera,geocode,reftype,format);
+    });
   }
 
   /** @return the photo info 
@@ -3365,11 +3277,11 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       if ( database == null ) return null;
       PhotoInfo ret = null;
-      Cursor cursor = database.rawQuery( qjPhotoFields, new String[] { Long.toString(sid), Long.toString(photoId), Long.toString(reftype) } );
+      Cursor cursor = database.rawQuery( qjPhotoFields, new String[] { Long.toString(photoId), Long.toString(reftype) } );
       if ( cursor != null && cursor.moveToFirst() ) {
         ret = new PhotoInfo( sid,
                              photoId, // cursor.getLong(0),        // id
-                             cursor.getLong(1),        // shot id
+                             cursor.isNull(1) ? -1L : cursor.getLong(1),        // shot id
                              // cursor.getLong(2),     // status
                              cursor.getString(3),      // title
                              null,                     // null name of reference item
@@ -3396,11 +3308,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< PhotoInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      // Cursor cursor = database.query( PHOTO_TABLE,
-      //                             new String[] { "id", "shotId", "title", "date", "comment", "camera" }, // columns
-      //                             WHERE_SID_SHOTID, new String[] { Long.toString(sid), Long.toString(shotid) },
-      //                             null, null, null );
-      Cursor cursor = database.rawQuery( qjShotPhotos, new String[] { Long.toString(sid), Long.toString(shotid) } );
+      Cursor cursor = database.rawQuery( qjShotPhotos, new String[] { Long.toString(shotid) } );
       if (cursor.moveToFirst()) {
         do {
           String name = cursor.getString(3) + "-" + cursor.getString(4);
@@ -3444,12 +3352,11 @@ public class DataHelper extends DataSetObservable
    */
   void deletePhotoRecord( long sid, long id ) 
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // isSurveyMutable checked by child
-      if ( database == null ) return;
-      deleteFromTable( sid, id, PHOTO_TABLE );
-    }
+    writeProject(sid,tx -> {
+      if (id>0) tx.db().execSQL("UPDATE stations SET photoId=0 WHERE photoId=?",new Object[]{id});
+      deleteMediaIfPresent(tx,PHOTO_TABLE,id);
+      return null;
+    });
   }
 
 
@@ -5463,7 +5370,6 @@ public class DataHelper extends DataSetObservable
   // }
 
   /** make the content-value set for a photo data
-   * @param sid       survey id
    * @param id        photo id (or -1)
    * @param shotid    shot id
    * @param title     photo title
@@ -5474,19 +5380,15 @@ public class DataHelper extends DataSetObservable
    * @param reftype   reference item type
    * @return content-value set
    */
-  ContentValues makePhotoContentValues( long sid, long id, long shotid, long status, String title, String date, String comment, long camera, String code, long reftype, long format )
+  ContentValues makePhotoContentValues( long id, long shotid, long status, String title, String date, String comment, long camera, String code, long reftype, long format )
   {
-    ContentValues cv = new ContentValues();
-    cv.put( "surveyId",  sid );
-    cv.put( "id",        id );
-    cv.put( "shotId",    shotid );
+    ContentValues cv = mediaValues(id,shotid,reftype);
     cv.put( "status",    status );
     cv.put( "title",     title );
     cv.put( "date",      date );
     cv.put( "comment",   (comment == null)? TDString.EMPTY : comment );
     cv.put( "camera",    camera );
     cv.put( "code",      (code == null)? TDString.EMPTY : code );
-    cv.put( "reftype",   reftype );
     cv.put( "format",    format );
     return cv;
   }
@@ -5506,16 +5408,8 @@ public class DataHelper extends DataSetObservable
    */
   long insertPhotoRecord( long sid, long id, long item_id, String title, String date, String comment, int camera, String code, int reftype, int format )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return -1L;
-      // if ( ! isSurveyMutable( sid, "insertPhotoRecord" ) ) return -1L;
-      if ( id == -1L ) id = nextLegacyId( PHOTO_TABLE, sid );
-      TDLog.v("do insert photo: id " + id + " item " + item_id + " title " + title + " reftype " + reftype );
-      ContentValues cv = makePhotoContentValues( sid, id, item_id, TDStatus.NORMAL, title, date, comment, camera, code, reftype, format );
-      if ( ! doInsert( sid, PHOTO_TABLE, cv, "photo insert" ) ) return -1L;
-      return id;
-    }
+    ContentValues cv = makePhotoContentValues( id,item_id,TDStatus.NORMAL,title,date,comment,camera,code,reftype,format);
+    return writeProject(sid,tx -> rowInsert(tx,PHOTO_TABLE,cv));
   }
 
   /** @return the next ID for a photo
@@ -5523,7 +5417,7 @@ public class DataHelper extends DataSetObservable
    */
   long nextPhotoId( long sid )
   {
-    return nextLegacyId( PHOTO_TABLE, sid );
+    return writeProject(sid,tx -> reserveMediaId(tx,PHOTO_TABLE));
   }
 
   /** update a photo comment
@@ -5538,25 +5432,13 @@ public class DataHelper extends DataSetObservable
    */
   boolean updatePhoto( long sid, long id, String title, String date, String comment, int camera, String geocode )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false;
-      // if ( ! isSurveyMutable( sid, "updatePhoto" ) ) return false;
-      ContentValues cv = new ContentValues();
-      cv.put( "title",   title );
-      cv.put( "date",    date );
-      cv.put( "comment", comment );
-      cv.put( "camera",  camera );
-      cv.put( "code",    geocode );
-      try {
-        database.beginTransaction();
-        database.update( PHOTO_TABLE, cv, WHERE_SID_ID, new String[]{ Long.toString(sid), Long.toString(id) } );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch (SQLiteException e) { logError("photo update", e);
-      } finally { database.endTransaction(); }
-      return true;
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("title",title);
+    cv.put("date",date);
+    cv.put("comment",comment);
+    cv.put("camera",camera);
+    cv.put("code",geocode==null ? "" : geocode);
+    return writeProject(sid,tx -> { rowUpdate(tx,PHOTO_TABLE,id,cv); return true; });
   }
 
   /** update a photo comment and geocode
@@ -5568,22 +5450,10 @@ public class DataHelper extends DataSetObservable
    */
   boolean updatePhotoCommentAndCode( long sid, long id, String comment, String geocode )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false;
-      // if ( ! isSurveyMutable( sid, "updatePhotoCommentAndCode" ) ) return false;
-      ContentValues cv = new ContentValues();
-      cv.put( "comment", comment );
-      cv.put( "code",    geocode );
-      try {
-        database.beginTransaction();
-        database.update( PHOTO_TABLE, cv, WHERE_SID_ID, new String[]{ Long.toString(sid), Long.toString(id) } );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch (SQLiteException e) { logError("photo update", e);
-      } finally { database.endTransaction(); }
-      return true;
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("comment",comment);
+    cv.put("code",geocode==null ? "" : geocode);
+    return writeProject(sid,tx -> { rowUpdate(tx,PHOTO_TABLE,id,cv); return true; });
   }
 
   // /** delete a photo
@@ -5603,7 +5473,6 @@ public class DataHelper extends DataSetObservable
   // }
 
   /** make the content-value set for a sensor data
-   * @param sid       survey id
    * @param id        photo id (or -1)
    * @param item_id   reference item ID: shot id
    * @param status    ...
@@ -5615,20 +5484,16 @@ public class DataHelper extends DataSetObservable
    * @param reftype   reference item type
    * @return content-value set
    */
-  private ContentValues makeSensorContentValues( long sid, long id, long item_id, long status,
+  private ContentValues makeSensorContentValues( long id, long item_id, long status,
        	   String title, String date, String comment, String sensor_type, String value, int reftype )
   {
-    ContentValues cv = new ContentValues();
-    cv.put( "surveyId",  sid );
-    cv.put( "id",        id );
-    cv.put( "shotId",    item_id );
+    ContentValues cv = mediaValues(id,item_id,reftype);
     cv.put( "status",    status );
     cv.put( "title",     title );
     cv.put( "date",      date );
     cv.put( "comment",   (comment == null)? TDString.EMPTY : comment );
     cv.put( "type",      sensor_type );
     cv.put( "value",     value );
-    cv.put( "reftype",   reftype );
     return cv;
   }
 
@@ -5646,15 +5511,8 @@ public class DataHelper extends DataSetObservable
    */
   long insertSensor( long sid, long id, long itemid, String title, String date, String comment, String sensor_type, String value, int reftype )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return -1L;
-      // if ( ! isSurveyMutable( sid, "insertSensor" ) ) return -1L;
-      if ( id == -1L ) id = nextLegacyId( SENSOR_TABLE, sid );
-      ContentValues cv = makeSensorContentValues( sid, id, itemid, TDStatus.NORMAL, title, date, comment, sensor_type, value, reftype );
-      if ( ! doInsert( sid, SENSOR_TABLE, cv, "sensor insert" ) ) return -1L;
-      return id;
-    }
+    ContentValues cv = makeSensorContentValues( id,itemid,TDStatus.NORMAL,title,date,comment,sensor_type,value,reftype);
+    return writeProject(sid,tx -> rowInsert(tx,SENSOR_TABLE,cv));
   }
 
   /** @return the next ID for a sensor-data
@@ -5662,7 +5520,7 @@ public class DataHelper extends DataSetObservable
    */
   long nextSensorId( long sid )
   {
-    return nextLegacyId( SENSOR_TABLE, sid );
+    return writeProject(sid,tx -> reserveMediaId(tx,SENSOR_TABLE));
   }
 
   /** delete a sensor-data
@@ -5671,12 +5529,10 @@ public class DataHelper extends DataSetObservable
    */
   void deleteSensor( long sid, long id )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // isMutable checked in child
-      if ( database == null ) return;
-      updateStatus( SENSOR_TABLE, id, sid, TDStatus.DELETED );
-    }
+    if (!isSurveyMutable(sid,"deleteSensor")) return;
+    ContentValues cv = new ContentValues();
+    cv.put("status",TDStatus.DELETED);
+    writeProject(sid,tx -> { rowUpdate(tx,SENSOR_TABLE,id,cv); return null; });
   }
 
   /** update a sensor-data comment
@@ -5686,21 +5542,9 @@ public class DataHelper extends DataSetObservable
    */
   boolean updateSensor( long sid, long id, String comment )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return false;
-      // if ( ! isSurveyMutable( sid, "updateSensor" ) ) return false;
-      ContentValues cv = new ContentValues();
-      cv.put( "comment", comment );
-      try {
-        database.beginTransaction();
-        database.update( SENSOR_TABLE, cv, WHERE_SID_ID, new String[]{ Long.toString(sid), Long.toString(id) } );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch ( SQLiteException e ) { logError("sensor update", e);
-      } finally { database.endTransaction(); }
-      return true;
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("comment",comment);
+    return writeProject(sid,tx -> { rowUpdate(tx,SENSOR_TABLE,id,cv); return true; });
   }
 
   // private void transferSensor( long sid, long shot_id, long old_sid, long old_id )
@@ -6635,16 +6479,16 @@ public class DataHelper extends DataSetObservable
          //                      new String[] { "id", "shotId", "date" },
          //                      "surveyId=?", new String[] { Long.toString(sid) },
          //                      null, null, null );
-         cursor = database.rawQuery( qAudiosAll, new String[] { Long.toString(sid) } );
+         cursor = database.rawQuery( qAudiosAll, null );
          if (cursor.moveToFirst()) {
            // TDLog.v("dump AUDIO");
            do {
              pw.format(Locale.US,
                        "INSERT into %s values( %d, %d, %d, \"%s\", %d );\n",
-                       AUDIO_TABLE,
+                       "audios",
                        sid,
                        cursor.getLong(0),   // id
-                       shots.mediaOwner(cursor.getLong(1), cursor.getInt(3)),   // itemid
+                       shots.mediaOwner(cursor,1,3),   // itemid
                        TDString.escape( cursor.getString(2) ), // date
                        cursor.getLong(3)    // reftype
                       );
@@ -6656,16 +6500,16 @@ public class DataHelper extends DataSetObservable
          //  		    new String[] { "id", "shotId", "status", "title", "date", "comment", "camera" },
          //                      "surveyId=?", new String[] { Long.toString(sid) },
          //                      null, null, null );
-         cursor = database.rawQuery( qPhotosAll, new String[] { Long.toString(sid) } );
+         cursor = database.rawQuery( qPhotosAll, null );
          if (cursor.moveToFirst()) {
            // TDLog.v("dump PHOTO");
            do {
              pw.format(Locale.US,
                        "INSERT into %s values( %d, %d, %d, %d, \"%s\", \"%s\", \"%s\", %d, \"%s\", %d, %d );\n",
-                       PHOTO_TABLE,
+                       "photos",
                        sid,
                        cursor.getLong(0),   // id
-                       shots.mediaOwner(cursor.getLong(1), cursor.getInt(8)),   // itemid
+                       shots.mediaOwner(cursor,1,8),   // itemid
                        cursor.getLong(2),   // status
                        TDString.escape( cursor.getString(3) ), // title
                        TDString.escape( cursor.getString(4) ), // date
@@ -6860,18 +6704,18 @@ public class DataHelper extends DataSetObservable
          if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
 
          cursor = database.query( SENSOR_TABLE,
-                              new String[] { "id", "shotId", "status", "title", "date", "comment", "type", "value", "reftype" },
-                              "surveyId=?", new String[] { Long.toString( sid ) },
+                              new String[] { "id", MEDIA_OWNER, "status", "title", "date", "comment", "type", "value", "reftype" },
+                              null, null,
                               null, null, null );
          if (cursor.moveToFirst()) {
            // TDLog.v("dump SENSOR");
            do {
              pw.format(Locale.US,
                        "INSERT into %s values( %d, %d, %d, %d, \"%s\", \"%s\", \"%s\", \"%s\", \"%s\", %d );\n",
-                       SENSOR_TABLE,
+                       "sensors",
                        sid,
                        cursor.getLong(0),
-                       shots.mediaOwner(cursor.getLong(1), cursor.getInt(8)),
+                       shots.mediaOwner(cursor,1,8),
                        cursor.getLong(2),
                        TDString.escape( cursor.getString(3) ),
                        TDString.escape( cursor.getString(4) ),
@@ -6982,7 +6826,10 @@ public class DataHelper extends DataSetObservable
            ContentValues cv;
            java.util.TreeMap<Long,ContentValues> archivePlots = new java.util.TreeMap<>();
            java.util.TreeMap<Long,ContentValues> archiveShots = new java.util.TreeMap<>();
+           int undefinedMedia = 0;
            List<ContentValues> archiveOriginals = new ArrayList<>();
+           java.util.Map<String,List<ContentValues>> archiveMedia = new java.util.LinkedHashMap<>();
+           for (String mediaTable : new String[]{PHOTO_TABLE,AUDIO_TABLE,SENSOR_TABLE}) archiveMedia.put(mediaTable,new ArrayList<>());
 
            while ( (line = br.readLine()) != null ) {
              // TDLog.v( "DB: " + line );
@@ -7004,23 +6851,24 @@ public class DataHelper extends DataSetObservable
                cv = makeOriginalContentValues( id, distance, bearing, clino, depth, mode );
                archiveOriginals.add(cv);
              }
-             else if ( table.equals(AUDIO_TABLE) ) // ---------------- FIXME_AUDIO
+             else if ( table.equals("audios") ) // ---------------- FIXME_AUDIO
 	     {
                // TDLog.v("DB AUDIO table " + table + " id " + id + " v " + v );
                itemid = scanline1.longValue( -1 );
-               if ( itemid >= 0 && id >= 0 ) {
+               if ( id >= 0 ) {
                  date    = TDString.unescape( scanline1.stringValue( ) );
                  reftype = (db_version > 53)? scanline1.longValue( 0 ) : 0 ;
-                 cv = makeAudioContentValues( sid, id, itemid, date, reftype );
-                 database.insertOrThrow( AUDIO_TABLE, null, cv );
+                 cv = makeAudioContentValues( id, itemid, date, reftype );
+                 if (reftype==MediaInfo.TYPE_UNDEFINED && itemid!=0) ++undefinedMedia;
+                 archiveMedia.get(AUDIO_TABLE).add(cv);
                }
 
              }
-	     else if ( table.equals(SENSOR_TABLE) ) // ------------ FIXME_SENSORS
+	     else if ( table.equals("sensors") ) // ------------ FIXME_SENSORS
 	     {
                // TDLog.v("DB SENSOR table " + table + " id " + id + " v " + v );
                itemid  = scanline1.longValue( -1 );
-               if ( itemid >= 0 && id >= 0 ) {
+               if ( id >= 0 ) {
                  status  = scanline1.longValue( 0 );
                  title   = TDString.unescape( scanline1.stringValue( ) );
                  date    = TDString.unescape( scanline1.stringValue( ) );
@@ -7028,15 +6876,16 @@ public class DataHelper extends DataSetObservable
                  String type_str = TDString.unescape( scanline1.stringValue( ) );
                  String value = TDString.unescape( scanline1.stringValue( ) );
                  reftype = (db_version > 53)? scanline1.longValue( 0 ) : 0; // reference item_type
-                 cv = makeSensorContentValues( sid, id, itemid, status, title, date, comment, type_str, value, (int)reftype );
-                 database.insertOrThrow( SENSOR_TABLE, null, cv );
+                 cv = makeSensorContentValues( id, itemid, status, title, date, comment, type_str, value, (int)reftype );
+                 if (reftype==MediaInfo.TYPE_UNDEFINED && itemid!=0) ++undefinedMedia;
+                 archiveMedia.get(SENSOR_TABLE).add(cv);
                }
              }
-	     else if ( table.equals(PHOTO_TABLE) ) // --------------- FIXME_PHOTO
+	     else if ( table.equals("photos") ) // --------------- FIXME_PHOTO
              {
                // TDLog.v("DB PHOTO table " + table + " id " + id + " v " + v );
                itemid  = scanline1.longValue( -1 );
-               if ( itemid >= 0 && id >= 0 ) {
+               if ( id >= 0 ) {
                  status  = scanline1.longValue( 0 );
                  title   = TDString.unescape( scanline1.stringValue( ) );
                  date    = TDString.unescape( scanline1.stringValue( ) );
@@ -7045,8 +6894,9 @@ public class DataHelper extends DataSetObservable
                  String code = (db_version > 52)? scanline1.stringValue( ) : "" ;
                  reftype     = (db_version > 53)? scanline1.longValue( 0 ) : 0 ;
                  long format =  (db_version > 54)? scanline1.longValue( 0 ) : 0 ;
-                 cv = makePhotoContentValues( sid, id, itemid, TDStatus.NORMAL, title, date, comment, camera, code, reftype, format );
-                 database.insertOrThrow( PHOTO_TABLE, null, cv );
+                 cv = makePhotoContentValues( id, itemid, status, title, date, comment, camera, code, reftype, format );
+                 if (reftype==MediaInfo.TYPE_UNDEFINED && itemid!=0) ++undefinedMedia;
+                 archiveMedia.get(PHOTO_TABLE).add(cv);
                }
              }
 	     else if ( table.equals("plots") ) // ---------- PLOTS
@@ -7240,6 +7090,7 @@ public class DataHelper extends DataSetObservable
                database.insertOrThrow( STATION_TABLE, null, cv );
              }
            }
+           final int undefinedOwners = undefinedMedia;
            project.store.write(tx -> {
              String order = OrderKey.first();
              String plotOrder = OrderKey.first();
@@ -7252,6 +7103,25 @@ public class DataHelper extends DataSetObservable
                shot.put("ord",order);
                rowInsert(tx,SHOT_TABLE,shot);
                order = OrderKey.after(order);
+             }
+             int detached = 0;
+             for (java.util.Map.Entry<String,List<ContentValues>> group : archiveMedia.entrySet()) {
+               for (ContentValues media : group.getValue()) {
+                 if (media.containsKey("shot_id") && !archiveShots.containsKey(media.getAsLong("shot_id"))) {
+                   media.remove("shot_id");
+                   ++detached;
+                 }
+                 if (media.containsKey("plot_id") && !archivePlots.containsKey(media.getAsLong("plot_id"))) {
+                   media.remove("plot_id");
+                   ++detached;
+                 }
+                 rowInsert(tx,group.getKey(),media);
+               }
+             }
+             if (detached>0 || undefinedOwners>0) {
+               String message = "Kept media records with missing shot or plot owners ("+detached
+                   +") or an unspecified owner type ("+undefinedOwners+").";
+               tx.db().execSQL("INSERT INTO meta(key,value) VALUES ('migration_notice:archive_media',?)",new Object[]{message});
              }
              int skipped = 0;
              for (ContentValues original : archiveOriginals) {
@@ -7475,38 +7345,17 @@ public class DataHelper extends DataSetObservable
    */
   long deleteStation( long sid, String name )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return 0;
-      // if ( ! isSurveyMutable( sid, "deleteStation" ) ) return;
-      long photoId = 0;
-      Cursor cursor = database.query( STATION_TABLE, mStationFields,
-          "surveyId=? and name=?", new String[]{ Long.toString( sid ), name },
-          null, null, null );
-      if ( cursor != null ) {
-        if (cursor.moveToFirst()) {
-          photoId = cursor.getLong(5);
-        }
-        if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
+    return writeProject(sid,tx -> {
+      String[] args = {Long.toString(sid),name};
+      long photoId;
+      try (Cursor c = tx.db().query(STATION_TABLE,new String[]{"photoId"},"surveyId=? AND name=?",args,null,null,null)) {
+        if (!c.moveToFirst()) return 0L;
+        photoId = c.getLong(0);
       }
-
-      StringWriter sw = new StringWriter();
-      PrintWriter  pw = new PrintWriter( sw );
-      pw.format( Locale.US, "DELETE FROM stations WHERE surveyId=%d AND name=\"%s\"", sid, name );
-      doExecSQL( sid, sw, "station delete" );
-
-      // if ( deleteStationStmt == null )
-      //   deleteStationStmt = database.compileStatement( "DELETE FROM stations WHERE surveyId=? AND name=?" );
-      // deleteStationStmt.bindLong(   1, sid );
-      // deleteStationStmt.bindString( 2, name );
-      // deleteStationStmt.execute();
-
-      if ( photoId > 0 ) {
-        deleteFromTable( sid, photoId, PHOTO_TABLE );
-      }
-      // delete photo file is left to the caller
+      tx.db().delete(STATION_TABLE,"surveyId=? AND name=?",args);
+      if (photoId>0) deleteMediaIfPresent(tx,PHOTO_TABLE,photoId);
       return photoId;
-    }
+    });
   }
 
   // ----------------------------------------------------------------------
@@ -7625,26 +7474,6 @@ public class DataHelper extends DataSetObservable
 
   // ----------------------------------------------------------------------
   // DATABASE TABLES
-
-  /** delete a record from a table
-   * @param sid   survey ID
-   * @param id    record ID
-   * @param table table name
-   * @note called by deleteAudioRecord and deletePhotoRecord
-   */
-  private void deleteFromTable( long sid, long id, String table )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      try {
-        database.beginTransaction();
-        database.execSQL( "DELETE FROM " + table + " WHERE surveyId=" + sid + " AND id=" + id );
-        database.setTransactionSuccessful();
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } catch (SQLiteException e) { logError("delete from table", e);
-      } finally { database.endTransaction(); }
-    }
-  }
 
   /** @return the maximum ID in a table for a given survey
    * @param table   table

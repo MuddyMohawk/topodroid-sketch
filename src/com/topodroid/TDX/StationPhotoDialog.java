@@ -128,7 +128,6 @@ class StationPhotoDialog extends MyDialog
   {
     if ( mPhoto == null ) return;
     TopoDroidApp.mData.deletePhotoRecord( TDInstance.sid, mPhoto.getId() );
-    TopoDroidApp.mData.updateStationPhoto( TDInstance.sid, mStation.mName, 0 );
     mStation.mPhotoId = 0;
     mPhoto = null;
   }

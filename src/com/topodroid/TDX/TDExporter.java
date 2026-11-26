@@ -204,7 +204,7 @@ public class TDExporter
     pw.format("      <attachments>\n");
     if ( audio != null ) {
       // TDLog.v( "audio " + audio.id + " " + audio.shotid + " blk " + bid );
-      String path = SurveyAssets.mediaPath(sid,"audios","asset_id",audio.id);
+      String path = SurveyAssets.mediaPath(sid,"audio","asset_id",audio.id);
       if (path != null) {
         byte[] buf = readFileBytes(path);
         if ( buf != null ) {

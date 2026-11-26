@@ -62,9 +62,7 @@ public final class SurveyAssets {
       ContentValues v = new ContentValues();
       v.put(column, value);
       if (table.equals("sketch_item")) SketchMediaLinks.updateExisting(tx,id,v);
-      else if (table.equals("plot")) DataHelper.rowUpdate(tx,table,id,v);
-      else if (tx.db().update(table, v, "id=?", new String[]{Long.toString(id)}) != 1)
-        throw new StoreException("Media owner changed during conversion: " + name);
+      else DataHelper.rowUpdate(tx,table,id,v);
     }
   }
 
@@ -77,7 +75,7 @@ public final class SurveyAssets {
     List<Link> links = new ArrayList<>();
     // Some cameras saved section images under the plot name even when a photo row also exists.
     try (Cursor c = db.rawQuery("SELECT f.id,f.asset_id,f.format,p.name,p.section_jpg_asset_id,p.section_png_asset_id"
-        + " FROM photos f LEFT JOIN plot_live p ON p.id=f.shotId AND f.reftype=? ORDER BY f.id",
+        + " FROM photo f LEFT JOIN plot_live p ON p.id=f.plot_id AND f.reftype=? ORDER BY f.id",
         new String[]{Integer.toString(MediaInfo.TYPE_XSECTION)})) {
       while (c.moveToNext()) {
         boolean png = c.getInt(2) == PhotoInfo.FORMAT_PNG;
@@ -90,11 +88,11 @@ public final class SurveyAssets {
               : !sourcePhotos.containsKey(name) && sourcePhotos.containsKey(section);
           if (sharesPlotFile) name = section;
         }
-        links.add(new Link("photos","asset_id",c.getLong(0),c.getLong(1),name,AssetStore.PHOTO,false));
+        links.add(new Link("photo","asset_id",c.getLong(0),c.getLong(1),name,AssetStore.PHOTO,false));
       }
     }
-    try (Cursor c = db.rawQuery("SELECT id,asset_id,reftype FROM audios ORDER BY id",null)) {
-      while (c.moveToNext()) links.add(new Link("audios","asset_id",c.getLong(0),c.getLong(1),
+    try (Cursor c = db.rawQuery("SELECT id,asset_id,reftype FROM audio ORDER BY id",null)) {
+      while (c.moveToNext()) links.add(new Link("audio","asset_id",c.getLong(0),c.getLong(1),
           MediaInfo.getMediaName(c.getLong(0),c.getInt(2)) + ".wav",AssetStore.AUDIO,false));
     }
     try (Cursor c = db.rawQuery("SELECT id,type,name,section_jpg_asset_id,section_png_asset_id FROM plot_live ORDER BY id",null)) {
@@ -242,7 +240,7 @@ public final class SurveyAssets {
   }
 
   public static String photoPath(long sid, long photoId) {
-    return mediaPath(sid,"photos","asset_id",photoId);
+    return mediaPath(sid,"photo","asset_id",photoId);
   }
 
   static String photoPath(PhotoInfo photo) {
@@ -262,16 +260,15 @@ public final class SurveyAssets {
         boolean station = type == MediaInfo.TYPE_STATION && format == PhotoInfo.FORMAT_JPEG;
         long row = -1;
         if (station) {
-          try (Cursor current = tx.db().rawQuery("SELECT f.id FROM stations s JOIN photos f ON f.id=s.photoId"
+          try (Cursor current = tx.db().rawQuery("SELECT f.id FROM stations s JOIN photo f ON f.id=s.photoId"
               + " WHERE s.name=? AND f.reftype=?",new String[]{title,Integer.toString(type)})) {
             if (current.moveToFirst()) row = current.getLong(0);
           }
         }
         if (row >= 0) {
-          ContentValues replacement = data.makePhotoContentValues(sid,row,item,com.topodroid.util.TDStatus.NORMAL,
+          ContentValues replacement = data.makePhotoContentValues(row,item,com.topodroid.util.TDStatus.NORMAL,
               "",date,comment,camera,code,type,format);
-          if (tx.db().update("photos",replacement,"id=?",new String[]{Long.toString(row)}) != 1)
-            throw new IOException("Could not replace station photo");
+          DataHelper.rowUpdate(tx,"photo",row,replacement);
         } else {
           row = data.insertPhotoRecord(sid,id,item,station ? "" : title,date,comment,camera,code,type,format);
           if (row < 0) throw new IOException("Could not record photo");
@@ -284,7 +281,7 @@ public final class SurveyAssets {
         }
         String ext = format == PhotoInfo.FORMAT_PNG ? "png" : "jpg";
         long asset = new AssetStore(p.store).put(file,AssetStore.PHOTO,ext);
-        new Link("photos","asset_id",row,0,row+"."+ext,AssetStore.PHOTO,false).set(tx,asset);
+        new Link("photo","asset_id",row,0,row+"."+ext,AssetStore.PHOTO,false).set(tx,asset);
         return null;
       });
       return true;
@@ -296,7 +293,7 @@ public final class SurveyAssets {
     try (ProjectRegistry.Connection p = project(sid)) {
       p.store.write(tx -> {
         long row = -1;
-        try (Cursor c = tx.db().rawQuery("SELECT f.id FROM photos f JOIN plot_live p ON p.id=f.shotId"
+        try (Cursor c = tx.db().rawQuery("SELECT f.id FROM photo f JOIN plot_live p ON p.id=f.plot_id"
             + " WHERE p.id=? AND f.reftype=? AND f.format=? AND f.asset_id IS p.section_jpg_asset_id ORDER BY f.id LIMIT 1",
             new String[]{Long.toString(plotId),Integer.toString(MediaInfo.TYPE_XSECTION),Integer.toString(PhotoInfo.FORMAT_JPEG)})) {
           if (c.moveToFirst()) row = c.getLong(0);
@@ -306,7 +303,7 @@ public final class SurveyAssets {
         if (row < 0) throw new IOException("Could not record section photo");
         long asset = new AssetStore(p.store).put(file,AssetStore.PHOTO,"jpg");
         new Link("plot","section_jpg_asset_id",plotId,0,file.getName(),AssetStore.PHOTO,true).set(tx,asset);
-        new Link("photos","asset_id",row,0,file.getName(),AssetStore.PHOTO,false).set(tx,asset);
+        new Link("photo","asset_id",row,0,file.getName(),AssetStore.PHOTO,false).set(tx,asset);
         return null;
       });
     }
@@ -315,9 +312,10 @@ public final class SurveyAssets {
   static String saveAudio(long sid, long id, long item, int refType, File file) {
     try (ProjectRegistry.Connection p = project(sid)) {
       long asset = p.store.write(tx -> {
+        if (!TopoDroidApp.mData.isSurveyMutable(sid,"saveAudio")) throw new StoreException("Survey is immutable");
         TopoDroidApp.mData.updateAudio(sid,id,item,null,refType);
         long value = new AssetStore(p.store).put(file,AssetStore.AUDIO,"wav");
-        new Link("audios","asset_id",id,0,file.getName(),AssetStore.AUDIO,false).set(tx,value);
+        new Link("audio","asset_id",id,0,file.getName(),AssetStore.AUDIO,false).set(tx,value);
         return value;
       });
       return new AssetStore(p.store).file(asset).getPath();

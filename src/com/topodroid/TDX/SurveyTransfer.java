@@ -117,7 +117,7 @@ final class SurveyTransfer {
         copyMeasurements(targetTx);
         if (split) { copyRows("stations",targetTx); copyRows("fixeds",targetTx); copyRows("plot",targetTx); }
         if (split) copyDrawings();
-        copyRows("photos",targetTx); copyRows("audios",targetTx); copyRows("sensors",targetTx);
+        copyRows("photo",targetTx); copyRows("audio",targetTx); copyRows("sensor",targetTx);
         for (Map.Entry<File,File> file : files.entrySet()) copyFile(file.getKey(),file.getValue());
         if (!retry) {
           JSONArray pending = new JSONArray();
@@ -138,8 +138,8 @@ final class SurveyTransfer {
         }
         return null;
       });
-      // Originals must be removed before their parent shot.
-      for (String table : new String[]{"shot_original","shot"}) {
+      // Remove all moved children before their parent shots.
+      for (String table : new String[]{"photo","audio","sensor","shot_original","shot"}) {
         for (long id : copied.remove(table)) DataHelper.rowDelete(sourceTx,table,id);
       }
       for (Map.Entry<String,List<Long>> t : copied.entrySet()) {
@@ -277,15 +277,15 @@ final class SurveyTransfer {
         plots.add(row.getAsLong("id"));
         return true;
       default:
-        int type = row.getAsInteger("reftype");
-        long ref = row.getAsLong("shotId");
-        long mediaId = row.getAsLong("id");
-        if (type == MediaInfo.TYPE_SHOT || type == MediaInfo.TYPE_UNDEFINED) {
-          if (!shots.ids.containsKey(ref)) return false;
-          row.put("shotId",shots.ids.get(ref));
-        } else if (type == MediaInfo.TYPE_PLOT || type == MediaInfo.TYPE_XSECTION) {
-          if (!plots.contains(ref)) return false;
-        } else if (!table.equals("photos") || !stationPhotos.contains(mediaId)) return false;
+        Long shot = row.getAsLong("shot_id"), plot = row.getAsLong("plot_id");
+        if (shot!=null) {
+          Long destination = shots.ids.get(shot);
+          if (destination==null) return false;
+          row.put("shot_id",destination);
+        } else if (plot!=null) {
+          if (!plots.contains(plot)) return false;
+        } else if (!table.equals("photo") || row.getAsInteger("reftype")!=MediaInfo.TYPE_STATION
+            || !stationPhotos.contains(row.getAsLong("id"))) return false;
         translateAsset(row,"asset_id");
         return true;
     }
@@ -354,12 +354,13 @@ final class SurveyTransfer {
     List<Long> rows = new ArrayList<>();
     copied.put(table,rows);
     boolean isPlot = table.equals("plot");
-    String query = isPlot ? "SELECT id AS source_row,* FROM plot_live ORDER BY ord,id" : "SELECT rowid AS source_row,* FROM "+table+" WHERE surveyId=?";
-    try (Cursor c=source.rawQuery(query,isPlot ? null : new String[]{Long.toString(oldSid)})) {
+    boolean scoped = table.equals("stations") || table.equals("fixeds");
+    String query = isPlot ? "SELECT id AS source_row,* FROM plot_live ORDER BY ord,id" : "SELECT rowid AS source_row,* FROM "+table+(scoped ? " WHERE surveyId=?" : "");
+    try (Cursor c=source.rawQuery(query,scoped ? new String[]{Long.toString(oldSid)} : null)) {
       while (c.moveToNext()) {
         ContentValues row=values(c);
         if (!select(table,row)) continue;
-        if (!isPlot) row.put("surveyId",sid);
+        if (scoped) row.put("surveyId",sid);
         String key=table.equals("stations") ? "name" : "id";
         String where=key+"=?";
         String[] args={row.getAsString(key)};
@@ -369,7 +370,7 @@ final class SurveyTransfer {
               throw new IOException("Conflicting "+table+" record "+args[0]+" in destination survey");
           } else {
             if (retry) throw new IOException("Destination record changed during transfer");
-            long inserted=isPlot ? DataHelper.rowInsert(targetTx,table,row) : target.insertOrThrow(table,null,row);
+            long inserted=!scoped ? DataHelper.rowInsert(targetTx,table,row) : target.insertOrThrow(table,null,row);
             try (Cursor check=target.rawQuery("SELECT * FROM "+table+" WHERE rowid=?",new String[]{Long.toString(inserted)})) {
               if (!check.moveToFirst() || !row.equals(values(check))) throw new IOException("Could not verify transferred "+table+" record");
             }

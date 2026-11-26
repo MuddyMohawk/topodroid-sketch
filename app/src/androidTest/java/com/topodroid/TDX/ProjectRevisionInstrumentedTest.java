@@ -28,6 +28,17 @@ public class ProjectRevisionInstrumentedTest {
     assertTrue("Expected revision above " + before, store.revision() > before);
   }
 
+  @Test public void unavailableProjectReportsMediaWriteFailureToCallerAndHandler() {
+    java.util.concurrent.atomic.AtomicBoolean reported = new java.util.concurrent.atomic.AtomicBoolean();
+    Runnable listener = () -> reported.set(true);
+    com.topodroid.store.StoreFailureHandler.observe(listener);
+    try {
+      reported.set(false);
+      assertThrows(com.topodroid.store.StoreException.class,() -> TopoDroidApp.mData.updatePhotoCommentAndCode(-1,1,"edit",""));
+      assertTrue(reported.get());
+    } finally { com.topodroid.store.StoreFailureHandler.stopObserving(listener); }
+  }
+
   @Test public void legacyDataHelperWritesRaiseRevision() throws Exception {
     ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
     long sid = fixtures.importAsset("Kitchen");
@@ -42,7 +53,7 @@ public class ProjectRevisionInstrumentedTest {
       raisesRevision(store, () -> data.insertStation(sid,"B","Revised station",1,"B","mark"));
       long plot = scalar(store,"SELECT id FROM plot_live LIMIT 1");
       raisesRevision(store, () -> data.updatePlot(plot,sid,1,2,0.75));
-      long photo = scalar(store,"SELECT id FROM photos LIMIT 1");
+      long photo = scalar(store,"SELECT id FROM photo LIMIT 1");
       raisesRevision(store, () -> data.deletePhotoRecord(sid,photo));
       assertEquals(initialSequence,scalar(store,"SELECT value FROM meta WHERE key='local_seq'"));
     }

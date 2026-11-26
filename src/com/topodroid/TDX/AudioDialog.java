@@ -91,7 +91,7 @@ class AudioDialog extends MyDialog
     mAudioId  = audio_id;
     mReftype  = reftype;
     // mAudio = mApp.mData.getAudio( TDInstance.sid, mAudioId );
-    mFilepath = SurveyAssets.mediaPath(TDInstance.sid,"audios","asset_id",mAudioId);
+    mFilepath = SurveyAssets.mediaPath(TDInstance.sid,"audio","asset_id",mAudioId);
     hasFile   = mFilepath != null;
     hadAudioRecord = (reftype == MediaInfo.TYPE_SHOT
         ? TopoDroidApp.mData.getAudioAtShot(TDInstance.sid,bid)

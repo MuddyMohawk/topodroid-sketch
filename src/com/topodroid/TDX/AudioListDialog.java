@@ -165,7 +165,7 @@ class AudioListDialog extends MyDialog
   {
     AudioInfo audio = mAudios.get( pos );
     if ( audio != null ) { 
-      String filepath = SurveyAssets.mediaPath(audio.sid,"audios","asset_id",audio.id);
+      String filepath = SurveyAssets.mediaPath(audio.sid,"audio","asset_id",audio.id);
       if (filepath != null) {
         startPlay( filepath );
       } else {

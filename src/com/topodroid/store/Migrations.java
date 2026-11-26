@@ -6,7 +6,7 @@ import io.requery.android.database.sqlite.SQLiteDatabase;
 
 /** Each numbered change runs in its own transaction. */
 public final class Migrations {
-  public static final int VERSION = 8;
+  public static final int VERSION = 9;
 
   private Migrations() { }
 
@@ -32,7 +32,8 @@ public final class Migrations {
           else {
             if (version == 5) SurveySchema.rebuild(db,newDatabase);
             else if (version == 6) ShotSchema.rebuild(db);
-            else PlotSchema.rebuild(db);
+            else if (version == 7) PlotSchema.rebuild(db);
+            else MediaSchema.rebuild(db);
             try (android.database.Cursor rows = db.rawQuery("PRAGMA foreign_key_check",null)) {
               if (rows.moveToFirst()) throw new StoreException("Foreign key violation in " + rows.getString(0));
             }

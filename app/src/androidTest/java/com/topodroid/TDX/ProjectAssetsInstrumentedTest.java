@@ -121,7 +121,7 @@ public class ProjectAssetsInstrumentedTest {
     try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
       long plot = sectionId(p.database,"xx0");
       assertSection(p.store,plot,jpg,png);
-      for (String table : new String[]{"photos","audios"}) {
+      for (String table : new String[]{"photo","audio"}) {
         try (Cursor c = p.database.rawQuery("SELECT asset_id FROM "+table,null)) {
           assertTrue(c.getCount() > 0);
           while (c.moveToNext()) assertTrue(new AssetStore(p.store).verify(c.getLong(0)));
@@ -221,7 +221,7 @@ public class ProjectAssetsInstrumentedTest {
     long sid = fixtures.importFileProject("Kitchen");
     DataHelper data = TopoDroidApp.mData;
     try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
-      p.database.execSQL("CREATE TRIGGER reject_audio BEFORE UPDATE OF asset_id ON audios BEGIN SELECT RAISE(ABORT,'storage unavailable'); END");
+      p.database.execSQL("CREATE TRIGGER reject_audio BEFORE UPDATE OF asset_id ON audio BEGIN SELECT RAISE(ABORT,'storage unavailable'); END");
       try { data.prepareSketches(sid,"Kitchen",null); fail("Expected conversion to stop"); }
       catch (StoreException expected) { assertTrue(expected.getMessage().contains("storage unavailable")); }
       assertFalse(SurveyAssets.ready(p.database));
@@ -256,18 +256,112 @@ public class ProjectAssetsInstrumentedTest {
     }
   }
 
+  @Test public void archiveKeepsDrawingAndSectionRolesOnOnePlotAndBytesForDetachedMedia() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    long sid = fixtures.importAsset("Kitchen");
+    DataHelper data = TopoDroidApp.mData;
+    File audio = new File(QaFixtureRule.root(),"record.wav");
+    ProjectDumpFixtures.write(audio,BYTES);
+    SurveyAssets.saveAudio(sid,12,1,MediaInfo.TYPE_XSECTION,audio);
+    SurveyAssets.saveAudio(sid,13,1,MediaInfo.TYPE_SHOT,audio);
+    try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
+      p.database.execSQL("UPDATE audio SET shot_id=NULL WHERE id=13");
+      p.database.execSQL("UPDATE photo SET status=1,plot_id=NULL WHERE id=2");
+      // Plot zero is legal. Accidentally encoding a missing plot as zero would reconnect the PNG.
+      p.database.execSQL("INSERT INTO plot(id,name,type,status,ord) VALUES(0,'zero',1,0,'A')");
+    }
+    File zipFile = new File(QaFixtureRule.root(),"roles.zip");
+    assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(zipFile)));
+    try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(zipFile)) {
+      assertNotNull(zip.getEntry("11p.wav"));
+      assertArrayEquals(BYTES,bytes(zip.getInputStream(zip.getEntry("12x.wav"))));
+      assertArrayEquals(BYTES,bytes(zip.getInputStream(zip.getEntry("13s.wav"))));
+      assertNotNull(zip.getEntry("2.png"));
+    }
+    fixtures.switchFolder("roles-import");
+    fixtures.open();
+    assertTrue(new Archiver().unArchive(fixtures.app,zipFile.getPath(),false)>=0);
+    long imported = fixtures.activate("Kitchen");
+    try (com.topodroid.store.ProjectRegistry.Connection p = TopoDroidApp.mData.db(imported)) {
+      try (Cursor row = p.database.rawQuery("SELECT id,reftype,plot_id,shot_id,asset_id FROM audio ORDER BY id",null)) {
+        for (int[] expected : new int[][]{{11,2},{12,3},{13,1}}) {
+          assertTrue(row.moveToNext());
+          assertEquals(expected[0],row.getInt(0));
+          assertEquals(expected[1],row.getInt(1));
+          if (expected[0]==13) assertTrue(row.isNull(2)); else assertEquals(1,row.getInt(2));
+          assertTrue(row.isNull(3));
+          assertTrue(new AssetStore(p.store).verify(row.getLong(4)));
+        }
+        assertFalse(row.moveToNext());
+      }
+      try (Cursor row = p.database.rawQuery("SELECT reftype,plot_id,status,asset_id FROM photo WHERE id=2",null)) {
+        assertTrue(row.moveToFirst());
+        assertEquals(2,row.getInt(0));
+        assertTrue(row.isNull(1));
+        assertEquals(1,row.getInt(2));
+        assertTrue(new AssetStore(p.store).verify(row.getLong(3)));
+      }
+      try (Cursor rows = p.database.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(rows.moveToFirst()); }
+    }
+    assertEquals(java.util.Collections.singletonList("Kitchen: Kept media records with missing shot or plot owners (2)"
+        +" or an unspecified owner type (0)."),TopoDroidApp.mData.takeConversionProblems());
+    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+  }
+
+  @Test public void captureIdsSurviveCancellationDeletionAndReopen() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    long sid = fixtures.importAsset("Kitchen");
+    DataHelper data = TopoDroidApp.mData;
+    long first = data.nextPhotoId(sid), second = data.nextPhotoId(sid);
+    assertTrue(second>first);
+    assertEquals(second,data.insertPhotoRecord(sid,second,1,"two","","",0,"",MediaInfo.TYPE_SHOT,0));
+    data.deletePhotoRecord(sid,second);
+    assertEquals(first,data.insertPhotoRecord(sid,first,1,"one","","",0,"",MediaInfo.TYPE_PLOT,0));
+    long reservedAudio = data.nextAudioId(sid);
+    data.deleteAudioRecord(sid,reservedAudio);
+    long sensor = data.nextSensorId(sid);
+    data.closeDatabase();
+    fixtures.open();
+    data = TopoDroidApp.mData;
+    assertTrue(data.nextAudioId(sid)>reservedAudio);
+    assertTrue(data.nextSensorId(sid)>sensor);
+    assertTrue(data.insertPhotoRecord(sid,-1,1,"three","","",0,"",MediaInfo.TYPE_SHOT,0)>second);
+  }
+
+  @Test public void failedStationPhotoDeletionRollsBackBothRecords() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    long sid = fixtures.importAsset("Kitchen");
+    DataHelper data = TopoDroidApp.mData;
+    try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
+      p.database.execSQL("CREATE TRIGGER protect_photo BEFORE DELETE ON photo BEGIN SELECT RAISE(ABORT,'last statement failed'); END");
+      for (boolean station : new boolean[]{true,false}) {
+        try {
+          if (station) data.deleteStation(sid,"B"); else data.deletePhotoRecord(sid,3);
+          fail("Deletion reported success");
+        } catch (StoreException expected) { assertTrue(expected.getMessage().contains("last statement failed")); }
+        try (Cursor row = p.database.rawQuery("SELECT f.id FROM stations s JOIN photo f ON f.id=s.photoId WHERE s.name='B'",null)) {
+          assertTrue(row.moveToFirst());
+          assertEquals(3,row.getLong(0));
+        }
+      }
+      p.database.execSQL("DROP TRIGGER protect_photo");
+      assertEquals(3,data.deleteStation(sid,"B"));
+      assertNull(data.selectPhotoById(sid,3,MediaInfo.TYPE_STATION));
+    }
+  }
+
   @Test public void replacingAndDeletingAudioKeepsBothImmutableRecordings() throws Exception {
     ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
     long sid = fixtures.importAsset("Kitchen");
-    File old = new File(SurveyAssets.mediaPath(sid,"audios","asset_id",11));
+    File old = new File(SurveyAssets.mediaPath(sid,"audio","asset_id",11));
     byte[] original = bytes(new java.io.FileInputStream(old));
     File capture = new File(QaFixtureRule.root(),"recording.wav");
     ProjectDumpFixtures.write(capture,BYTES);
     File replacement = new File(SurveyAssets.saveAudio(sid,11,TopoDroidApp.mData.getPlotId(sid,"mainp"),MediaInfo.TYPE_PLOT,capture));
     assertNotEquals(old,replacement);
-    assertEquals(replacement.getPath(),SurveyAssets.mediaPath(sid,"audios","asset_id",11));
+    assertEquals(replacement.getPath(),SurveyAssets.mediaPath(sid,"audio","asset_id",11));
     TopoDroidApp.mData.deleteAudioRecord(sid,11);
-    assertNull(SurveyAssets.mediaPath(sid,"audios","asset_id",11));
+    assertNull(SurveyAssets.mediaPath(sid,"audio","asset_id",11));
     assertArrayEquals(original,bytes(new java.io.FileInputStream(old)));
     assertArrayEquals(BYTES,bytes(new java.io.FileInputStream(replacement)));
   }
@@ -278,7 +372,7 @@ public class ProjectAssetsInstrumentedTest {
     File photos = new File(TDPath.getSurveyDir("Kitchen"), "photo");
     String name;
     try (com.topodroid.store.ProjectRegistry.Connection p = TopoDroidApp.mData.db(sid);
-         Cursor c = p.database.rawQuery("SELECT id FROM photos WHERE format=0 ORDER BY id LIMIT 1",null)) {
+         Cursor c = p.database.rawQuery("SELECT id FROM photo WHERE format=0 ORDER BY id LIMIT 1",null)) {
       assertTrue(c.moveToFirst());
       name = c.getLong(0)+".jpg";
       File missing = new File(photos,name);

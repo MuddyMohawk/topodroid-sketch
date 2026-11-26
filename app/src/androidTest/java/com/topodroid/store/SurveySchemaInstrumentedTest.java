@@ -119,6 +119,67 @@ public class SurveySchemaInstrumentedTest {
     }
   }
 
+  @Test public void mediaMigrationKeepsRolesStationBacklinksAndUnownedRecords() throws Exception {
+    File root = new File(QaFixtureRule.root(),"media-report");
+    File file = previous(root,8);
+    String revision;
+    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      db.execSQL("INSERT INTO photos(surveyId,id,shotId,reftype) VALUES(2,4,1,3),(2,5,999,2),(2,6,1,0)");
+      db.execSQL("UPDATE photos SET camera=NULL,code=NULL WHERE id=4");
+      db.execSQL("UPDATE audios SET shotId=999,reftype=1 WHERE id=11");
+      revision = value(db,"SELECT value FROM meta WHERE key='revision'");
+    }
+    try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
+      SQLiteDatabase db = registry.db(registry.id("Kitchen"));
+      assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
+      assertEquals("6",value(db,"SELECT count(*) FROM photo"));
+      assertEquals("1",value(db,"SELECT shot_id=1 AND plot_id IS NULL FROM photo WHERE id=1 AND reftype=1"));
+      assertEquals("1",value(db,"SELECT plot_id=1 AND shot_id IS NULL FROM photo WHERE id=2 AND reftype=2"));
+      assertEquals("1",value(db,"SELECT plot_id=1 AND camera=0 AND code='NIL' FROM photo WHERE id=4 AND reftype=3"));
+      assertEquals("0",value(db,"SELECT station_id FROM photo JOIN stations ON stations.photoId=photo.id WHERE name='B'"));
+      assertEquals("2",value(db,"SELECT count(*) FROM photo WHERE id IN (5,6) AND coalesce(shot_id,plot_id,station_id) IS NULL"));
+      assertEquals("1",value(db,"SELECT shot_id IS NULL AND reftype=1 FROM audio WHERE id=11"));
+      assertEquals("12.3",value(db,"SELECT value FROM sensor WHERE shot_id=1"));
+      String report = value(db,"SELECT value FROM meta WHERE key='migration_report:9'");
+      for (String term : new String[]{"photos.camera defaulted: 1","photos.code defaulted: 1",
+          "photo missing owners detached: 1","photo undefined owners detached: 1","audio missing owners detached: 1"})
+        assertTrue(report,report.contains(term));
+      assertEquals(1,registry.takeMigrationNotices().size());
+      assertTrue(registry.takeMigrationNotices().isEmpty());
+      for (String table : new String[]{"photo","audio","sensor"}) {
+        violates(db,"INSERT INTO "+table+"(id) SELECT id FROM "+table+" LIMIT 1");
+        violates(db,"INSERT INTO "+table+"(reftype,shot_id) VALUES(1,999)");
+        violates(db,"INSERT INTO "+table+"(reftype,plot_id) VALUES(2,999)");
+        violates(db,"INSERT INTO "+table+"(reftype,plot_id,shot_id) VALUES(2,1,1)");
+        violates(db,"INSERT INTO "+table+"(reftype,shot_id) VALUES(3,1)");
+      }
+      violates(db,"UPDATE photo SET asset_id=999 WHERE id=1");
+      violates(db,"UPDATE audio SET asset_id=999 WHERE id=11");
+      try (Cursor fk = db.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
+    }
+  }
+
+  @Test public void malformedMediaRollsBackAllThreeTables() throws Exception {
+    String[] invalid = {"INSERT INTO audios SELECT * FROM audios","UPDATE sensors SET shotId='one'",
+        "UPDATE photos SET reftype=9","UPDATE sensors SET surveyId=31","UPDATE photos SET format='jpeg'"};
+    for (int i=0;i<invalid.length;i++) {
+      File file = previous(new File(QaFixtureRule.root(),"invalid-media-"+i),8);
+      String revision;
+      try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+        db.execSQL(invalid[i]);
+        revision = value(db,"SELECT value FROM meta WHERE key='revision'");
+      }
+      try (ProjectStore ignored = ProjectStore.open(file)) { fail(invalid[i]); }
+      catch (StoreException expected) { assertFalse(expected.getMessage().isEmpty()); }
+      try (SQLiteDatabase db = ProjectStore.openReader(file)) {
+        assertEquals(8,db.getVersion());
+        assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
+        assertEquals("3",value(db,"SELECT count(*) FROM photos"));
+        assertEquals("0",value(db,"SELECT count(*) FROM sqlite_master WHERE name IN ('photo','audio','sensor')"));
+      }
+    }
+  }
+
   @Test public void plotMigrationReportsDefaultsAndEnforcesOwners() throws Exception {
     File root = new File(QaFixtureRule.root(),"plot-report");
     File file = previous(root,7);
@@ -241,8 +302,8 @@ public class SurveySchemaInstrumentedTest {
       assertEquals(43,SurveySchema.routingId(db));
       assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
       assertEquals("Line one\ncafé",value(db,"SELECT note FROM survey WHERE id=1"));
-      assertEquals(""+ids[0],value(db,"SELECT asset_id FROM photos WHERE id=2 AND shotId=19 AND reftype=1"));
-      assertEquals(""+ids[1],value(db,"SELECT asset_id FROM audios WHERE id=3 AND shotId=19 AND reftype=1"));
+      assertEquals(""+ids[0],value(db,"SELECT asset_id FROM photo WHERE id=2 AND shot_id=19 AND reftype=1"));
+      assertEquals(""+ids[1],value(db,"SELECT asset_id FROM audio WHERE id=3 AND shot_id=19 AND reftype=1"));
       assertEquals(""+ids[2],value(db,"SELECT section_jpg_asset_id FROM plot_live WHERE id=7"));
       assertEquals(""+ids[3],value(db,"SELECT section_png_asset_id FROM plot_live WHERE id=7"));
       assertEquals(""+ids[4],value(db,"SELECT link_asset_id FROM sketch_item WHERE plot_id=7 AND symbol='reference'"));

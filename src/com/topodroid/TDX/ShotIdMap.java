@@ -14,6 +14,8 @@ final class ShotIdMap {
   final Map<Long,Long> ids = new HashMap<>();
   private final Map<Long,Long> missing = new HashMap<>();
 
+  private long absentPlot = Long.MAX_VALUE;
+
   static ShotIdMap forArchive(SQLiteDatabase db) throws IOException {
     ShotIdMap result = new ShotIdMap();
     try (Cursor rows = db.rawQuery("SELECT id FROM shot ORDER BY " + ShotOrder.ASC, null)) {
@@ -22,6 +24,10 @@ final class ShotIdMap {
         long id = rows.getLong(0);
         if (result.ids.put(id, ++position) != null) throw new IOException("Duplicate shot ID " + id);
       }
+    }
+    // Pick an unused plot ID even when a historical project used zero or Long.MAX_VALUE.
+    try (Cursor plots = db.rawQuery("SELECT id FROM plot_live ORDER BY id DESC",null)) {
+      while (plots.moveToNext() && plots.getLong(0)==result.absentPlot) --result.absentPlot;
     }
     return result;
   }
@@ -40,7 +46,14 @@ final class ShotIdMap {
     return absent;
   }
 
-  long mediaOwner(long id, int type) {
+  long mediaOwner(Cursor row,int ownerColumn,int roleColumn) {
+    int type = row.getInt(roleColumn);
+    if (row.isNull(ownerColumn)) {
+      if (type == MediaInfo.TYPE_SHOT) return Long.MAX_VALUE;
+      if (type == MediaInfo.TYPE_PLOT || type == MediaInfo.TYPE_XSECTION) return absentPlot;
+      return 0;
+    }
+    long id = row.getLong(ownerColumn);
     return type == MediaInfo.TYPE_SHOT ? reference(id) : id;
   }
 

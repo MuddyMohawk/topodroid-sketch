@@ -270,7 +270,7 @@ public class ShotOrderInstrumentedTest {
          Cursor rows = p.database.rawQuery("SELECT id FROM shot ORDER BY ord,id",null)) {
       while (rows.moveToNext()) existing.add(rows.getLong(0));
     }
-    File recording = new File(SurveyAssets.mediaPath(sid,"audios","asset_id",11));
+    File recording = new File(SurveyAssets.mediaPath(sid,"audio","asset_id",11));
     File capture = new File(QaFixtureRule.root(),"shot.wav");
     try (InputStream in = new FileInputStream(recording); OutputStream out = new FileOutputStream(capture)) {
       ProjectDumpFixtures.copy(in,out);
@@ -281,8 +281,8 @@ public class ShotOrderInstrumentedTest {
     try (ProjectRegistry.Connection p = data().db(sid)) {
       for (long id : existing) assertNotNull(data().selectShot(id,sid));
       assertTrue(scalar(p.database,"SELECT count(*) FROM shot_original WHERE shot_id="+head.mId)>0);
-      for (String table : Arrays.asList("photos","audios","sensors")) {
-        assertTrue(table, scalar(p.database,"SELECT count(*) FROM "+table+" WHERE shotId="+head.mId
+      for (String table : Arrays.asList("photo","audio","sensor")) {
+        assertTrue(table, scalar(p.database,"SELECT count(*) FROM "+table+" WHERE shot_id="+head.mId
             +" AND reftype=1")>0);
       }
     }

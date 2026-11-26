@@ -61,7 +61,7 @@ class DrawingPhotoEditDialog extends MyDialog
     // mParent = parent;
     // mApp    = app;
     mPhoto    = photo;
-    mFilename = SurveyAssets.mediaPath(TDInstance.sid,"photos","asset_id",mPhoto.mId);
+    mFilename = SurveyAssets.mediaPath(TDInstance.sid,"photo","asset_id",mPhoto.mId);
     mGeoCode     = mPhoto.getCode();
     // TDLog.v( "DrawingPhotoEditDialog code <" + mGeoCode + ">" );
     

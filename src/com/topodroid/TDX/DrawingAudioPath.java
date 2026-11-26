@@ -103,7 +103,7 @@ public class DrawingAudioPath extends DrawingPointPath
   @Override
   void toTCsurvey( PrintWriter pw, String survey, String cave, String branch, String bind /* , DrawingUtil mDrawingUtil */ )
   { 
-    String path = SurveyAssets.mediaPath(TopoDroidApp.mData.getSurveyId(survey),"audios","asset_id",mId);
+    String path = SurveyAssets.mediaPath(TopoDroidApp.mData.getSurveyId(survey),"audio","asset_id",mId);
     if (path != null) {
       byte[] buf = TDExporter.readFileBytes(path);
       if ( buf != null ) {

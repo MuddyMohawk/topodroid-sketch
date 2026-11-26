@@ -114,6 +114,25 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
   }
 
+  @Test public void versionEightProjectKeepsAttachmentsAndCanonicalSurvey() throws Exception {
+    fixtures.importFileProject("Kitchen");
+    File file = new File(TDPath.getSurveyDir("Kitchen"),ProjectStore.FILE_NAME);
+    TopoDroidApp.mData.closeDatabase();
+    assertTrue(QaFixtureRule.owns(file));
+    assertTrue(SQLiteDatabase.deleteDatabase(file));
+    try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v8.sqlite");
+         OutputStream out = new FileOutputStream(file)) { ProjectDumpFixtures.copy(in,out); }
+    try (SQLiteDatabase old = ProjectStore.openReader(file)) { assertEquals(8,old.getVersion()); }
+    fixtures.open();
+    long sid = fixtures.activate("Kitchen");
+    assertEquals(golden("Kitchen"),dumpTwice(sid));
+    try (com.topodroid.store.ProjectRegistry.Connection p = TopoDroidApp.mData.db(sid)) {
+      assertEquals("3/1/1",textValue(p.database,"SELECT (SELECT count(*) FROM photo)||'/'||"
+          +"(SELECT count(*) FROM audio)||'/'||(SELECT count(*) FROM sensor)"));
+      try (Cursor fk = p.database.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
+    }
+  }
+
   @Test public void versionSevenProjectKeepsPlotIdsDrawingOwnersAndCustomOrder() throws Exception {
     fixtures.importFileProject("Kitchen");
     File file = new File(TDPath.getSurveyDir("Kitchen"),"project.sqlite");
@@ -760,7 +779,7 @@ public class ProjectDumpInstrumentedTest {
   private static void rekeyKitchen(com.topodroid.store.Tx tx,long sid) throws IOException {
     SQLiteDatabase db = tx.db();
     db.execSQL("PRAGMA defer_foreign_keys=ON");
-    List<String> tables = Arrays.asList("shot","plot","photos","audios","sensors","fixeds");
+    List<String> tables = Arrays.asList("shot","plot","photo","audio","sensor","fixeds");
     Map<String,List<Long>> before = new HashMap<>();
     for (String table : tables) before.put(table,ids(db,table,sid));
     Map<String,Integer> offsets = new HashMap<>();
@@ -773,8 +792,8 @@ public class ProjectDumpInstrumentedTest {
         com.topodroid.store.TdrCodec.Item item = new com.topodroid.store.TdrCodec.Item(c.getInt(2),c.getInt(3),bytes);
         if (item.mediaIdOffset >= 0) {
           assertEquals(0,item.mediaId());
-          if (item.kind == 'Y') values.put("link_photo_id",c.getLong(5)+offsets.get("photos"));
-          else values.put("link_audio_id",c.getLong(6)+offsets.get("audios"));
+          if (item.kind == 'Y') values.put("link_photo_id",c.getLong(5)+offsets.get("photo"));
+          else values.put("link_audio_id",c.getLong(6)+offsets.get("audio"));
         }
         values.put("plot_id",c.getLong(1)+offsets.get("plot"));
         tx.update("sketch_item",c.getLong(0),values);
@@ -789,11 +808,11 @@ public class ProjectDumpInstrumentedTest {
       assertEquals(table,expected,ids(db,table,sid));
     }
     db.execSQL("UPDATE shot_original SET shot_id=shot_id+?", new Object[]{offsets.get("shot")});
-    for (String table : Arrays.asList("photos","audios","sensors")) {
-      db.execSQL("UPDATE "+table+" SET shotId=shotId+? WHERE surveyId=? AND reftype=1",new Object[]{offsets.get("shot"),sid});
-      db.execSQL("UPDATE "+table+" SET shotId=shotId+? WHERE surveyId=? AND reftype IN (2,3)",new Object[]{offsets.get("plot"),sid});
+    for (String table : Arrays.asList("photo","audio","sensor")) {
+      db.execSQL("UPDATE "+table+" SET shot_id=shot_id+? WHERE shot_id IS NOT NULL",new Object[]{offsets.get("shot")});
+      db.execSQL("UPDATE "+table+" SET plot_id=plot_id+? WHERE plot_id IS NOT NULL",new Object[]{offsets.get("plot")});
     }
-    db.execSQL("UPDATE stations SET photoId=photoId+? WHERE surveyId=? AND photoId>0",new Object[]{offsets.get("photos"),sid});
+    db.execSQL("UPDATE stations SET photoId=photoId+? WHERE surveyId=? AND photoId>0",new Object[]{offsets.get("photo"),sid});
     for (PlotInfo plot : plots) {
       if (com.topodroid.types.PlotType.isMultilegSection(plot.type,plot.view)) {
         db.execSQL("UPDATE plot SET start=? WHERE id=?",
@@ -815,8 +834,8 @@ public class ProjectDumpInstrumentedTest {
     long sid = fixtures.importAsset("Kitchen");
     String baseline = ProjectDump.dump(sid);
     try (SQLiteDatabase db = ProjectDumpFixtures.writable()) {
-      long photo = ids(db,"photos",sid).get(0);
-      for (String file : new String[]{SurveyAssets.mediaPath(sid,"photos","asset_id",photo),ReferencePointHelper.getSurveyAssetPath("reference-grid.png")}) {
+      long photo = ids(db,"photo",sid).get(0);
+      for (String file : new String[]{SurveyAssets.mediaPath(sid,"photo","asset_id",photo),ReferencePointHelper.getSurveyAssetPath("reference-grid.png")}) {
         try (RandomAccessFile rw = new RandomAccessFile(file,"rw")) {
           int value = rw.readUnsignedByte();
           rw.seek(0); rw.write(value ^ 1);
@@ -832,12 +851,12 @@ public class ProjectDumpInstrumentedTest {
       String orderUpdate = "UPDATE shot SET ord=CASE WHEN id="+a+" THEN '%s' ELSE '%s' END WHERE id IN ("+a+","+b+")";
       String[] changes = {
         "UPDATE shot SET distance=distance+0.0000000001 WHERE id="+a,
-        "UPDATE photos SET shotId="+b+" WHERE id="+photo,
+        "UPDATE photo SET shot_id="+b+" WHERE id="+photo,
         String.format(Locale.US,orderUpdate,secondKey,firstKey)
       };
       String[] reversals = {
         "UPDATE shot SET distance=6.25 WHERE id="+a,
-        "UPDATE photos SET shotId="+a+" WHERE id="+photo,
+        "UPDATE photo SET shot_id="+a+" WHERE id="+photo,
         String.format(Locale.US,orderUpdate,firstKey,secondKey)
       };
       for (int i=0; i<changes.length; i++) {
