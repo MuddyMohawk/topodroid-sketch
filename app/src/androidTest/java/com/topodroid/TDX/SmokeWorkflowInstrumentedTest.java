@@ -64,7 +64,7 @@ public class SmokeWorkflowInstrumentedTest {
     String relative = qa.toURI().relativize(database.toURI()).getPath();
     assertTrue(relative.matches("[a-z0-9]+/SmokeWorkflowInstrumentedTest-fieldSession_[A-Za-z0-9]+-[0-9]+/qa_field_session/project\\.sqlite"));
     try (com.topodroid.store.ProjectStore store = com.topodroid.store.ProjectStore.open(database);
-         android.database.Cursor plot = store.db().rawQuery("SELECT id FROM plots WHERE name='1p'",null)) {
+         android.database.Cursor plot = store.db().rawQuery("SELECT id FROM plot_live WHERE name='1p'",null)) {
       assertTrue(plot.moveToFirst());
       DrawingCommandManager manager = new DrawingCommandManager(DrawingSurface.DRAWING_PLAN,"qa_field_session-1p");
       manager.openSketch(store,plot.getLong(0),"qa_field_session");

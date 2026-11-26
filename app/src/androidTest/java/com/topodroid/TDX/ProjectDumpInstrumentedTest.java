@@ -114,9 +114,38 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
   }
 
+  @Test public void versionSevenProjectKeepsPlotIdsDrawingOwnersAndCustomOrder() throws Exception {
+    fixtures.importFileProject("Kitchen");
+    File file = new File(TDPath.getSurveyDir("Kitchen"),"project.sqlite");
+    TopoDroidApp.mData.closeDatabase();
+    assertTrue(QaFixtureRule.owns(file));
+    try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v7.sqlite");
+         OutputStream out = new FileOutputStream(file)) { ProjectDumpFixtures.copy(in,out); }
+    String items = "SELECT id,hex(uuid),writer,lamport,hex(vv),local_seq,deleted,plot_id,scrap,ord,codec,hex(data),"
+        +"link_photo_id,link_audio_id,link_asset_id FROM sketch_item ORDER BY id";
+    List<String> before = new ArrayList<>();
+    try (SQLiteDatabase old = ProjectStore.openReader(file); Cursor c = old.rawQuery(items,null)) {
+      assertEquals(7,old.getVersion());
+      while (c.moveToNext()) before.add(android.database.DatabaseUtils.dumpCurrentRowToString(c));
+    }
+    assertFalse(before.isEmpty());
+    try (ProjectStore upgraded = ProjectStore.open(file); Cursor c = upgraded.db().rawQuery(items,null)) {
+      List<String> after = new ArrayList<>();
+      while (c.moveToNext()) after.add(android.database.DatabaseUtils.dumpCurrentRowToString(c));
+      assertEquals(before,after);
+      assertEquals("3,1,2,4,5,6",textValue(upgraded.db(),
+          "SELECT group_concat(id) FROM (SELECT id FROM plot_live ORDER BY ord,id)"));
+      assertEquals("0",textValue(upgraded.db(),"SELECT count(*) FROM configs WHERE key LIKE 'sketch_order:%'"));
+      try (Cursor fk = upgraded.db().rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
+    }
+    fixtures.open();
+    long sid = fixtures.activate("Kitchen");
+    assertEquals(golden("Kitchen"),dumpTwice(sid));
+  }
+
   @Test public void versionSixProjectKeepsShotIdsOrderAndOriginalMeasurements() throws Exception {
     fixtures.importFileProject("Kitchen");
-    File database = new File(TDPath.getSurveyDir("Kitchen"),ProjectStore.FILE_NAME);
+    File database = new File(TDPath.getSurveyDir("Kitchen"),"project.sqlite");
     TopoDroidApp.mData.closeDatabase();
     assertTrue(QaFixtureRule.owns(database));
     assertTrue(SQLiteDatabase.deleteDatabase(database));
@@ -194,7 +223,7 @@ public class ProjectDumpInstrumentedTest {
 
   @Test public void versionFourKeepsShotIdsAndOrdersEveryStatusAtStoredPrecision() throws Exception {
     fixtures.importFileProject("Kitchen");
-    File file = new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME);
+    File file = new File(TDPath.getSurveyDir("Kitchen"), "project.sqlite");
     TopoDroidApp.mData.closeDatabase();
     assertTrue(QaFixtureRule.owns(file));
     assertTrue(SQLiteDatabase.deleteDatabase(file));
@@ -225,7 +254,7 @@ public class ProjectDumpInstrumentedTest {
 
   @Test public void versionFiveProjectRetainsHeaderAndScopedSettingsAfterCatalogRebuild() throws Exception {
     fixtures.importFileProject("Kitchen");
-    File database = new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME);
+    File database = new File(TDPath.getSurveyDir("Kitchen"), "project.sqlite");
     TopoDroidApp.mData.closeDatabase();
     assertTrue(QaFixtureRule.owns(database));
     assertTrue(SQLiteDatabase.deleteDatabase(database));
@@ -249,7 +278,10 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(sid > 0);
     assertEquals(sid,data.getSurveyInfo("Kitchen").id);
     assertEquals(sectionChoices,data.getValue(SectionReferenceRepository.key(sid,5)));
-    assertEquals(sketchOrder,data.getValue("sketch_order:"+sid));
+    List<Long> orderedIds = new ArrayList<>();
+    for (SketchSummary sketch : new SketchManagementService(data,sid).list()) orderedIds.add(sketch.id());
+    assertEquals(sketchOrder,SketchSummary.encodeOrder(orderedIds));
+    assertNull(data.getValue("sketch_order:"+sid));
     assertFalse(data.selectAllPlotNames("Kitchen").isEmpty());
     assertEquals(golden("Kitchen"),dumpTwice(sid));
     try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid);
@@ -270,7 +302,7 @@ public class ProjectDumpInstrumentedTest {
 
   @Test public void versionTwoProjectMigratesWithoutImportingDrawings() throws Exception {
     fixtures.importFileProject("Kitchen");
-    File project = new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME);
+    File project = new File(TDPath.getSurveyDir("Kitchen"), "project.sqlite");
     TopoDroidApp.mData.closeDatabase();
     assertTrue(QaFixtureRule.owns(project));
     try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v2.sqlite");
@@ -292,7 +324,7 @@ public class ProjectDumpInstrumentedTest {
 
   private void compareImportedSketches(long sid, String survey, String goldenName) throws Exception {
     assertEquals(golden(goldenName), ProjectDump.dump(sid));
-    File project = new File(TDPath.getSurveyDir(survey), ProjectStore.FILE_NAME);
+    File project = new File(TDPath.getSurveyDir(survey), "project.sqlite");
     assertTrue(QaFixtureRule.owns(project));
     try (ProjectStore store = ProjectStore.open(project)) {
       for (PlotInfo plot : TopoDroidApp.mData.selectAllPlots(sid)) {
@@ -336,7 +368,7 @@ public class ProjectDumpInstrumentedTest {
     drawing.items.clear();
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     com.topodroid.store.TdrCodec.write(bytes, drawing, 604027, null);
-    try (ProjectStore store = ProjectStore.open(new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME))) {
+    try (ProjectStore store = ProjectStore.open(new File(TDPath.getSurveyDir("Kitchen"), "project.sqlite"))) {
       SketchImport.importPlot(store, plot.id, file.getName(), bytes.toByteArray());
       SketchItemSource.Drawing restored = new RowItemSource(store.db()).read("Kitchen", plot.name);
       assertEquals(604027, restored.version);
@@ -367,7 +399,7 @@ public class ProjectDumpInstrumentedTest {
     long sid = fixtures.importFileProject("Kitchen");
     PlotInfo plot = TopoDroidApp.mData.getPlotInfo(sid, "mainp");
     File file = SketchManagementService.drawingFile("Kitchen", plot.name);
-    try (ProjectStore store = ProjectStore.open(new File(TDPath.getSurveyDir("Kitchen"), ProjectStore.FILE_NAME))) {
+    try (ProjectStore store = ProjectStore.open(new File(TDPath.getSurveyDir("Kitchen"), "project.sqlite"))) {
       long revision = store.revision();
       store.db().execSQL("CREATE TEMP TRIGGER reject_receipt BEFORE INSERT ON sketch_import"
           + " BEGIN SELECT RAISE(ABORT,'injected receipt failure'); END");
@@ -595,7 +627,7 @@ public class ProjectDumpInstrumentedTest {
     long sid = fixtures.importAsset("Demo");
     File directory = new File(TDPath.getSurveyDir("Demo"));
     assertTrue(QaFixtureRule.owns(directory));
-    File project = new File(directory, ProjectStore.FILE_NAME);
+    File project = new File(directory, "project.sqlite");
     PlotInfo plot = TopoDroidApp.mData.getPlotInfo(sid, "Demop");
     try (ProjectStore store = ProjectStore.open(project)) {
       com.topodroid.store.SketchCutover.run(store, new File(directory, "tdr"), "Demo", () -> {}, null);
@@ -710,8 +742,8 @@ public class ProjectDumpInstrumentedTest {
     TopoDroidApp.mData.setSurvey("Spacer",0);
     long second = fixtures.importAsset("Kitchen");
     assertNotEquals(first,second);
-    try (SQLiteDatabase db = ProjectDumpFixtures.writable()) {
-      rekeyKitchen(db,second);
+    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(second)) {
+      project.store.write(tx -> { rekeyKitchen(tx,second); return null; });
     }
     assertEquals(baseline,dumpTwice(second));
   }
@@ -725,64 +757,52 @@ public class ProjectDumpInstrumentedTest {
   }
 
   // This test owns the second Kitchen import, including its files. Each domain has a distinct offset.
-  private static void rekeyKitchen(SQLiteDatabase db,long sid) throws IOException {
-    List<String> tables = Arrays.asList("shot","plots","photos","audios","sensors","fixeds");
+  private static void rekeyKitchen(com.topodroid.store.Tx tx,long sid) throws IOException {
+    SQLiteDatabase db = tx.db();
+    db.execSQL("PRAGMA defer_foreign_keys=ON");
+    List<String> tables = Arrays.asList("shot","plot","photos","audios","sensors","fixeds");
     Map<String,List<Long>> before = new HashMap<>();
     for (String table : tables) before.put(table,ids(db,table,sid));
     Map<String,Integer> offsets = new HashMap<>();
     for (int i=0; i<tables.size(); i++) offsets.put(tables.get(i),(i+1)*100);
-    List<SketchSummary> order = new SketchManagementService(TopoDroidApp.mData,sid).list();
-    List<Long> newOrder = new ArrayList<>();
-    for (SketchSummary sketch : order) newOrder.add(sketch.id()+offsets.get("plots"));
     List<PlotInfo> plots = TopoDroidApp.mData.selectAllPlots(sid);
-    try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
-      project.store.write(tx -> {
-        try (Cursor c = tx.db().rawQuery("SELECT id,plot_id,codec,scrap,data,link_photo_id,link_audio_id FROM sketch_item ORDER BY id",null)) {
-          while (c.moveToNext()) {
-            android.content.ContentValues values = new android.content.ContentValues();
-            byte[] bytes = c.getBlob(4);
-            com.topodroid.store.TdrCodec.Item item = new com.topodroid.store.TdrCodec.Item(c.getInt(2),c.getInt(3),bytes);
-            if (item.mediaIdOffset >= 0) {
-              assertEquals(0,item.mediaId());
-              if (item.kind == 'Y') values.put("link_photo_id",c.getLong(5)+offsets.get("photos"));
-              else values.put("link_audio_id",c.getLong(6)+offsets.get("audios"));
-            }
-            values.put("plot_id",c.getLong(1)+offsets.get("plots"));
-            tx.update("sketch_item",c.getLong(0),values);
-          }
+    try (Cursor c = tx.db().rawQuery("SELECT id,plot_id,codec,scrap,data,link_photo_id,link_audio_id FROM sketch_item ORDER BY id",null)) {
+      while (c.moveToNext()) {
+        android.content.ContentValues values = new android.content.ContentValues();
+        byte[] bytes = c.getBlob(4);
+        com.topodroid.store.TdrCodec.Item item = new com.topodroid.store.TdrCodec.Item(c.getInt(2),c.getInt(3),bytes);
+        if (item.mediaIdOffset >= 0) {
+          assertEquals(0,item.mediaId());
+          if (item.kind == 'Y') values.put("link_photo_id",c.getLong(5)+offsets.get("photos"));
+          else values.put("link_audio_id",c.getLong(6)+offsets.get("audios"));
         }
-        tx.db().execSQL("UPDATE sketch_import SET plot_id=plot_id+?",new Object[]{offsets.get("plots")});
-        return null;
-      });
+        values.put("plot_id",c.getLong(1)+offsets.get("plot"));
+        tx.update("sketch_item",c.getLong(0),values);
+      }
     }
-    db.beginTransaction();
-    try {
-      db.execSQL("PRAGMA defer_foreign_keys=ON");
-      for (String table : tables) {
-        assertFalse(table,before.get(table).isEmpty());
-        db.execSQL("UPDATE "+table+" SET id=id+?",new Object[]{offsets.get(table)});
-        List<Long> expected = new ArrayList<>();
-        for (long id : before.get(table)) expected.add(id + offsets.get(table));
-        assertEquals(table,expected,ids(db,table,sid));
+    tx.db().execSQL("UPDATE sketch_import SET plot_id=plot_id+?",new Object[]{offsets.get("plot")});
+    for (String table : tables) {
+      assertFalse(table,before.get(table).isEmpty());
+      db.execSQL("UPDATE "+table+" SET id=id+?",new Object[]{offsets.get(table)});
+      List<Long> expected = new ArrayList<>();
+      for (long id : before.get(table)) expected.add(id + offsets.get(table));
+      assertEquals(table,expected,ids(db,table,sid));
+    }
+    db.execSQL("UPDATE shot_original SET shot_id=shot_id+?", new Object[]{offsets.get("shot")});
+    for (String table : Arrays.asList("photos","audios","sensors")) {
+      db.execSQL("UPDATE "+table+" SET shotId=shotId+? WHERE surveyId=? AND reftype=1",new Object[]{offsets.get("shot"),sid});
+      db.execSQL("UPDATE "+table+" SET shotId=shotId+? WHERE surveyId=? AND reftype IN (2,3)",new Object[]{offsets.get("plot"),sid});
+    }
+    db.execSQL("UPDATE stations SET photoId=photoId+? WHERE surveyId=? AND photoId>0",new Object[]{offsets.get("photos"),sid});
+    for (PlotInfo plot : plots) {
+      if (com.topodroid.types.PlotType.isMultilegSection(plot.type,plot.view)) {
+        db.execSQL("UPDATE plot SET start=? WHERE id=?",
+            new Object[]{rekeyLegs(plot.start,offsets.get("shot")),plot.id+offsets.get("plot")});
       }
-      db.execSQL("UPDATE shot_original SET shot_id=shot_id+?", new Object[]{offsets.get("shot")});
-      for (String table : Arrays.asList("photos","audios","sensors")) {
-        db.execSQL("UPDATE "+table+" SET shotId=shotId+? WHERE surveyId=? AND reftype=1",new Object[]{offsets.get("shot"),sid});
-        db.execSQL("UPDATE "+table+" SET shotId=shotId+? WHERE surveyId=? AND reftype IN (2,3)",new Object[]{offsets.get("plots"),sid});
-      }
-      db.execSQL("UPDATE stations SET photoId=photoId+? WHERE surveyId=? AND photoId>0",new Object[]{offsets.get("photos"),sid});
-      for (PlotInfo plot : plots) {
-        if (com.topodroid.types.PlotType.isMultilegSection(plot.type,plot.view)) {
-          db.execSQL("UPDATE plots SET start=? WHERE surveyId=? AND id=?",
-              new Object[]{rekeyLegs(plot.start,offsets.get("shot")),sid,plot.id+offsets.get("plots")});
-        }
-      }
-      db.execSQL("UPDATE configs SET value=? WHERE key=?",new Object[]{SketchSummary.encodeOrder(newOrder),SketchManagementService.orderKey(sid)});
-      for (long plot : before.get("plots")) {
-        db.execSQL("UPDATE configs SET key=? WHERE key=?",new Object[]{SectionReferenceRepository.key(sid,plot+offsets.get("plots")),SectionReferenceRepository.key(sid,plot)});
-      }
-      db.setTransactionSuccessful();
-    } finally { db.endTransaction(); }
+    }
+    for (long plot : before.get("plot")) {
+      db.execSQL("UPDATE configs SET key=? WHERE key=?",new Object[]{SectionReferenceRepository.key(sid,plot+offsets.get("plot")),SectionReferenceRepository.key(sid,plot)});
+    }
   }
 
   private static String rekeyLegs(String ids,int offset) {

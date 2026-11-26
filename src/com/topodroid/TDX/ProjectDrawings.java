@@ -72,7 +72,7 @@ public final class ProjectDrawings {
     List<TdrCodec.Item> items = TdrCodec.split(bytes).items;
     store.sketchSaves().flush();
     store.write(tx -> {
-      try (Cursor c = tx.db().rawQuery("SELECT id FROM plots WHERE id=? AND status=0",new String[]{Long.toString(plot)})) {
+      try (Cursor c = tx.db().rawQuery("SELECT id FROM plot_live WHERE id=? AND status=0",new String[]{Long.toString(plot)})) {
         if (!c.moveToFirst()) throw new IOException("Sketch is no longer available");
       }
       replace(tx,plot,items);

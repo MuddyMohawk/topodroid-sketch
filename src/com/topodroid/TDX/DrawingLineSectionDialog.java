@@ -188,8 +188,8 @@ class DrawingLineSectionDialog extends MyDialog
     mBtnDraw.setOnClickListener( this );
 
     if ( mPlotInfo != null ) { // check the photo
-      mFilename = SurveyAssets.mediaPath(TDInstance.sid,"plots","section_jpg_asset_id",mPlotInfo.id);
-      if (mFilename == null) mFilename = SurveyAssets.mediaPath(TDInstance.sid,"plots","section_png_asset_id",mPlotInfo.id);
+      mFilename = SurveyAssets.mediaPath(TDInstance.sid,"plot_live","section_jpg_asset_id",mPlotInfo.id);
+      if (mFilename == null) mFilename = SurveyAssets.mediaPath(TDInstance.sid,"plot_live","section_png_asset_id",mPlotInfo.id);
       // File imagefile = TDFile.getTopoDroidFile( mFilename ); // JPEG FILE
       if ( mFilename != null ) { // if ( imagefile.exists() )
 	mTdImage = new TDImage( mFilename );

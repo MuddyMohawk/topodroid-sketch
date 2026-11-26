@@ -119,6 +119,48 @@ public class SurveySchemaInstrumentedTest {
     }
   }
 
+  @Test public void plotMigrationReportsDefaultsAndEnforcesOwners() throws Exception {
+    File root = new File(QaFixtureRule.root(),"plot-report");
+    File file = previous(root,7);
+    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      db.execSQL("UPDATE plots SET orientation=NULL,view=NULL WHERE id=1");
+    }
+    try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
+      SQLiteDatabase db = registry.db(registry.id("Kitchen"));
+      assertEquals("1",value(db,"SELECT orientation=0 AND view IS NULL FROM plot WHERE id=1"));
+      List<String> messages = registry.takeMigrationNotices();
+      assertEquals(1,messages.size());
+      assertTrue(messages.get(0),messages.get(0).contains("plots.orientation defaulted: 1"));
+      assertTrue(registry.takeMigrationNotices().isEmpty());
+      violates(db,"UPDATE sketch_item SET plot_id=99999,local_seq=local_seq+1 WHERE id=(SELECT min(id) FROM sketch_item)");
+      violates(db,"DELETE FROM plot WHERE id=(SELECT plot_id FROM sketch_item LIMIT 1)");
+      violates(db,"INSERT INTO plot(id,name,type,status,ord) VALUES(1,'duplicate',1,0,'A')");
+      violates(db,"UPDATE plot SET ord='' WHERE id=1");
+      violates(db,"UPDATE plot SET deleted=3 WHERE id=1");
+    }
+  }
+
+  @Test public void invalidPlotsOrMissingDrawingOwnersLeaveSchemaSevenIntact() throws Exception {
+    String[] invalid = {"INSERT INTO plots SELECT * FROM plots LIMIT 1",
+        "UPDATE plots SET zoom='bad' WHERE id=1","DELETE FROM plots WHERE id=(SELECT plot_id FROM sketch_item LIMIT 1)"};
+    for (int i=0;i<invalid.length;i++) {
+      File file = previous(new File(QaFixtureRule.root(),"invalid-plot-"+i),7);
+      String revision;
+      try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+        db.execSQL(invalid[i]);
+        revision=value(db,"SELECT value FROM meta WHERE key='revision'");
+      }
+      try (ProjectStore ignored = ProjectStore.open(file)) { fail("Accepted "+invalid[i]); }
+      catch (StoreException expected) { assertFalse(expected.getMessage().isEmpty()); }
+      try (SQLiteDatabase db = ProjectStore.openReader(file)) {
+        assertEquals(7,db.getVersion());
+        assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
+        assertEquals("0",value(db,"SELECT count(*) FROM sqlite_master WHERE name IN ('new_plot','plot','new_sketch_item')"));
+        assertEquals("17",value(db,"SELECT count(*) FROM sketch_item"));
+      }
+    }
+  }
+
   @Test public void shotMigrationReportsMissingParentsAndDefaultsOnce() throws Exception {
     File root = new File(QaFixtureRule.root(),"shot-report");
     File file = previous(root,6);
@@ -184,7 +226,7 @@ public class SurveySchemaInstrumentedTest {
       old.db().execSQL("INSERT INTO shots(surveyId,id,ord,distance,bearing,clino) VALUES(43,19,'V00000',1,2,3)");
       old.db().execSQL("INSERT INTO photos(surveyId,id,shotId,reftype,asset_id) VALUES(43,2,19,1,?)",new Object[]{ids[0]});
       old.db().execSQL("INSERT INTO audios(surveyId,id,shotId,reftype,asset_id) VALUES(43,3,19,1,?)",new Object[]{ids[1]});
-      old.db().execSQL("INSERT INTO plots(surveyId,id,name,section_jpg_asset_id,section_png_asset_id) VALUES(43,7,'xx0',?,?)",new Object[]{ids[2],ids[3]});
+      old.db().execSQL("INSERT INTO plots(surveyId,id,name,type,status,section_jpg_asset_id,section_png_asset_id) VALUES(43,7,'xx0',5,0,?,?)",new Object[]{ids[2],ids[3]});
       old.write(tx -> {
         ContentValues row = new ContentValues();
         row.put("plot_id",7); row.put("scrap",0); row.put("kind",80); row.put("ord","V00000"); row.put("codec",604027);
@@ -201,8 +243,8 @@ public class SurveySchemaInstrumentedTest {
       assertEquals("Line one\ncafé",value(db,"SELECT note FROM survey WHERE id=1"));
       assertEquals(""+ids[0],value(db,"SELECT asset_id FROM photos WHERE id=2 AND shotId=19 AND reftype=1"));
       assertEquals(""+ids[1],value(db,"SELECT asset_id FROM audios WHERE id=3 AND shotId=19 AND reftype=1"));
-      assertEquals(""+ids[2],value(db,"SELECT section_jpg_asset_id FROM plots WHERE id=7"));
-      assertEquals(""+ids[3],value(db,"SELECT section_png_asset_id FROM plots WHERE id=7"));
+      assertEquals(""+ids[2],value(db,"SELECT section_jpg_asset_id FROM plot_live WHERE id=7"));
+      assertEquals(""+ids[3],value(db,"SELECT section_png_asset_id FROM plot_live WHERE id=7"));
       assertEquals(""+ids[4],value(db,"SELECT link_asset_id FROM sketch_item WHERE plot_id=7 AND symbol='reference'"));
       AssetStore assets = new AssetStore(current);
       for (int i=0; i<ids.length; ++i) {

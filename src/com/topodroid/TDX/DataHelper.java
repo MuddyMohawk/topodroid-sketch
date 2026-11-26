@@ -77,7 +77,8 @@ public class DataHelper extends DataSetObservable
   private static final String SHOT_TABLE   = "shot";
   private static final String ARCHIVE_SHOTS = "shots";
   private static final String STATION_TABLE = "stations";
-  private static final String PLOT_TABLE   = "plots";
+  private static final String PLOT_TABLE   = "plot";
+  private static final String LIVE_PLOTS = "plot_live";
   // private static final String SKETCH_TABLE = "sketches";
   private static final String PHOTO_TABLE  = "photos";
   private static final String SENSOR_TABLE = "sensors";
@@ -194,7 +195,7 @@ public class DataHelper extends DataSetObservable
       "orientation", "maxscrap", "intercept", "center_x", "center_y", "center_z" };
   static final private String[] mPlotFields =
     { "id", "name", "type", "start", "view", "xoffset", "yoffset", "zoom", "azimuth", "clino", "hide", "nick",
-      "orientation", "maxscrap", "intercept", "center_x", "center_y", "center_z" };
+      "orientation", "maxscrap", "intercept", "center_x", "center_y", "center_z", "ord" };
 
   static final private String[] mPlotName = { "name" };
 
@@ -364,7 +365,7 @@ public class DataHelper extends DataSetObservable
   // private static String qSurveysField = "select ? from survey where id=1";
   private static final String qInitStation  = "select init_station from survey where id=1";
   private static final String qXSections    = "select xsections from survey where id=1";
-  private static final String qXSectionStations = "select start from plots where surveyId=? and (type=0 or type=7)";
+  private static final String qXSectionStations = "select start from plot_live where (type=0 or type=7)";
   private static final String qDatamode     = "select datamode from survey where id=1";
   private static final String qDeclination  = "select declination from survey where id=1";
   private static final String qExtend       = "select extend from survey where id=1";
@@ -452,7 +453,7 @@ public class DataHelper extends DataSetObservable
     try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
       ArrayList<String> ret = new ArrayList<>();
-      Cursor cursor = database.rawQuery( qXSectionStations, new String[] { Long.toString(sid) } );
+      Cursor cursor = database.rawQuery( qXSectionStations, null );
       if ( cursor != null ) {
         if (cursor.moveToFirst()) {
           ret.add( cursor.getString(0) );
@@ -553,13 +554,19 @@ public class DataHelper extends DataSetObservable
   void prefixSurveyStations( long sid, String prefix )
   {
     if (!isSurveyMutable(sid,"prefixSurveyStations")) return;
-    writeShots(sid,tx -> {
+    writeProject(sid,tx -> {
       SQLiteDatabase db = tx.db();
       renameSectionReferenceStations(sid,null,prefix);
       Object[] args = {prefix,sid};
-      db.execSQL("UPDATE plots SET hide='' WHERE surveyId=?",new Object[]{sid});
-      db.execSQL("UPDATE plots SET start=? || start WHERE surveyId=? AND "+STATION_START,args);
-      db.execSQL("UPDATE plots SET view=? || view WHERE surveyId=? AND view!=''",args);
+      try (Cursor plots = db.rawQuery("SELECT id,start,view,"+STATION_START+" FROM plot_live",null)) {
+        while (plots.moveToNext()) {
+          ContentValues cv = new ContentValues();
+          cv.put("hide","");
+          if (plots.getInt(3)!=0 && !plots.isNull(1)) cv.put("start",prefix+plots.getString(1));
+          if (!plots.isNull(2) && !plots.getString(2).isEmpty()) cv.put("view",prefix+plots.getString(2));
+          rowUpdate(tx,PLOT_TABLE,plots.getLong(0),cv);
+        }
+      }
       db.execSQL("UPDATE fixeds SET station=? || station WHERE surveyId=? AND station!=''",args);
       db.execSQL("UPDATE stations SET name=? || name WHERE surveyId=? AND name!=''",args);
       try (Cursor rows = db.rawQuery("SELECT id,fStation,tStation FROM shot WHERE fStation!='' OR tStation!=''",null)) {
@@ -1230,7 +1237,7 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  <T> T writeShots(long sid, com.topodroid.store.ProjectStore.TxBody<T> edit) {
+  <T> T writeProject(long sid, com.topodroid.store.ProjectStore.TxBody<T> edit) {
     try (ProjectRegistry.Connection project = db(sid)) {
       if (project.store == null) throw StoreException.unavailable();
       return project.store.write(edit);
@@ -1256,7 +1263,7 @@ public class DataHelper extends DataSetObservable
   }
 
   private void updateShot(long sid, long id, ContentValues values) {
-    writeShots(sid,tx -> { rowUpdate(tx,SHOT_TABLE,id,values); return null; });
+    writeProject(sid,tx -> { rowUpdate(tx,SHOT_TABLE,id,values); return null; });
   }
 
   static long rowInsert(Tx tx, String table, ContentValues values) {
@@ -1489,7 +1496,7 @@ public class DataHelper extends DataSetObservable
    */
   void dropOriginals( long sid )
   {
-    writeShots(sid,tx -> {
+    writeProject(sid,tx -> {
       for (long row : matchingIds(tx,ORIGINALS,null,null)) rowDelete(tx,ORIGINALS,row);
       return null;
     });
@@ -1501,7 +1508,7 @@ public class DataHelper extends DataSetObservable
    */
   void dropOriginal( long sid, long id )
   {
-    writeShots(sid,tx -> {
+    writeProject(sid,tx -> {
       for (long row : matchingIds(tx,ORIGINALS,"shot_id=?",new String[]{Long.toString(id)})) rowDelete(tx,ORIGINALS,row);
       return null;
     });
@@ -1510,7 +1517,7 @@ public class DataHelper extends DataSetObservable
   /** Preserve the instrument reading in the same transaction as the first edit to it. */
   void editShotMeasurement(long sid, DBlock block, float distance, float bearing, float inclination, boolean diving) {
     boolean saveOriginal = !block.isManual() && !block.isTampered();
-    writeShots(sid,tx -> {
+    writeProject(sid,tx -> {
       if (saveOriginal) saveUntouchedMeasurement(sid,block,diving);
       updateShotDistanceBearingClino(block.mId,sid,distance,bearing,inclination);
       return null;
@@ -1553,7 +1560,7 @@ public class DataHelper extends DataSetObservable
    */
   private void saveShotOriginals( long sid, long id, long flag, float d, float b, float c, float p, int mode )
   {
-    writeShots(sid,tx -> {
+    writeProject(sid,tx -> {
       ContentValues values = new ContentValues();
       values.put("flag",flag);
       rowUpdate(tx,SHOT_TABLE,id,values);
@@ -1664,7 +1671,7 @@ public class DataHelper extends DataSetObservable
 
   private boolean updateScanSet(long id, long sid, ContentValues changes) {
     if (!isSurveyMutable(sid,"update scan set")) return false;
-    return writeShots(sid,tx -> {
+    return writeProject(sid,tx -> {
       String scan = "leg BETWEEN " + LegType.SCAN + " AND " + LegType.VSCAN;
       String members = scan + " AND idx>0 AND idx=(SELECT idx FROM shot WHERE id=? AND "+scan+")";
       List<Long> ids = matchingIds(tx,SHOT_TABLE,members,new String[]{Long.toString(id)});
@@ -1805,7 +1812,7 @@ public class DataHelper extends DataSetObservable
 
   void updateShotsName( List< DBlock > blks, long sid )
   {
-    writeShots(sid,tx -> {
+    writeProject(sid,tx -> {
       for (DBlock block : blks) updateShotName(block.mId,sid,block.mFrom,block.mTo);
       return null;
     });
@@ -1999,7 +2006,7 @@ public class DataHelper extends DataSetObservable
    */
   public long insertImportShots( long sid, long id, ArrayList< ParserShot > shots )
   {
-    return writeShots(sid,tx -> {
+    return writeProject(sid,tx -> {
       long next = id;
       boolean explicitStart = id > 1 && id > getLastShotId(sid);
       String order = ShotOrder.append(tx.db());
@@ -2245,7 +2252,7 @@ public class DataHelper extends DataSetObservable
   void resetShotColor( long sid )
   {
     if (!isSurveyMutable(sid,"resetShotColor")) return;
-    writeShots(sid,tx -> {
+    writeProject(sid,tx -> {
       ContentValues values = new ContentValues();
       values.put("color",0);
       for (long id : matchingIds(tx,SHOT_TABLE,"color IS NOT 0",null)) rowUpdate(tx,SHOT_TABLE,id,values);
@@ -2263,7 +2270,7 @@ public class DataHelper extends DataSetObservable
 
   void updateShotsColor( List< DBlock > blks, long sid, int color )
   {
-    writeShots(sid,tx -> {
+    writeProject(sid,tx -> {
       ContentValues values = new ContentValues();
       values.put("color",color);
       for (DBlock block : blks) rowUpdate(tx,SHOT_TABLE,block.mId,values);
@@ -2310,7 +2317,7 @@ public class DataHelper extends DataSetObservable
 		     long extend, double stretch, long flag, long leg, long shot_type )
   {
     if (!isSurveyMutable(sid,"insertManualShotAt")) return -1L;
-    return writeShots(sid,tx -> {
+    return writeProject(sid,tx -> {
       ContentValues values = makeShotContentValues(millis,color,"","",d,b,c,r,0,0,0,extend,stretch,
           flag,leg,TDStatus.NORMAL,shot_type,"","",0,0,0,0,0,0,0,0);
       values.put("ord",ShotOrder.before(tx.db(),at));
@@ -2377,7 +2384,7 @@ public class DataHelper extends DataSetObservable
   // comment is set to ""
   // flag is set to SURVEY
   private long appendShot(long sid,long requestedId, ContentValues values,boolean scanHead) {
-    return writeShots(sid,tx -> {
+    return writeProject(sid,tx -> {
       values.put("ord",ShotOrder.append(tx.db()));
       if (requestedId != -1) values.put("id",requestedId);
       long id = rowInsert(tx,SHOT_TABLE,values);
@@ -2434,37 +2441,28 @@ public class DataHelper extends DataSetObservable
    */
   void updatePlot( long pid, long sid, double xoffset, double yoffset, double zoom )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return;
-      // if ( ! isSurveyMutable( sid, "updatePlot" ) ) return;
-      // TDLog.Log( TDLog.LOG_DB, "update Plot: " + pid + "/" + sid + " x " + xoffset + " y " + yoffset + " zoom " + zoom);
-      StringWriter sw = new StringWriter();
-      PrintWriter  pw = new PrintWriter( sw );
-      pw.format( Locale.US,
-                 "UPDATE plots set xoffset=%.2f, yoffset=%.2f, zoom=%.2f WHERE surveyId=%d AND id=%d AND (xoffset IS NOT %.2f OR yoffset IS NOT %.2f OR zoom IS NOT %.2f)",
-                 xoffset, yoffset, zoom, sid, pid, xoffset, yoffset, zoom );
-      doExecSQL( sid, sw, "plt updt" );
-
-      // FIXME with the update statement I get a crash on immediate switching Plan/Profile on load
-      // updatePlotStmt.bindDouble( 1, xoffset );
-      // updatePlotStmt.bindDouble( 2, yoffset );
-      // updatePlotStmt.bindDouble( 3, zoom );
-      // updatePlotStmt.bindLong( 4, sid );
-      // updatePlotStmt.bindLong( 5, pid );
-      // try { updatePlotStmt.execute(); } catch (SQLiteException e) { logError("plt updt", e); }
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("xoffset", Double.parseDouble(String.format(Locale.US,"%.2f",xoffset)));
+    cv.put("yoffset", Double.parseDouble(String.format(Locale.US,"%.2f",yoffset)));
+    cv.put("zoom", Double.parseDouble(String.format(Locale.US,"%.2f",zoom)));
+    writeProject(sid,tx -> {
+      try (Cursor old = tx.db().query(LIVE_PLOTS,new String[]{"xoffset","yoffset","zoom"},"id=?",
+          new String[]{Long.toString(pid)},null,null,null)) {
+        if (old.moveToFirst() && !old.isNull(0) && !old.isNull(1) && !old.isNull(2)
+            && old.getDouble(0)==cv.getAsDouble("xoffset") && old.getDouble(1)==cv.getAsDouble("yoffset")
+            && old.getDouble(2)==cv.getAsDouble("zoom")) return null;
+      }
+      rowUpdate(tx,PLOT_TABLE,pid,cv);
+      return null;
+    });
   }
 
   void updatePlotOrigin( long sid, long pid, String station )
   {
-    // if ( myDB == null ) return; // false;
-    if ( ! isSurveyMutable( sid, "updatePlotOrigin" ) ) return;
-    if ( station == null ) station = "";
-    StringWriter sw = new StringWriter();
-    PrintWriter  pw = new PrintWriter( sw );
-    pw.format( Locale.US, "UPDATE plots set start=\"%s\" WHERE surveyId=%d AND id=%d", station, sid, pid );
-    doExecSQL( sid, sw, "plt origin" );
+    if (!isSurveyMutable(sid,"updatePlotOrigin")) return;
+    ContentValues cv = new ContentValues();
+    cv.put("start",station == null ? "" : station);
+    savePlot(sid,pid,cv);
   }
  
   /** uodate the nickname string of plot
@@ -2474,25 +2472,10 @@ public class DataHelper extends DataSetObservable
    */
   void updatePlotNick( long pid, long sid, String nick )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( ! isSurveyMutable( sid, "updatePlotNick" ) ) return;
-      if ( database == null ) return; // false;
-      // TDLog.Log( TDLog.LOG_DB, "update PlotNick: " + pid + "/" + sid + " nick " + nick );
-      if ( nick == null ) nick = TDString.EMPTY;
-      StringWriter sw = new StringWriter();
-      PrintWriter  pw = new PrintWriter( sw );
-      pw.format( Locale.US, "UPDATE plots set nick=\"%s\" WHERE surveyId=%d AND id=%d", nick, sid, pid );
-      doExecSQL( sid, sw, "plt nick" );
-
-      // if ( updatePlotNickStmt == null ) {
-      //   updatePlotNickStmt = database.compileStatement( "UPDATE plots set nick=? WHERE surveyId=? AND id=?" );
-      // }
-      // updatePlotNickStmt.bindString( 1, nick );
-      // updatePlotNickStmt.bindLong( 2, sid );
-      // updatePlotNickStmt.bindLong( 3, pid );
-      // doStatement( updatePlotNickStmt, "plt nick" );
-    }
+    if (!isSurveyMutable(sid,"updatePlotNick")) return;
+    ContentValues cv = new ContentValues();
+    cv.put("nick",nick == null ? "" : nick);
+    savePlot(sid,pid,cv);
   }
  
   /** uodate the "view" string of plot
@@ -2502,25 +2485,9 @@ public class DataHelper extends DataSetObservable
    */
   void updatePlotView( long pid, long sid, String view )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return; // false;
-      // if ( ! isSurveyMutable( sid, "updatePlotView" ) ) return;
-      // TDLog.Log( TDLog.LOG_DB, "update PlotView: " + pid + "/" + sid + " view " + view );
-      if ( view == null ) view = TDString.EMPTY;
-      StringWriter sw = new StringWriter();
-      PrintWriter  pw = new PrintWriter( sw );
-      pw.format( Locale.US, "UPDATE plots set view=\"%s\" WHERE surveyId=%d AND id=%d", view, sid, pid );
-      doExecSQL( sid, sw, "plt view" );
-
-      // if ( updatePlotViewStmt == null ) {
-      //   updatePlotViewStmt = database.compileStatement( "UPDATE plots set view=? WHERE surveyId=? AND id=?" );
-      // }
-      // updatePlotViewStmt.bindString( 1, view );
-      // updatePlotViewStmt.bindLong( 2, sid );
-      // updatePlotViewStmt.bindLong( 3, pid );
-      // doStatement( updatePlotViewStmt, "plt view" );
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("view",view == null ? "" : view);
+    savePlot(sid,pid,cv);
   }
 
   /** uodate the leg intercept of plot
@@ -2531,24 +2498,26 @@ public class DataHelper extends DataSetObservable
    */
   void updatePlotIntercept( long pid, long sid, float intercept )
   {
-    // if ( myDB == null ) return; // false;
-    if ( ! isSurveyMutable( sid, "updatePlotIntercept" ) ) return;
-    StringWriter sw = new StringWriter();
-    PrintWriter  pw = new PrintWriter( sw );
-    pw.format( Locale.US, "UPDATE plots set intercept=%f WHERE surveyId=%d AND id=%d", intercept, sid, pid );
-    doExecSQL( sid, sw, "plt intercept" );
+    if (!isSurveyMutable(sid,"updatePlotIntercept")) return;
+    ContentValues cv = new ContentValues();
+    cv.put("intercept",intercept);
+    savePlot(sid,pid,cv);
   }
 
   // for multileg xsections stores the value of intercept TT=2 and center
   void updatePlotCenter( long pid, long sid, Vector3D center )
   {
-    if ( center == null ) return;
-    // if ( myDB == null ) return; // false;
-    if ( ! isSurveyMutable( sid, "updatePlotCenter" ) ) return;
-    StringWriter sw = new StringWriter();
-    PrintWriter  pw = new PrintWriter( sw );
-    pw.format( Locale.US, "UPDATE plots set intercept=2.0, center_x=%f, center_y=%f, center_z=%f WHERE surveyId=%d AND id=%d", center.x, center.y, center.z, sid, pid );
-    doExecSQL( sid, sw, "plt center" );
+    if (center == null || !isSurveyMutable(sid,"updatePlotCenter")) return;
+    ContentValues cv = new ContentValues();
+    cv.put("intercept",2.0);
+    cv.put("center_x",center.x);
+    cv.put("center_y",center.y);
+    cv.put("center_z",center.z);
+    savePlot(sid,pid,cv);
+  }
+
+  private void savePlot(long sid,long pid,ContentValues values) {
+    writeProject(sid,tx -> { rowUpdate(tx,PLOT_TABLE,pid,values); return null; });
   }
 
   float selectPlotIntercept( long pid, long sid )
@@ -2557,10 +2526,9 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       if ( database == null ) return -1;
       float ret = -1;
-      Cursor cursor = database.query( PLOT_TABLE,
+      Cursor cursor = database.query( LIVE_PLOTS,
                                  new String[] { "intercept" }, // columns
-                                  WHERE_SID_ID,
-                                  new String[] { Long.toString(sid), Long.toString(pid) },
+                                  "id=?", new String[]{ Long.toString(pid) },
                                   null, null, null );
       if ( cursor.moveToFirst() ) {
         ret = (float)cursor.getDouble(0);
@@ -2572,28 +2540,12 @@ public class DataHelper extends DataSetObservable
 
   void updatePlotHide( long pid, long sid, String hide )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( database == null ) return; // false;
-      // if ( ! isSurveyMutable( sid, "updatePlotHide" ) ) return;
-      // TDLog.Log( TDLog.LOG_DB, "update PlotHide: " + pid + "/" + sid + " hide " + hide );
-      if ( hide == null ) hide = TDString.EMPTY;
-      StringWriter sw = new StringWriter();
-      PrintWriter  pw = new PrintWriter( sw );
-      pw.format( Locale.US, "UPDATE plots set hide=\"%s\" WHERE surveyId=%d AND id=%d", hide, sid, pid );
-      doExecSQL( sid, sw, "plt hide" );
-
-      // if ( updatePlotHideStmt == null ) {
-      //   updatePlotHideStmt = database.compileStatement( "UPDATE plots set hide=? WHERE surveyId=? AND id=?" );
-      // }
-      // updatePlotHideStmt.bindString( 1, hide );
-      // updatePlotHideStmt.bindLong( 2, sid );
-      // updatePlotHideStmt.bindLong( 3, pid );
-      // doStatement( updatePlotHideStmt, "plt hide" );
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("hide",hide == null ? "" : hide);
+    savePlot(sid,pid,cv);
   }
    
-  /** DROP is a real record delete from the database table
+  /** Permanently remove a plot from the survey, retaining its owner row for drawing history.
    */
   void dropPlot( long pid, long sid )
   {
@@ -2604,29 +2556,30 @@ public class DataHelper extends DataSetObservable
       connection.store.write(tx -> {
         ProjectDrawings.removeItems(tx,pid);
         tx.db().delete("sketch_import","plot_id=?",new String[]{Long.toString(pid)});
-        database.delete(PLOT_TABLE,WHERE_SID_ID,new String[]{Long.toString(sid),Long.toString(pid)});
+        retirePlot(tx,pid);
         rowDelete(tx, SectionReferenceRepository.key(sid,pid));
         return null;
       });
     }
   }
 
-  void deletePlot( long pid, long sid )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      // isMutable checked in child
-      // TDLog.Log( TDLog.LOG_DB, "deletePlot: " + pid + "/" + sid );
-      if ( database == null ) return;
-      updateStatus( PLOT_TABLE, pid, sid, TDStatus.DELETED );
-    }
+  static void retirePlot(Tx tx,long pid) {
+    ContentValues cv = new ContentValues();
+    cv.put("deleted",1);
+    rowUpdate(tx,PLOT_TABLE,pid,cv);
+  }
+
+  void deletePlot( long pid, long sid ) {
+    if (!isSurveyMutable(sid,"deletePlot")) return;
+    ContentValues cv = new ContentValues();
+    cv.put("status",TDStatus.DELETED);
+    savePlot(sid,pid,cv);
   }
 
   /** delete an x-section plot
    * @param name   x-section name
    * @param sid    survey ID
-   * @note THIS REALLY DROPS THE RECORD FROM THE TABLE
-   * @note called to delete an X-sections
+   * The plot and its drawing history become invisible to survey reads and exports.
    */
   void deletePlotByName( String name, long sid )
   {
@@ -2637,7 +2590,14 @@ public class DataHelper extends DataSetObservable
   void undeletePlot( long pid, long sid )
   {
     PlotInfo plot=getPlotInfo(sid,pid);
-    if (plot!=null && !PlotType.isSketch2D(plot.type)) { updateStatus(PLOT_TABLE,pid,sid,TDStatus.NORMAL); return; }
+    if (plot!=null && !PlotType.isSketch2D(plot.type)) {
+      if (isSurveyMutable(sid)) {
+        ContentValues cv = new ContentValues();
+        cv.put("status",TDStatus.NORMAL);
+        savePlot(sid,pid,cv);
+      }
+      return;
+    }
     try { new SketchManagementService(this, sid).setDeleted(pid, false); }
     catch (java.io.IOException e) { TDLog.e("Sketch recovery: " + e.getMessage()); }
   }
@@ -2654,6 +2614,28 @@ public class DataHelper extends DataSetObservable
     }
   }
 
+  void setPlotOrder(long sid,List<Long> sketchIds) {
+    writeProject(sid,tx -> {
+      java.util.LinkedHashMap<Long,String> existing = new java.util.LinkedHashMap<>();
+      try (Cursor c = tx.db().rawQuery("SELECT id,ord FROM plot_live ORDER BY ord,id",null)) {
+        while (c.moveToNext()) existing.put(c.getLong(0),c.getString(1));
+      }
+      java.util.LinkedHashSet<Long> ids = new java.util.LinkedHashSet<>(sketchIds);
+      if (ids.size()!=sketchIds.size() || !existing.keySet().containsAll(ids)) throw new StoreException("Sketch list changed");
+      ids.addAll(existing.keySet());
+      String key = com.topodroid.store.OrderKey.first();
+      for (long id : ids) {
+        if (!key.equals(existing.get(id))) {
+          ContentValues cv = new ContentValues();
+          cv.put("ord",key);
+          rowUpdate(tx,PLOT_TABLE,id,cv);
+        }
+        key = com.topodroid.store.OrderKey.after(key);
+      }
+      return null;
+    });
+  }
+
   void putSketchConfig(String key, String value) {
     try (ProjectRegistry.Connection project = configDatabase(key)) {
       if (project.store == null) throw StoreException.unavailable();
@@ -2666,7 +2648,7 @@ public class DataHelper extends DataSetObservable
   }
 
   // Package A settings use their text primary key. Later tables use numeric IDs.
-  private static void rowDelete(Tx tx, String key) {
+  static void rowDelete(Tx tx, String key) {
     tx.db().delete(CONFIG_TABLE, "key=?", new String[]{key});
   }
 
@@ -2695,15 +2677,12 @@ public class DataHelper extends DataSetObservable
   }
 
   void updateSketchRow(long sid, PlotInfo plot, int status) throws java.io.IOException {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      ContentValues cv = new ContentValues();
-      cv.put("name", plot.name); cv.put("start", plot.start); cv.put("hide", plot.hide);
-      if (status >= 0) cv.put("status", status);
-      if (database.update(PLOT_TABLE, cv, WHERE_SID_ID,
-          new String[] {Long.toString(sid), Long.toString(plot.id)}) != 1)
-        throw new java.io.IOException("Sketch changed or is no longer available");
-    }
+    ContentValues cv = new ContentValues();
+    cv.put("name",plot.name);
+    cv.put("start",plot.start);
+    cv.put("hide",plot.hide);
+    if (status >= 0) cv.put("status",status);
+    savePlot(sid,plot.id,cv);
   }
 
 
@@ -2751,7 +2730,7 @@ public class DataHelper extends DataSetObservable
 
   // used in selectAllPhotosPlot
   private static final String qjPhotosPlot  =
-    "select p.id, q.id, p.title, q.name, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p join plots as q on p.shotId=q.id where p.surveyId=? and q.surveyId=? and q.status=? and p.reftype=2";
+    "select p.id, q.id, p.title, q.name, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p join plot_live as q on p.shotId=q.id where p.surveyId=? and q.status=? and p.reftype=2";
   // 20241018 was p.status
 
   // used in selectAllPhotoAtShot
@@ -2760,7 +2739,7 @@ public class DataHelper extends DataSetObservable
 
   // used in selectAllPhotoXSection
   private static final String qjPhotosXSection  =
-    "select p.id, x.id, p.title, x.name, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p join plots as x on p.shotId=x.id where p.surveyId=? AND x.surveyId=? AND x.status=? AND p.reftype=3";
+    "select p.id, x.id, p.title, x.name, p.date, p.comment, p.camera, p.code, p.reftype, p.format from photos as p join plot_live as x on p.shotId=x.id where p.surveyId=? AND x.status=? AND p.reftype=3";
   // 20241018 was p.status
 
   private static final String qjStationPhotos = 
@@ -2772,8 +2751,8 @@ public class DataHelper extends DataSetObservable
 
   private static final String qFirstStation = "select fStation from shot where fStation!=\"\" AND tStation!=\"\" ORDER BY " + ShotOrder.ASC + " LIMIT 1";
   private static final String qHasStation   = "select id, fStation, tStation from shot where ( fStation=? or tStation=? ) ORDER BY " + ShotOrder.ASC;
-  private static final String qHasPlot      = "select id, name from plots where surveyId=? AND name=? order by id ";
-  private static final String qMaxPlotIndex = "select id, name from plots where surveyId=? AND type=? order by id ";
+  private static final String qHasPlot      = "select id, name from plot_live where name=? order by id ";
+  private static final String qMaxPlotIndex = "select id, name from plot_live where type=? order by id ";
   private static final String qHasShot      = "select fStation, tStation from shot where ( ( fStation=? AND tStation=? ) OR ( fStation=? AND tStation=? ) )";
   private static final String qHasShotId    = "select id from shot where id=?";
   private static final String qNextStation  = "select tStation from shot where fStation=? ORDER BY " + ShotOrder.ASC;
@@ -3227,7 +3206,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< PhotoInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      Cursor cursor = database.rawQuery( qjPhotosPlot, new String[] { Long.toString(sid), Long.toString(sid), Long.toString(status) } );
+      Cursor cursor = database.rawQuery( qjPhotosPlot, new String[] { Long.toString(sid), Long.toString(status) } );
       if (cursor.moveToFirst()) {
         do {
           list.add( new PhotoInfo( sid,
@@ -3260,7 +3239,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< PhotoInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      Cursor cursor = database.rawQuery( qjPhotosXSection, new String[] { Long.toString(sid), Long.toString(sid), Long.toString(status) } );
+      Cursor cursor = database.rawQuery( qjPhotosXSection, new String[] { Long.toString(sid), Long.toString(status) } );
       if (cursor.moveToFirst()) {
         do {
           list.add( new PhotoInfo( sid,
@@ -3692,14 +3671,14 @@ public class DataHelper extends DataSetObservable
 
   void remapStationNames( long sid, List<StationMap> name_map )
   {
-    writeShots(sid,tx -> {
+    writeProject(sid,tx -> {
       SQLiteDatabase database = tx.db();
       ContentValues cv = new ContentValues();
       String where3 = "surveyId=" + sid + " AND station=?";
       String where4 = "surveyId=" + sid + " AND name=?";
-      String where5 = "surveyId=" + sid + " AND start=? AND " + STATION_START;
-      String where6 = "surveyId=" + sid + " AND view=?";
-      String where7 = "surveyId=" + sid + " AND hide=? AND ( type=1 OR type=2 OR type=8 )";
+      String where5 = "start=? AND " + STATION_START;
+      String where6 = "view=?";
+      String where7 = "hide=? AND ( type=1 OR type=2 OR type=8 )";
       for ( StationMap sm : name_map ) {
         TDLog.v("map " + sm.mFrom + " -> " + sm.mTo );
         String[] values = new String[] { sm.mFrom };
@@ -3710,9 +3689,9 @@ public class DataHelper extends DataSetObservable
         }
         cv.clear(); cv.put( "station",  sm.mTo ); database.update( FIXED_TABLE,   cv, where3, values );
         cv.clear(); cv.put( "name",     sm.mTo ); database.update( STATION_TABLE, cv, where4, values );
-        cv.clear(); cv.put( "start",    sm.mTo ); database.update( PLOT_TABLE,    cv, where5, values );
-        cv.clear(); cv.put( "view",     sm.mTo ); database.update( PLOT_TABLE,    cv, where6, values );
-        cv.clear(); cv.put( "hide",     sm.mTo ); database.update( PLOT_TABLE,    cv, where7, values );
+        cv.clear(); cv.put( "start",    sm.mTo ); for (long id : matchingIds(tx,LIVE_PLOTS,where5,values)) rowUpdate(tx,PLOT_TABLE,id,cv);
+        cv.clear(); cv.put( "view",     sm.mTo ); for (long id : matchingIds(tx,LIVE_PLOTS,where6,values)) rowUpdate(tx,PLOT_TABLE,id,cv);
+        cv.clear(); cv.put( "hide",     sm.mTo ); for (long id : matchingIds(tx,LIVE_PLOTS,where7,values)) rowUpdate(tx,PLOT_TABLE,id,cv);
       }
       TDLog.v("remap OK");
       java.util.Map<String,String> section_names = new java.util.LinkedHashMap<>();
@@ -3796,10 +3775,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       boolean ret = false;
       if ( database != null ) {
-        // Cursor cursor = database.query( PLOT_TABLE, new String[]{ "id", "name" },
-        //     WHERE_SID_NAME, new String[]{ Long.toString( sid ), name },
-        //     null, null, "id" );
-        Cursor cursor = database.rawQuery( qHasPlot, new String[]{ Long.toString( sid ), name } );
+        Cursor cursor = database.rawQuery( qHasPlot, new String[]{ name } );
         if (cursor.moveToFirst()) ret = true;
         if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
       }
@@ -3813,10 +3789,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       int ret = 0;
       if ( database == null ) return ret;
-      // Cursor cursor = database.query(PLOT_TABLE, new String[] { "id", "name", "type" },
-      //                            WHERE_SID, new String[] { Long.toString(sid) },
-      //                            null, null, "id" );
-      Cursor cursor = database.rawQuery( qMaxPlotIndex, new String[] { Long.toString(sid), TDString.ONE } ); // type == 1 (PLOT_PLAN)
+      Cursor cursor = database.rawQuery( qMaxPlotIndex, new String[] { TDString.ONE } ); // type == 1 (PLOT_PLAN)
       if (cursor.moveToFirst()) {
         do {
           // int type = cursor.getInt(2);
@@ -3859,6 +3832,7 @@ public class DataHelper extends DataSetObservable
     plot.maxscrap = (int)(cursor.getLong(13));
     plot.intercept = (float)(cursor.getDouble(14));
     plot.center = new Vector3D( (float)(cursor.getDouble(15)), (float)(cursor.getDouble(16)), (float)(cursor.getDouble(17)) );
+    plot.order = cursor.getString(18);
     return plot;
   }
 
@@ -3873,7 +3847,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       List< PlotInfo > list = new ArrayList<>();
       if ( database == null ) return list;
-      Cursor cursor = database.query( PLOT_TABLE, mPlotFields, where_str, where, null, null, "id" );
+      Cursor cursor = database.query( LIVE_PLOTS, mPlotFields, where_str, where, null, null, "id" );
       if (cursor.moveToFirst()) {
         do {
           list.add( makePlotInfo( sid, cursor ) );
@@ -3896,8 +3870,7 @@ public class DataHelper extends DataSetObservable
       List< String > list = new ArrayList<>();
       if ( database == null ) return list;
 
-      Cursor cursor = database.query(PLOT_TABLE, new String[]{"name"}, "surveyId=?",
-          new String[]{Long.toString(sid)}, null, null, "id");
+      Cursor cursor = database.query(LIVE_PLOTS, new String[]{"name"}, null,null, null, null, "id");
       if (cursor.moveToFirst()) {
         do {
           list.add( cursor.getString(0) );
@@ -3914,7 +3887,7 @@ public class DataHelper extends DataSetObservable
    */
   List< PlotInfo > selectAllPlots( long sid )
   {
-    return doSelectAllPlots( sid, WHERE_SID, new String[] { Long.toString(sid) } );
+    return doSelectAllPlots( sid, null, null );
   }
 
   /** @return the list of plots for a given survey and with given status
@@ -3923,7 +3896,7 @@ public class DataHelper extends DataSetObservable
    */
   List< PlotInfo > selectAllPlots( long sid, long status )
   {
-    return doSelectAllPlots( sid, WHERE_SID_STATUS, new String[] { Long.toString(sid), Long.toString(status) } );
+    return doSelectAllPlots( sid, "status=?", new String[] { Long.toString(status) } );
   }
 
   /** @return the list of plots for a given survey and with given status, and type
@@ -3934,8 +3907,8 @@ public class DataHelper extends DataSetObservable
   List< PlotInfo > selectAllPlotsWithType( long sid, long status, long plot_type )
   {
     return doSelectAllPlots( sid, 
-                             "surveyId=? and status=? and type=? ",
-                             new String[] { Long.toString(sid), Long.toString(status), Long.toString(plot_type) }
+                             "status=? and type=? ",
+                             new String[] { Long.toString(status), Long.toString(plot_type) }
     );
   }
 
@@ -3943,8 +3916,8 @@ public class DataHelper extends DataSetObservable
    // List< PlotInfo > selectAllPlotsWithTypeOrientation( long sid, long status, long plot_type, boolean landscape )
    // {
    //   return doSelectAllPlots( sid, 
-   //                            "surveyId=? and status=? and type=? and orientation=" + (landscape? 1 : 0),
-   //                            new String[] { Long.toString(sid), Long.toString(status), Long.toString(plot_type) }
+   //                            "status=? and type=? and orientation=" + (landscape? 1 : 0),
+   //                            new String[] { Long.toString(status), Long.toString(plot_type) }
    //   );
    // }
 
@@ -3961,13 +3934,13 @@ public class DataHelper extends DataSetObservable
      if ( ! PlotType.isAnySection( plot_type ) ) return null; // safety check: FIXME what about PLOT_PHOTO ?
      if ( parent == null ) {
        return doSelectAllPlots( sid, 
-                              "surveyId=? and status=? and type=?",
-                              new String[] { Long.toString(sid), Long.toString(status), Long.toString(plot_type) }
+                              "status=? and type=?",
+                              new String[] { Long.toString(status), Long.toString(plot_type) }
        );
      }
      return doSelectAllPlots( sid, 
-                              "surveyId=? and status=? and type=? and hide=?",
-                              new String[] { Long.toString(sid), Long.toString(status), Long.toString(plot_type), parent }
+                              "status=? and type=? and hide=?",
+                              new String[] { Long.toString(status), Long.toString(plot_type), parent }
      );
    }
 
@@ -3980,8 +3953,8 @@ public class DataHelper extends DataSetObservable
   List< PlotInfo > selectAllPlotsSection( long sid, long status )
   {
     return doSelectAllPlots( sid, 
-                             "surveyId=? and status=? and ( type=0 or type=3 or type=5 or type=7 )",
-                             new String[] { Long.toString(sid), Long.toString(status) }
+                             "status=? and ( type=0 or type=3 or type=5 or type=7 )",
+                             new String[] { Long.toString(status) }
     );
   }
 
@@ -3992,8 +3965,7 @@ public class DataHelper extends DataSetObservable
   private List< PlotInfo > selectPlotsAtStation( long sid, String name )
   {
     return doSelectAllPlots( sid, 
-                             WHERE_SID_START,
-                             new String[] { Long.toString(sid), name }
+                             "start=?", new String[] { name }
     );
   }
 
@@ -4007,7 +3979,7 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       if ( database == null ) return null;
       ArrayList< String > ret = new ArrayList<>();
-      Cursor cursor = database.rawQuery( "select name from plots where surveyId=?", new String[] { Long.toString(sid) } );
+      Cursor cursor = database.rawQuery( "select name from plot_live", null );
       if ( cursor.moveToFirst() ) {
         do {
           ret.add( cursor.getString( 0 ) );
@@ -4029,7 +4001,7 @@ public class DataHelper extends DataSetObservable
       if ( database == null ) return null;
       String ret = null;
       // "1" = PLOT_PLAN
-      Cursor cursor = database.rawQuery( "select start from plots where surveyId=? AND type=? limit 1", new String[] { Long.toString(sid), "1"  } );
+      Cursor cursor = database.rawQuery( "select start from plot_live where type=? order by id limit 1", new String[] { "1" } );
       if ( cursor.moveToFirst() ) {
         ret = cursor.getString( 0 );
       }
@@ -4038,12 +4010,18 @@ public class DataHelper extends DataSetObservable
     }
   }
 
+  void renameSectionPlots(Tx tx,String from,String to) {
+    ContentValues cv = new ContentValues();
+    cv.put("name",to);
+    for (long id : matchingIds(tx,LIVE_PLOTS,"name=?",new String[]{from})) rowUpdate(tx,PLOT_TABLE,id,cv);
+  }
+
   void updatePlotName( long sid, long pid, String name )
   {
     if ( ! isSurveyMutable( sid, "updatePlotName" ) ) return;
     ContentValues cv = new ContentValues();
     cv.put( "name", name );
-    doUpdate( sid, PLOT_TABLE, cv, "surveyId=? AND id=?", new String[] { Long.toString(sid), Long.toString(pid) }, "plot name" );
+    savePlot(sid,pid,cv);
   }
 
   void updatePlotMaxScrap( long sid, long pid, int maxscrap )
@@ -4051,7 +4029,7 @@ public class DataHelper extends DataSetObservable
     if ( ! isSurveyMutable( sid, "updatePlotMaxScrap" ) ) return;
     ContentValues cv = new ContentValues();
     cv.put( "maxscrap", maxscrap );
-    doUpdate( sid, PLOT_TABLE, cv, "surveyId=? AND id=?", new String[] { Long.toString(sid), Long.toString(pid) }, "plot maxscrap" );
+    savePlot(sid,pid,cv);
   }
 
   void updatePlotOrientation( long sid, long pid, int orient )
@@ -4059,7 +4037,7 @@ public class DataHelper extends DataSetObservable
     if ( ! isSurveyMutable( sid, "updatePlotOrientation" ) ) return;
     ContentValues cv = new ContentValues();
     cv.put( "orientation", orient );
-    doUpdate( sid, PLOT_TABLE, cv, "surveyId=? AND id=?", new String[] { Long.toString(sid), Long.toString(pid) }, "plot orient" );
+    savePlot(sid,pid,cv);
   }
 
   void updatePlotAzimuthClino( long sid, long pid, float b, float c )
@@ -4068,7 +4046,7 @@ public class DataHelper extends DataSetObservable
     ContentValues cv = new ContentValues();
     cv.put( "azimuth", b );
     cv.put( "clino", c );
-    doUpdate( sid, PLOT_TABLE, cv, "surveyId=? AND id=?", new String[] { Long.toString(sid), Long.toString(pid) }, "plot dir" );
+    savePlot(sid,pid,cv);
     // return true; // FIXME
   }
  
@@ -4082,9 +4060,8 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       if ( database == null ) return null;
       String ret = null;
-      Cursor cursor = database.query( PLOT_TABLE, mPlotName,
-                WHERE_SID_ID,
-                new String[] { Long.toString(sid), Long.toString(pid) },
+      Cursor cursor = database.query( LIVE_PLOTS, mPlotName,
+                "id=?", new String[]{ Long.toString(pid) },
                 null, null, null );
       if (cursor != null ) {
         if (cursor.moveToFirst() ) ret = cursor.getString(0);
@@ -4103,7 +4080,7 @@ public class DataHelper extends DataSetObservable
     try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
       ArrayList<String> ret = new ArrayList<>();
-      Cursor cursor = database.query( PLOT_TABLE, new String[] {"name"}, WHERE_SID_TYPE, new String[] { Long.toString(sid), Long.toString( type ) }, null, null, null );
+      Cursor cursor = database.query( LIVE_PLOTS, new String[] {"name"}, "type=?", new String[]{ Long.toString( type ) }, null, null, null );
       if (cursor != null ) {
         if (cursor.moveToFirst() ) {
           do {
@@ -4126,9 +4103,8 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       PlotInfo plot = null;
       if ( database != null && name != null ) {
-        Cursor cursor = database.query( PLOT_TABLE, mPlotFields,
-                  WHERE_SID_NAME,
-                  new String[] { Long.toString(sid), name },
+        Cursor cursor = database.query( LIVE_PLOTS, mPlotFields,
+                  "name=?", new String[]{ name },
                   null, null, null );
         if (cursor != null ) {
           if (cursor.moveToFirst() ) plot = makePlotInfo( sid, cursor );
@@ -4149,9 +4125,8 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       PlotInfo plot = null;
       if ( database != null && pid >= 0 ) {
-        Cursor cursor = database.query( PLOT_TABLE, mPlotFields,
-                  WHERE_SID_ID,
-                  new String[] { Long.toString(sid), Long.toString(pid) },
+        Cursor cursor = database.query( LIVE_PLOTS, mPlotFields,
+                  "id=?", new String[]{ Long.toString(pid) },
                   null, null, null );
         if (cursor != null ) {
           if (cursor.moveToFirst() ) plot = makePlotInfo( sid, cursor );
@@ -4175,10 +4150,9 @@ public class DataHelper extends DataSetObservable
       int max = 0;
       if ( database == null ) return "xx0"; // FIXME null
       // TDLog.v( "DB getNextSectionId sid " + sid + " prefix " + prefix );
-      Cursor cursor = database.query( PLOT_TABLE,
+      Cursor cursor = database.query( LIVE_PLOTS,
                   new String[] { "id", "type", "name" },
-                  WHERE_SID,
-                  new String[] { Long.toString(sid) },
+                  null,null,
                   null, null, null );
       if (cursor != null ) {
         if (cursor.moveToFirst() ) {
@@ -4248,7 +4222,7 @@ public class DataHelper extends DataSetObservable
   // mergeToNextLeg does not change anything if blk has both FROM and TO stations
   long mergeToNextLeg( DBlock blk, long sid )
   {
-    return writeShots(sid,tx -> {
+    return writeProject(sid,tx -> {
       SQLiteDatabase database = tx.db();
       if ( ! isSurveyMutable( sid, "mergeToNextLeg" ) ) return -1L;
       // TDLog.v("DB Merge to next leg " + blk.mId + " < " + blk.mFrom + " - " + blk.mTo + " >" );
@@ -5210,8 +5184,8 @@ public class DataHelper extends DataSetObservable
       if (project.store == null) throw StoreException.unavailable();
       return project.store.write(tx -> {
         for (long plotId : values.keySet()) {
-          String[] args = {Long.toString(sid), Long.toString(plotId)};
-          try (Cursor plot = tx.db().query(PLOT_TABLE, new String[]{"type"}, WHERE_SID_ID, args, null, null, null)) {
+          String[] args = {Long.toString(plotId)};
+          try (Cursor plot = tx.db().query(LIVE_PLOTS, new String[]{"type"}, "id=?", args, null, null, null)) {
             if (!plot.moveToFirst() || !PlotType.isAnySection(plot.getInt(0))) return false;
           }
         }
@@ -5454,9 +5428,8 @@ public class DataHelper extends DataSetObservable
       SQLiteDatabase database = connection.database;
       long ret = -1;
       if ( database != null && name != null ) {
-        Cursor cursor = database.query( PLOT_TABLE, new String[] { "id" },
-                             WHERE_SID_NAME,
-                             new String[] { Long.toString(sid), name },
+        Cursor cursor = database.query( LIVE_PLOTS, new String[] { "id" },
+                             "name=?", new String[]{ name },
                              null, null, null );
         if ( cursor != null ) {
           if (cursor.moveToFirst() ) ret = cursor.getLong(0);
@@ -5881,14 +5854,13 @@ public class DataHelper extends DataSetObservable
    * @param center_y    multileg xsection center Y
    * @param center_z    multileg xsection center Z
    */
-  private ContentValues makePlotContentValues( long sid, long id, String name, long plot_type, long status, String start, String view,
+  private ContentValues makePlotContentValues( long id, String name, long plot_type, long status, String start, String view,
                           double xoffset, double yoffset, double zoom, double azimuth, double clino,
                           String hide, String nick, int orientation, int maxscrap, double intercept,
                           double center_x, double center_y, double center_z )
   {
     ContentValues cv = new ContentValues();
-    cv.put( "surveyId", sid );
-    cv.put( "id",       id );
+    if (id != -1) cv.put("id",id);
     cv.put( "name",     name );
     cv.put( "type",     plot_type );
     cv.put( "status",   status );
@@ -5932,8 +5904,7 @@ public class DataHelper extends DataSetObservable
                    double xoffset, double yoffset, double zoom, double azimuth, double clino,
                    String hide, String nick, int orientation )
   {
-    if ( ! isSurveyMutable( sid, "insertPlot" ) ) return -1L;
-    return insertPlot( sid, id, name, plot_type, status, start, view, xoffset, yoffset, zoom, azimuth, clino, hide, nick, orientation, -1, 0, 0, 0 );
+    return insertPlot(sid,id,name,plot_type,status,start,view,xoffset,yoffset,zoom,azimuth,clino,hide,nick,orientation,-1,0,0,0);
   }
 
   /** insert a plot
@@ -5963,24 +5934,14 @@ public class DataHelper extends DataSetObservable
                    String hide, String nick, int orientation,
                    double intercept, double center_x, double center_y, double center_z )
   {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( ! isSurveyMutable( sid, "insertPlot" ) ) return -1L;
-      // TDLog.v( "DB insert plot " + name + " start " + start + " azimuth " + azimuth );
-      // TDLog.v( "insert plot <" + name + "> hide <" + hide + "> nick <" + nick + ">" );
-      if ( database == null ) return -1L;
-      long ret = getPlotId( sid, name );
-      if ( ret >= 0 ) return -1;
-      if ( view == null ) view = TDString.EMPTY;
-      if ( id == -1L ) id = nextLegacyId( PLOT_TABLE, sid );
-      // maxscrap = 0
-      ContentValues cv = makePlotContentValues( sid, id, name, plot_type, status, start, view, xoffset, yoffset, zoom, azimuth, clino, hide, nick, orientation, 0,
-                                                intercept, center_x, center_y, center_z );
-      if ( ! doInsert( sid, PLOT_TABLE, cv, "plot insert" ) ) { // failed
-        id = -1L;
-      }
-      return id;
-    }
+    if (!isSurveyMutable(sid,"insertPlot")) return -1;
+    return writeProject(sid,tx -> {
+      if (getPlotId(sid,name) >= 0) return -1L;
+      ContentValues cv = makePlotContentValues(id,name,plot_type,status,start,view == null ? "" : view,
+          xoffset,yoffset,zoom,azimuth,clino,hide,nick,orientation,0,intercept,center_x,center_y,center_z);
+      cv.put("ord",com.topodroid.store.PlotSchema.appendOrder(tx.db()));
+      return rowInsert(tx,PLOT_TABLE,cv);
+    });
   }
 
   /** move all shots records, starting with a given ID, from one survey to another
@@ -6222,34 +6183,12 @@ public class DataHelper extends DataSetObservable
    * @param sid    survey ID
    * @param name   plot name
    */
-  public boolean hasSurveyPlotName( long sid, String name )  { return hasName( sid, name, PLOT_TABLE ); }
-
-  /** @return true if the database table contains the given name
-   * @param sid    survey ID
-   * @param name   name
-   * @param table  table
-   */
-  private boolean hasName( long sid, String name, String table )
-  {
-    try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
-      if ( TDString.isNullOrEmpty( name ) ) return false;
-      if ( database == null ) {
-        TDLog.e( DeviceHelper.ERROR_NULL_DB + "DB data has name");
-        return false;
-      }
-      boolean ret = false;
-      Cursor cursor = null;
-      try {
-        String query = String.format( Locale.US,
-          "SELECT name FROM %s WHERE surveyId=%d AND ( name='%sp' COLLATE NOCASE OR name='%ss' COLLATE NOCASE)",
-          table, sid, name, name );
-        cursor = database.rawQuery( query, new String[] { } );
-        ret = (cursor != null && cursor.moveToFirst() );
-        // TDLog.v( query + " " + ret );
-      } catch ( SQLiteDiskIOException e ) { handleDiskIOError( e );
-      } finally { if (cursor != null && !cursor.isClosed()) cursor.close(); }
-      return ret;
+  public boolean hasSurveyPlotName(long sid,String name) {
+    if (TDString.isNullOrEmpty(name)) return false;
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.database == null) return false;
+      try (Cursor c = project.database.rawQuery("SELECT 1 FROM plot_live WHERE name COLLATE NOCASE IN (?,?) LIMIT 1",
+          new String[]{name+"p",name+"s"})) { return c.moveToFirst(); }
     }
   }
 
@@ -6740,16 +6679,16 @@ public class DataHelper extends DataSetObservable
          }
          if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
 
-         cursor = database.query( PLOT_TABLE,
+         cursor = database.query( LIVE_PLOTS,
                               mPlotFieldsFull,
-                              "surveyId=?", new String[] { Long.toString( sid ) },
+                              null, null,
                               null, null, null );
          if (cursor.moveToFirst()) {
            // TDLog.v("dump PLOT");
            do {
              pw.format(Locale.US,
                "INSERT into %s values( %d, %d, \"%s\", %d, %d, \"%s\", \"%s\", %.2f, %.2f, %.2f, %.2f, %.2f, \"%s\", \"%s\", %d, %d, %.2f, %.2f, %.2f, %.2f );\n",
-               PLOT_TABLE,
+               "plots",
                sid,
                cursor.getLong(0),    // plot id
                TDString.escape( cursor.getString(1) ),  // name
@@ -7041,6 +6980,7 @@ public class DataHelper extends DataSetObservable
            header.putAll(makeSurveyExtend(extend_ref));
            doUpdateSurvey(sid,header);
            ContentValues cv;
+           java.util.TreeMap<Long,ContentValues> archivePlots = new java.util.TreeMap<>();
            java.util.TreeMap<Long,ContentValues> archiveShots = new java.util.TreeMap<>();
            List<ContentValues> archiveOriginals = new ArrayList<>();
 
@@ -7109,7 +7049,7 @@ public class DataHelper extends DataSetObservable
                  database.insertOrThrow( PHOTO_TABLE, null, cv );
                }
              }
-	     else if ( table.equals(PLOT_TABLE) ) // ---------- PLOTS
+	     else if ( table.equals("plots") ) // ---------- PLOTS
 	     {
                // TDLog.v("DB PLOT table " + table + " id " + id + " v " + v );
                name         = TDString.unescape( scanline1.stringValue( ) );
@@ -7131,9 +7071,9 @@ public class DataHelper extends DataSetObservable
                double center_y = (db_version > 44)? scanline1.doubleValue( 0.0 ) : 0;
                double center_z = (db_version > 44)? scanline1.doubleValue( 0.0 ) : 0;
                // if ( insertPlot( sid, id, name, plot_type, status, start, view, xoffset, yoffset, zoom, azimuth, clino, hide, nick, orientation, false ) < 0 ) { success = false; }
-               cv = makePlotContentValues( sid, id, name, plot_type, status, start, view, xoffset, yoffset, zoom, azimuth, clino, hide, nick, orientation, maxscrap, intercept,
+               cv = makePlotContentValues( id, name, plot_type, status, start, view, xoffset, yoffset, zoom, azimuth, clino, hide, nick, orientation, maxscrap, intercept,
                                            center_x, center_y, center_z );
-               database.insertOrThrow( PLOT_TABLE, null, cv );
+               if (archivePlots.put(id,cv)!=null) throw new StoreException("Duplicate archive plot ID "+id);
                // TDLog.v( "DB load from file plot " + sid + " " + id + " " + start + " " + name + " success " + success );
    
              }
@@ -7302,6 +7242,12 @@ public class DataHelper extends DataSetObservable
            }
            project.store.write(tx -> {
              String order = OrderKey.first();
+             String plotOrder = OrderKey.first();
+             for (ContentValues plot : archivePlots.values()) {
+               plot.put("ord",plotOrder);
+               rowInsert(tx,PLOT_TABLE,plot);
+               plotOrder = OrderKey.after(plotOrder);
+             }
              for (ContentValues shot : archiveShots.values()) {
                shot.put("ord",order);
                rowInsert(tx,SHOT_TABLE,shot);

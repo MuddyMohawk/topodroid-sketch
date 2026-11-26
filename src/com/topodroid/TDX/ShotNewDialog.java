@@ -418,7 +418,7 @@ class ShotNewDialog extends MyDialog
       TDToast.makeBad(R.string.illegal_data_value);
       return null;
     }
-    return TopoDroidApp.mData.writeShots(TDInstance.sid,tx -> {
+    return TopoDroidApp.mData.writeProject(TDInstance.sid,tx -> {
       if (back != null) insertReading(to,from,back,backExtend,DBlock.FLAG_BACKSHOT,null);
       return forward ? insertReading(from,to,main,extend,DBlock.FLAG_SURVEY,splayStation)
           : insertReading(to,from,main,backExtend,DBlock.FLAG_SURVEY,splayStation);

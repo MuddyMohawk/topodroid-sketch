@@ -985,7 +985,7 @@ public class SurveyWindow extends Activity
         for (List<StationMap> pass : java.util.Arrays.asList(tmp_map1,tmp_map2)) {
           mApp_mData.remapStationNames(TDInstance.sid,pass);
           for (StationMap sm : pass) for (String stem : new String[]{"xs-","xh-"}) {
-            tx.db().execSQL("UPDATE plots SET name=? WHERE name=?",new Object[]{stem+sm.mTo,stem+sm.mFrom});
+            mApp_mData.renameSectionPlots(tx,stem+sm.mFrom,stem+sm.mTo);
           }
         }
         return null;

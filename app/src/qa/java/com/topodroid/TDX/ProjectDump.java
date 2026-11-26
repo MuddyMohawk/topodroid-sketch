@@ -106,7 +106,7 @@ final class ProjectDump {
     try (Cursor row = db.query("shot_original",null,null,null,null,null, "shot_id, distance, bearing, clino, depth, datamode")) {
       while (row.moveToNext()) line("ORIGINAL shot=" + shot(number(row,"shot_id")) + fields(row,"d=distance b=bearing c=clino depth datamode"));
     }
-    try (Cursor row = rows("plots", "name")) {
+    try (Cursor row = db.query("plot_live",null,null,null,null,null,"name")) {
       while (row.moveToNext()) plotNames.put(number(row,"id"), string(row,"name"));
     }
     try (Cursor row = rows("stations", "name")) {
@@ -129,7 +129,7 @@ final class ProjectDump {
       while (row.moveToNext()) line("FIXED" + fields(row,"station lon=longitude lat=latitude alt=altitude altimetric comment status source cs_name cs_longitude cs_latitude cs_altitude cs_decimals convergence accuracy accuracy_v m_to_units m_to_vunits"));
     }
     sketchOrder();
-    try (Cursor row = rows("plots", "name")) {
+    try (Cursor row = db.query("plot_live",null,null,null,null,null,"name")) {
       while (row.moveToNext()) {
         String name = string(row,"name");
         String start = string(row,"start");

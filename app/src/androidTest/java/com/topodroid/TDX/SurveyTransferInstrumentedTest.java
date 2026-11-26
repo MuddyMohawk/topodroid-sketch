@@ -54,6 +54,15 @@ public class SurveyTransferInstrumentedTest {
     File frozen = SketchManagementService.drawingFile("Source","mainp");
     ProjectDumpFixtures.write(frozen,drawing);
     long plot = data.insertPlot(oldSid,7,"mainp",com.topodroid.types.PlotType.PLOT_PLAN,0,"B","",0,0,1,0,0,"","",0);
+    long section = data.insertPlot(oldSid,-1,"xs-B",com.topodroid.types.PlotType.PLOT_X_SECTION,0,"B","",0,0,1,0,0,"","",0);
+    SectionReferenceSelection choices = new SectionReferenceSelection();
+    choices.setStation("B",true);
+    choices.setSplays("B",false);
+    choices.showOutOfPlane=false;
+    assertTrue(SectionReferenceRepository.save(data,oldSid,section,choices));
+    String sourceKey=SectionReferenceRepository.key(oldSid,section);
+    String targetKey=SectionReferenceRepository.key(newSid,section);
+    String saved=data.getValue(sourceKey);
     try (ProjectStore source = ProjectStore.open(ProjectRegistry.file(root,"Source"));
          ProjectStore target = ProjectStore.open(ProjectRegistry.file(root,"Target"))) {
       com.topodroid.store.SketchImport.importPlot(source,plot,frozen);
@@ -65,10 +74,22 @@ public class SurveyTransferInstrumentedTest {
       assertTrue(count>0);
       assertEquals(count,scalar(target.db(),live));
       source.db().execSQL("DROP TRIGGER fail_split");
+      assertEquals(saved,data.getValue(targetKey));
+      data.setValue(targetKey,"changed");
+      assertFalse(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
+      assertNotNull(data.getPlotInfo(oldSid,section));
+      assertEquals(saved,data.getValue(sourceKey));
+      assertEquals(count,scalar(source.db(),live));
+      data.setValue(targetKey,saved);
       assertTrue(SurveyTransfer.move(source,target,oldSid,newSid,40,true));
       assertEquals(0,scalar(source.db(),live));
       assertEquals(count,scalar(target.db(),live));
-      assertEquals(count,scalar(source.db(),"SELECT count(*) FROM sketch_item WHERE deleted=1"));
+      assertEquals(count,scalar(source.db(),"SELECT count(*) FROM sketch_item s JOIN plot p ON s.plot_id=p.id WHERE s.deleted=1 AND p.deleted=1"));
+      assertEquals(0,scalar(source.db(),"SELECT count(*) FROM plot_live"));
+      assertNull(data.getPlotInfo(oldSid,plot));
+      assertNull(data.getValue(sourceKey));
+      assertEquals(saved,data.getValue(targetKey));
+      assertNotNull(data.getPlotInfo(newSid,plot));
       assertArrayEquals(drawing,LegacySketchJournalFixture.read(frozen));
       assertFalse(SketchManagementService.drawingFile("Target","mainp").exists());
     }

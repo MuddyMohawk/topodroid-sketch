@@ -28,6 +28,7 @@ public class PlotInfo
   int type;      // type of the plot
   String start;  // reference station (origin), shots IDs (multileg xsection)
   String view;   // viewed station [leg xsections], barrier [plan/profile], empty (multileg xsection)
+  String order;
   String hide;   // hiding stations [plan/profile], parent plot [xsections]
   String nick;   // comment (xsections)
   float xoffset; // display X-offset

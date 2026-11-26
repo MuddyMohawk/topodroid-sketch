@@ -9,7 +9,7 @@
 
 - From project schema v5, native ZIPs number shots from 1 in survey-list order. Shot attachments, original measurements, scan heads, multi-leg section definitions and fitted bedding sources use the corresponding archive numbers. Raw CSV retains the project shot IDs.
 
-- Native Sketch ZIPs carry sketch ordering in optional `sketch_order.json`, keyed by plan plot names and including deleted pairs. Import resolves names to local IDs; missing or invalid ordering falls back to ID order. A future Vanilla conversion may omit this presentation metadata.
+- Native Sketch ZIPs carry sketch ordering in optional `sketch_order.json`, keyed by plan plot names and including recoverable deleted pairs. From project schema v8, plot order is stored in `plot.ord`. Permanent removals retain drawing history in the project and are omitted from ZIP plot records. Import resolves the listed names to local IDs and falls back to plot ID order when the sidecar is missing or invalid. A future Vanilla conversion may omit this presentation metadata.
 
 - Large PNG exports created before bounded raster rendering can omit area fills on older Android; regenerate affected PNGs from the original sketches before using them for interchange.
 

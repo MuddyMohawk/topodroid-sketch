@@ -52,7 +52,7 @@ public final class SketchImport {
     String[] plot = {Long.toString(plotId)};
     store.write(tx -> {
       SQLiteDatabase db = tx.db();
-      try (Cursor c = db.rawQuery("SELECT 1 FROM plots WHERE id=?", plot)) {
+      try (Cursor c = db.rawQuery("SELECT 1 FROM plot_live WHERE id=?", plot)) {
         if (!c.moveToFirst() || c.moveToNext()) throw new IOException("Expected one plot for " + name);
       }
       boolean present;

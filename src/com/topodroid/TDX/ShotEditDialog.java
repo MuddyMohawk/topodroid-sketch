@@ -645,7 +645,7 @@ class ShotEditDialog extends MyDialog
   private boolean saveDBlock()
   {
     try {
-      return TopoDroidApp.mData.writeShots(TDInstance.sid,tx -> saveEdits());
+      return TopoDroidApp.mData.writeProject(TDInstance.sid,tx -> saveEdits());
     } catch (com.topodroid.store.StoreException failure) {
       mParent.updateDisplay();
       DBlock stored = TopoDroidApp.mData.selectShot(mBlk.mId,TDInstance.sid);

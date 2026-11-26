@@ -2717,7 +2717,7 @@ public class ShotWindow extends Activity
   private void doRenumberBlocks( List< DBlock > blks, String from, String to )  // RENUMBER SELECTED BLOCKS
   {
     try {
-      mApp_mData.writeShots(TDInstance.sid,tx -> {
+      mApp_mData.writeProject(TDInstance.sid,tx -> {
         renumberSelection(blks,from,to);
         return null;
       });
@@ -3274,8 +3274,12 @@ public class ShotWindow extends Activity
 
   void deletePlot( long pid1, long pid2 )
   {
-    mApp_mData.deletePlot( pid1, TDInstance.sid );
-    mApp_mData.deletePlot( pid2, TDInstance.sid );
+    final long sid = TDInstance.sid;
+    mApp_mData.writeProject(sid,tx -> {
+      mApp_mData.deletePlot(pid1,sid);
+      mApp_mData.deletePlot(pid2,sid);
+      return null;
+    });
     // FIXME NOTIFY
   }
 

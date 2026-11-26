@@ -47,25 +47,6 @@ final class SketchSummary
     return result;
   }
 
-  static List<Long> order(String stored, List<SketchSummary> sketches) {
-    Set<Long> remaining = new LinkedHashSet<>();
-    for (SketchSummary sketch : sketches) remaining.add(sketch.id());
-    List<Long> result = new ArrayList<>();
-    if (stored != null && stored.startsWith("1:")) {
-      try {
-        for (String token : stored.substring(2).split(",")) {
-          if (token.isEmpty()) continue;
-          long id = Long.parseLong(token);
-          if (remaining.remove(id)) result.add(id);
-        }
-      } catch (NumberFormatException e) {
-        result.clear(); remaining.clear();
-        for (SketchSummary sketch : sketches) remaining.add(sketch.id());
-      }
-    }
-    result.addAll(remaining);
-    return result;
-  }
   static String encodeOrder(List<Long> ids) {
     StringBuilder value = new StringBuilder("1:");
     for (long id : ids) value.append(id).append(',');

@@ -40,7 +40,7 @@ public class ProjectRevisionInstrumentedTest {
       assertTrue(shot > 0 && store.revision() > before);
       raisesRevision(store, () -> data.updateShotDistanceBearingClino(shot,sid,7f,8f,9f));
       raisesRevision(store, () -> data.insertStation(sid,"B","Revised station",1,"B","mark"));
-      long plot = scalar(store,"SELECT id FROM plots LIMIT 1");
+      long plot = scalar(store,"SELECT id FROM plot_live LIMIT 1");
       raisesRevision(store, () -> data.updatePlot(plot,sid,1,2,0.75));
       long photo = scalar(store,"SELECT id FROM photos LIMIT 1");
       raisesRevision(store, () -> data.deletePhotoRecord(sid,photo));

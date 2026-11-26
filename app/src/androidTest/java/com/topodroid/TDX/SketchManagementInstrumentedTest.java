@@ -112,6 +112,60 @@ public class SketchManagementInstrumentedTest {
     }
   }
 
+  @Test public void failedPairCreationAndReorderLeaveBothViewsAndTheListIntact() throws Exception {
+    SketchSummary first=create("first"),second=create("second");
+    try (com.topodroid.store.ProjectRegistry.Connection p=data.db(sid)) {
+      p.database.execSQL("CREATE TEMP TRIGGER fail_profile BEFORE INSERT ON plot WHEN NEW.name='thirds'"
+          +" BEGIN SELECT RAISE(ABORT,'injected profile failure'); END");
+      try { create("third"); fail("Pair creation should fail"); } catch (IOException expected) { }
+      assertNull(data.getPlotInfo(sid,"thirdp"));
+      assertNull(data.getPlotInfo(sid,"thirds"));
+      p.database.execSQL("CREATE TEMP TRIGGER fail_order BEFORE UPDATE OF ord ON plot WHEN NEW.id="+first.id()
+          +" BEGIN SELECT RAISE(ABORT,'injected reorder failure'); END");
+      String before=SketchManagementService.exportArchive(data,sid);
+      try { service.reorder(Arrays.asList(second.id(),first.id())); fail("Reorder should fail"); }
+      catch (IOException expected) { }
+      assertEquals(before,SketchManagementService.exportArchive(data,sid));
+    }
+  }
+
+  @Test public void permanentSectionRemovalKeepsHistoryAndExcludesTheOwnerFromNativeZip() throws Exception {
+    create("main");
+    long id=section("xx0",(int)PlotType.PLOT_SECTION,"mainp");
+    PlotInfo plot=data.getPlotInfo(sid,id);
+    write(plot,name+"-xx0");
+    try (com.topodroid.store.ProjectRegistry.Connection p=data.db(sid)) {
+      p.database.execSQL("CREATE TEMP TRIGGER fail_retire BEFORE UPDATE OF deleted ON plot"
+          +" BEGIN SELECT RAISE(ABORT,'injected removal failure'); END");
+      try { data.dropPlot(id,sid); fail("Removal should fail"); } catch (com.topodroid.store.StoreException expected) { }
+      assertNotNull(data.getPlotInfo(sid,id));
+      assertItems(LegacySketchJournalFixture.read(drawing("xx0")),plot);
+      p.database.execSQL("DROP TRIGGER fail_retire");
+      data.dropPlot(id,sid);
+      assertNull(data.getPlotInfo(sid,id));
+      try (android.database.Cursor c=p.database.rawQuery("SELECT count(*),min(s.deleted),min(p.deleted) FROM sketch_item s"
+          +" JOIN plot p ON p.id=s.plot_id WHERE p.id=?",new String[]{Long.toString(id)})) {
+        assertTrue(c.moveToFirst()); assertTrue(c.getInt(0)>0);
+        assertEquals(1,c.getInt(1)); assertEquals(1,c.getInt(2));
+      }
+    }
+    File archive=new File(QaFixtureRule.root(),"removed-section.zip");
+    assertTrue(new Archiver().archiveSurvey((TopoDroidApp)InstrumentationRegistry.getInstrumentation()
+        .getTargetContext().getApplicationContext(),android.net.Uri.fromFile(archive)));
+    try (java.util.zip.ZipFile zip=new java.util.zip.ZipFile(archive)) {
+      assertNull(zip.getEntry(name+"-xx0.tdr"));
+      try (InputStream in=zip.getInputStream(zip.getEntry("survey.sql"))) {
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        ProjectDumpFixtures.copy(in,bytes);
+        String sql=bytes.toString("UTF-8");
+        assertTrue(sql.contains("INSERT into plots"));
+        assertFalse(sql.contains("\"xx0\""));
+      }
+    }
+    long replacement=section("xx0",(int)PlotType.PLOT_SECTION,"mainp");
+    assertTrue(replacement>id);
+  }
+
   @Test public void renamePreservesSectionsBackupsAndRollsBackFileFailure() throws Exception {
     SketchSummary sketch=create("old"),retained=create("retained");
     long privateId=section("xs-A-oldp",(int)PlotType.PLOT_X_SECTION,"oldp");
@@ -127,7 +181,7 @@ public class SketchManagementInstrumentedTest {
     File photo=new File(photos,"xs-A-oldp.jpg"); LegacySketchJournalFixture.write(photo,new byte[]{1,2,3});
     service.setDeleted(retained.id(),true);
     try (com.topodroid.store.ProjectRegistry.Connection project=data.db(sid)) {
-      project.database.execSQL("CREATE TEMP TRIGGER fail_edit BEFORE UPDATE ON plots BEGIN SELECT RAISE(ABORT,'injected rename failure'); END");
+      project.database.execSQL("CREATE TEMP TRIGGER fail_edit BEFORE UPDATE ON plot BEGIN SELECT RAISE(ABORT,'injected rename failure'); END");
     try { service.edit(edit(sketch,"new","A")); fail(); } catch(IOException expected) { }
       project.database.execSQL("DROP TRIGGER fail_edit");
     }

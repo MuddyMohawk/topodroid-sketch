@@ -35,10 +35,10 @@ public class SketchManagementTest {
     assertFalse(SketchDraft.editing(saved).hasEdits(saved.name,saved.origin()));
   }
   @Test public void orderRetainsIdentityAndAppendsUnlistedSketches() {
-    assertEquals(Arrays.asList(9L,2L),SketchSummary.order("1:9,999,9,",pairs()));
-    assertEquals(Arrays.asList(2L,9L),SketchSummary.order("1:9,broken",pairs()));
+    assertEquals(Arrays.asList(9L,2L),com.topodroid.store.PlotSchema.legacyOrder("1:9,999,9,",Arrays.asList(2L,9L)));
+    assertEquals(Arrays.asList(2L,9L),com.topodroid.store.PlotSchema.legacyOrder("1:9,broken",Arrays.asList(2L,9L)));
     List<SketchSummary> renamed=pairs(); renamed.get(0).plan.name="renamedp";
-    assertEquals(Arrays.asList(9L,2L),SketchSummary.order(SketchSummary.encodeOrder(Arrays.asList(9L,2L)),renamed));
+    assertEquals(Arrays.asList(9L,2L),com.topodroid.store.PlotSchema.legacyOrder(SketchSummary.encodeOrder(Arrays.asList(9L,2L)),Arrays.asList(renamed.get(0).id(),renamed.get(1).id())));
   }
   @Test public void capturedSaveRejectsRenamedDeletedAndDifferentSurveyRows() {
     PlotInfo plot=SketchManagementFixtures.plot(2,"onep",1); SketchSaveIdentity saved=new SketchSaveIdentity(plot);

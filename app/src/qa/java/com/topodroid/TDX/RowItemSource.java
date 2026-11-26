@@ -17,7 +17,7 @@ final class RowItemSource implements SketchItemSource {
     String id;
     int version;
     boolean hasItems;
-    try (Cursor c = db.rawQuery("SELECT p.id,EXISTS(SELECT 1 FROM sketch_item s WHERE s.plot_id=p.id),i.source_codec FROM plots p LEFT JOIN sketch_import i ON i.plot_id=p.id"
+    try (Cursor c = db.rawQuery("SELECT p.id,EXISTS(SELECT 1 FROM sketch_item s WHERE s.plot_id=p.id),i.source_codec FROM plot_live p LEFT JOIN sketch_import i ON i.plot_id=p.id"
         + " WHERE p.name=?", new String[]{plot})) {
       if (!c.moveToFirst()) throw new IOException("Unknown plot: " + plot);
       id = c.getString(0);

@@ -146,7 +146,7 @@ public final class SketchPersistence {
     }
     if (edits.isEmpty()) return;
     store.write(tx -> {
-      try (Cursor c = tx.db().rawQuery("SELECT 1 FROM plots WHERE id=? AND status=0", new String[]{Long.toString(plot)})) {
+      try (Cursor c = tx.db().rawQuery("SELECT 1 FROM plot_live WHERE id=? AND status=0", new String[]{Long.toString(plot)})) {
         if (!c.moveToFirst() || !SketchCutover.usesRows(tx.db())) throw new StoreException("Sketch is no longer editable");
       }
       for (Edit edit : edits) {

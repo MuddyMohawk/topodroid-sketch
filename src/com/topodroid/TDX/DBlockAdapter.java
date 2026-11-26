@@ -269,7 +269,7 @@ class DBlockAdapter extends ArrayAdapter< DBlock >
     // TDLog.v("add offset " + offset );
     boolean tamper = Math.abs( offset ) > 0.1;
     long sid = TDInstance.sid;
-    data_helper.writeShots(sid,tx -> {
+    data_helper.writeProject(sid,tx -> {
       for (DBlock blk : mSelect) {
         if (tamper && !blk.isManual() && !blk.isTampered()) data_helper.saveUntouchedMeasurement(sid,blk,false);
         data_helper.updateShotDistance(blk.mId,sid,blk.mLength+offset);

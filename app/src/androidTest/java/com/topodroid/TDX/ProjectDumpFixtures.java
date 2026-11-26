@@ -276,6 +276,9 @@ final class ProjectDumpFixtures {
             if ("surveys".equals(table)) {
               source = "survey";
               columns.set(columns.indexOf("id"),owner);
+            } else if ("plots".equals(table)) {
+              source = "plot_live";
+              columns.set(columns.indexOf("surveyId"),owner);
             } else if ("shots".equals(table) || "originals".equals(table)) {
               source = "shots".equals(table) ? "shot" : "shot_original";
               columns.set(columns.indexOf("surveyId"),owner);
@@ -283,6 +286,11 @@ final class ProjectDumpFixtures {
             }
             db.execSQL("INSERT INTO main."+table+" ("+names+") SELECT "+android.text.TextUtils.join(",",columns)+" FROM project."+source);
           }
+          // The v60 global database stores the user-visible sketch order by representative ID.
+          long sid = TopoDroidApp.mData.getSurveyId(survey);
+          java.util.List<Long> order = new java.util.ArrayList<>();
+          for (SketchSummary sketch : new SketchManagementService(TopoDroidApp.mData,sid).list()) order.add(sketch.id());
+          db.execSQL("INSERT INTO main.configs(key,value) VALUES (?,?)",new Object[]{"sketch_order:"+sid,SketchSummary.encodeOrder(order)});
           db.execSQL("DETACH DATABASE project");
         }
         db.execSQL("ATTACH DATABASE ? AS catalog",new Object[]{new File(root,"catalog.sqlite").getPath()});

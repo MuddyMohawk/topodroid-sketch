@@ -26,7 +26,7 @@ public final class SketchCutover {
 
   private static Map<Long,String> plots(SQLiteDatabase db) throws IOException {
     Map<Long,String> plots = new LinkedHashMap<>();
-    try (Cursor c = db.rawQuery("SELECT id,name FROM plots ORDER BY id", null)) {
+    try (Cursor c = db.rawQuery("SELECT id,name FROM plot_live ORDER BY id", null)) {
       while (c.moveToNext()) {
         if (c.isNull(0) || c.isNull(1) || plots.put(c.getLong(0), c.getString(1)) != null)
           throw new IOException("Cannot identify a unique plot for sketch import");
@@ -45,7 +45,7 @@ public final class SketchCutover {
   public static String changedFileWarning(ProjectStore store, File directory) {
     String file = store.read(db -> {
       try (Cursor c = db.rawQuery("SELECT i.source,i.source_size,p.name FROM sketch_import i"
-          + " JOIN plots p ON p.id=i.plot_id WHERE EXISTS (SELECT 1 FROM meta WHERE key='sketch_cutover_from_files')"
+          + " JOIN plot_live p ON p.id=i.plot_id WHERE EXISTS (SELECT 1 FROM meta WHERE key='sketch_cutover_from_files')"
           + " AND NOT EXISTS (SELECT 1 FROM meta WHERE key='sketch_file_warning')", null)) {
         while (c.moveToNext()) {
           String name = c.isNull(1) ? directory.getParentFile().getName()+"-"+c.getString(2)+".tdr" : c.getString(0);

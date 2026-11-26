@@ -18,7 +18,7 @@ import java.util.TreeSet;
 
 /** The folder and project database are authoritative. The catalog supplies work-folder lookups. */
 public final class ProjectRegistry implements Closeable {
-  private static final String[] CHILD_TABLES = {"fixeds","stations","plots","photos","sensors","audios"};
+  private static final String[] CHILD_TABLES = {"fixeds","stations","photos","sensors","audios"};
   final File root;
   final String appVersion;
   private final SQLiteDatabase catalog;

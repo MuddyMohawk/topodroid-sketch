@@ -115,9 +115,9 @@ final class SurveyTransfer {
           }
         }
         copyMeasurements(targetTx);
-        if (split) { copyRows("stations"); copyRows("fixeds"); copyRows("plots"); }
+        if (split) { copyRows("stations",targetTx); copyRows("fixeds",targetTx); copyRows("plot",targetTx); }
         if (split) copyDrawings();
-        copyRows("photos"); copyRows("audios"); copyRows("sensors");
+        copyRows("photos",targetTx); copyRows("audios",targetTx); copyRows("sensors",targetTx);
         for (Map.Entry<File,File> file : files.entrySet()) copyFile(file.getKey(),file.getValue());
         if (!retry) {
           JSONArray pending = new JSONArray();
@@ -133,6 +133,7 @@ final class SurveyTransfer {
       if (!plots.isEmpty()) fromStore.write(tx -> {
         for (long plot : plots) {
           ProjectDrawings.removeItems(tx,plot);
+          DataHelper.rowDelete(tx,SectionReferenceRepository.key(oldSid,plot));
           tx.db().delete("sketch_import","plot_id=?",new String[]{Long.toString(plot)});
         }
         return null;
@@ -143,6 +144,7 @@ final class SurveyTransfer {
       }
       for (Map.Entry<String,List<Long>> t : copied.entrySet()) {
         for (long row : t.getValue()) {
+          if (t.getKey().equals("plot")) { DataHelper.retirePlot(sourceTx,row); continue; }
           if (source.delete(t.getKey(),"rowid=?",new String[]{Long.toString(row)}) != 1)
             throw new IllegalStateException("Source row changed during transfer");
         }
@@ -164,14 +166,33 @@ final class SurveyTransfer {
   }
 
   /** Check the installed destination rows before the source transaction is allowed to remove anything. */
+  private void copySectionChoices(Tx tx,long plot) throws IOException {
+    String[] from = {SectionReferenceRepository.key(oldSid,plot)};
+    String[] to = {SectionReferenceRepository.key(sid,plot)};
+    try (Cursor original = source.query("configs",new String[]{"value"},"key=?",from,null,null,null)) {
+      boolean present = original.moveToFirst();
+      if (present && !retry) {
+        ContentValues setting = new ContentValues();
+        setting.put("key",to[0]);
+        setting.put("value",original.getString(0));
+        DataHelper.rowInsert(tx,"configs",setting);
+      }
+      try (Cursor installed = target.query("configs",new String[]{"value"},"key=?",to,null,null,null)) {
+        if (installed.moveToFirst()!=present || (present && !java.util.Objects.equals(original.getString(0),installed.getString(0))))
+          throw new IOException("Destination section visibility differs from the source");
+      }
+    }
+  }
+
   private void copyDrawings() {
     Map<String,String> names = new HashMap<>();
     for (long plot : plots) {
-      String name = scalar(source,"SELECT name FROM plots WHERE id=?",Long.toString(plot));
+      String name = scalar(source,"SELECT name FROM plot_live WHERE id=?",Long.toString(plot));
       names.put(fromDir.getName()+"-"+name,toDir.getName()+"-"+name);
     }
     toStore.write(tx -> {
       for (long plot : plots) {
+        copySectionChoices(tx,plot);
         String[] args = {Long.toString(plot)};
         String query = "SELECT scrap,ord,codec,kind,symbol,data,link_photo_id,link_audio_id,link_asset_id FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid";
         try (Cursor original = source.rawQuery(query,args)) {
@@ -239,7 +260,7 @@ final class SurveyTransfer {
         if (photo != null && photo > 0) stationPhotos.add(photo);
         return true;
       case "fixeds": return stations.contains(row.getAsString("station"));
-      case "plots":
+      case "plot":
         String start = row.getAsString("start");
         long plotType = row.getAsLong("type");
         String view = row.getAsString("view");
@@ -329,14 +350,16 @@ final class SurveyTransfer {
     stations.remove(null);
   }
 
-  private void copyRows(String table) throws IOException {
+  private void copyRows(String table,Tx targetTx) throws IOException {
     List<Long> rows = new ArrayList<>();
     copied.put(table,rows);
-    try (Cursor c=source.rawQuery("SELECT rowid AS source_row,* FROM "+table+" WHERE surveyId=?",new String[]{Long.toString(oldSid)})) {
+    boolean isPlot = table.equals("plot");
+    String query = isPlot ? "SELECT id AS source_row,* FROM plot_live ORDER BY ord,id" : "SELECT rowid AS source_row,* FROM "+table+" WHERE surveyId=?";
+    try (Cursor c=source.rawQuery(query,isPlot ? null : new String[]{Long.toString(oldSid)})) {
       while (c.moveToNext()) {
         ContentValues row=values(c);
         if (!select(table,row)) continue;
-        row.put("surveyId",sid);
+        if (!isPlot) row.put("surveyId",sid);
         String key=table.equals("stations") ? "name" : "id";
         String where=key+"=?";
         String[] args={row.getAsString(key)};
@@ -346,7 +369,7 @@ final class SurveyTransfer {
               throw new IOException("Conflicting "+table+" record "+args[0]+" in destination survey");
           } else {
             if (retry) throw new IOException("Destination record changed during transfer");
-            long inserted=target.insertOrThrow(table,null,row);
+            long inserted=isPlot ? DataHelper.rowInsert(targetTx,table,row) : target.insertOrThrow(table,null,row);
             try (Cursor check=target.rawQuery("SELECT * FROM "+table+" WHERE rowid=?",new String[]{Long.toString(inserted)})) {
               if (!check.moveToFirst() || !row.equals(values(check))) throw new IOException("Could not verify transferred "+table+" record");
             }

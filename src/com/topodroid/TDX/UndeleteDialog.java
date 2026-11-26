@@ -216,7 +216,7 @@ class UndeleteDialog extends MyDialog
     // TDLog.v("Append buffer " + mDBlockBuffer.size() );
     if ( mDBlockBuffer == null || mDBlockBuffer.size() == 0 ) return;
     if ( mCBbufferSorted.isChecked() ) mDBlockBuffer.sort();
-    mData.writeShots(mSid,tx -> {
+    mData.writeProject(mSid,tx -> {
       long first = -1L;
       for (DBlock block : mDBlockBuffer.getBuffer()) {
         long id = mData.insertDBlockShot(mSid,block);
@@ -254,7 +254,7 @@ class UndeleteDialog extends MyDialog
 
   private boolean recoverShots(java.util.List<UndeleteItem> selected) {
     if (selected == null) return false;
-    return mData.writeShots(mSid,tx -> {
+    return mData.writeProject(mSid,tx -> {
       boolean recovered = false;
       for (UndeleteItem item : selected) {
         if (item.flag) {

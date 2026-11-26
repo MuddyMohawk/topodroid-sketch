@@ -89,7 +89,7 @@ public class ProjectAssetsInstrumentedTest {
   }
 
   private static long sectionId(SQLiteDatabase db, String name) {
-    try (Cursor c = db.rawQuery("SELECT id FROM plots WHERE name=?", new String[]{name})) {
+    try (Cursor c = db.rawQuery("SELECT id FROM plot_live WHERE name=?", new String[]{name})) {
       assertTrue(c.moveToFirst());
       return c.getLong(0);
     }
@@ -97,7 +97,7 @@ public class ProjectAssetsInstrumentedTest {
 
   private static void assertSection(ProjectStore project, long id, byte[] jpg, byte[] png) throws IOException {
     AssetStore assets = new AssetStore(project);
-    try (Cursor c = project.db().rawQuery("SELECT section_jpg_asset_id,section_png_asset_id FROM plots WHERE id=?",
+    try (Cursor c = project.db().rawQuery("SELECT section_jpg_asset_id,section_png_asset_id FROM plot_live WHERE id=?",
         new String[]{Long.toString(id)})) {
       assertTrue(c.moveToFirst());
       assertNotEquals(c.getLong(0),c.getLong(1));

@@ -2220,7 +2220,7 @@ public class TopoDroidApp extends Application
   boolean assignStationsAfter( DBlock blk0, List< DBlock > list )
   {
     long sid = TDInstance.sid;
-    return mData.writeShots(sid,tx -> assignStationsAfter(sid, blk0, list));
+    return mData.writeProject(sid,tx -> assignStationsAfter(sid, blk0, list));
   }
 
   private boolean assignStationsAfter(long sid, DBlock blk0, List< DBlock > list)
@@ -2253,7 +2253,7 @@ public class TopoDroidApp extends Application
   boolean assignStationsAll( List< DBlock > list )
   {
     long sid = TDInstance.sid;
-    return mData.writeShots(sid,tx -> assignStationsAll(sid, list));
+    return mData.writeProject(sid,tx -> assignStationsAll(sid, list));
   }
 
   private boolean assignStationsAll(long sid, List< DBlock > list)
@@ -2544,7 +2544,7 @@ public class TopoDroidApp extends Application
   long insertLRUDatStation( long at, String splay_station, float bearing, float clino, String left, String right, String up, String down )
   {
     long sid = TDInstance.sid;
-    return mData.writeShots(sid,tx -> addManualSplays(sid,at,splay_station,left,right,up,down,bearing,false,true));
+    return mData.writeProject(sid,tx -> addManualSplays(sid,at,splay_station,left,right,up,down,bearing,false,true));
   }
 
   /**
@@ -2560,7 +2560,7 @@ public class TopoDroidApp extends Application
   long insertDuplicateLeg( String from, String to, float distance, float bearing, float clino, int extend )
   {
     long sid = TDInstance.sid;
-    return mData.writeShots(sid,tx -> insertDuplicateLeg(sid, from, to, distance, bearing, clino, extend));
+    return mData.writeProject(sid,tx -> insertDuplicateLeg(sid, from, to, distance, bearing, clino, extend));
   }
 
   private long insertDuplicateLeg(long sid, String from, String to, float distance, float bearing, float clino, int extend)
@@ -2749,7 +2749,7 @@ public class TopoDroidApp extends Application
                            String splay_station )
   {
     long sid = TDInstance.sid;
-    return mData.writeShots(sid,tx -> insertManualShot(sid, at, from, to, distance, bearing, clino, extend0, flag0, left, right, up, down, splay_station));
+    return mData.writeProject(sid,tx -> insertManualShot(sid, at, from, to, distance, bearing, clino, extend0, flag0, left, right, up, down, splay_station));
   }
 
   static boolean validManualReading(float distance,float bearing,float clino) {

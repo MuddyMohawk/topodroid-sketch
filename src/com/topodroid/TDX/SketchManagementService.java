@@ -14,10 +14,9 @@ final class SketchManagementService {
   final DataHelper data;
   final long sid;
   SketchManagementService(DataHelper data, long sid) { this.data = data; this.sid = sid; }
-  static String orderKey(long sid) { return "sketch_order:"+sid; }
   static String recentKey(long sid) { return "sketch_recent:"+sid; }
   static String commitKey(long sid) { return "sketch_commit:"+sid; }
-  static String[] configKeys(long sid) { return new String[]{orderKey(sid),recentKey(sid),commitKey(sid)}; }
+  static String[] configKeys(long sid) { return new String[]{recentKey(sid),commitKey(sid)}; }
   private SurveyInfo survey() throws IOException {
     SurveyInfo info = data.selectSurveyInfo(sid);
     if (info == null) throw new IOException("Survey is no longer available");
@@ -51,10 +50,8 @@ final class SketchManagementService {
     Set<Long> deleted = new HashSet<>();
     for (PlotInfo plot : data.selectAllPlots(sid,TDStatus.DELETED)) deleted.add(plot.id);
     List<SketchSummary> all = SketchSummary.pair(data.selectAllPlots(sid),deleted);
-    List<Long> order = SketchSummary.order(data.getValue(orderKey(sid)),all);
-    Map<Long,Integer> positions = new HashMap<>();
-    for (int i=0;i<order.size();i++) positions.put(order.get(i),i);
-    all.sort(Comparator.comparingInt(s -> positions.get(s.id())));
+    all.sort(Comparator.comparing((SketchSummary s) -> (s.plan == null ? s.profile : s.plan).order)
+        .thenComparingLong(SketchSummary::id));
     return all;
   }
   SketchSummary find(long id) throws IOException {
@@ -118,8 +115,6 @@ final class SketchManagementService {
         long s = data.insertPlot(sid,-1,draft.name+"s",draft.projected ? PlotType.PLOT_PROJECTED : PlotType.PLOT_EXTENDED,
           0,draft.origin,"",0,0,TopoDroidApp.mScaleFactor,draft.projected ? draft.azimuth : 0,draft.projected ? draft.oblique : 0,"","",0);
         if (p < 0 || s < 0) throw new IOException("Unable to create both sketch views");
-        List<Long> order = new ArrayList<>(); for (SketchSummary item : list()) order.add(item.id());
-        data.putSketchConfig(orderKey(sid),SketchSummary.encodeOrder(order));
         return p;
       });
       return find(id);
@@ -141,12 +136,18 @@ final class SketchManagementService {
   }
   void reorder(List<Long> active) throws IOException {
     synchronized (editLock) {
-      List<SketchSummary> all = list(); Set<Long> expected = new HashSet<>();
-      for (SketchSummary sketch : all) if (!sketch.deleted) expected.add(sketch.id());
-      if (active.size() != expected.size() || !new HashSet<>(active).equals(expected)) throw new IOException("Sketch list changed; try again");
-      Iterator<Long> moving = active.iterator(); List<Long> order = new ArrayList<>();
-      for (SketchSummary sketch : all) order.add(sketch.deleted ? sketch.id() : moving.next());
-      data.writeSketch(sid, () -> { data.putSketchConfig(orderKey(sid),SketchSummary.encodeOrder(order)); return null; });
+      data.writeSketch(sid, () -> {
+        List<SketchSummary> all = list();
+        Set<Long> expected = new HashSet<>();
+        for (SketchSummary sketch : all) if (!sketch.deleted) expected.add(sketch.id());
+        if (active.size()!=expected.size() || !new HashSet<>(active).equals(expected))
+          throw new IOException("Sketch list changed; try again");
+        Iterator<Long> moving = active.iterator();
+        List<Long> order = new ArrayList<>();
+        for (SketchSummary sketch : all) order.add(sketch.deleted ? sketch.id() : moving.next());
+        data.setPlotOrder(sid,order);
+        return null;
+      });
     }
   }
   long[] recent() {
@@ -244,8 +245,8 @@ final class SketchManagementService {
       }
       for (SketchSummary sketch : all) if (!order.contains(sketch.id())) order.add(sketch.id());
       // Imports can deliberately produce immutable surveys; optional local metadata still applies.
-      data.setValue(orderKey(sid),SketchSummary.encodeOrder(order));
-      return SketchSummary.encodeOrder(order).equals(data.getValue(orderKey(sid)));
+      data.setPlotOrder(sid,order);
+      return true;
     } catch (JSONException | RuntimeException e) { return false; }
   }
 }
