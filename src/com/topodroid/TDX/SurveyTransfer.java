@@ -86,13 +86,20 @@ final class SurveyTransfer {
       }
     }
     labels.remove(""); labels.remove(null);
-    try (Cursor c=db.rawQuery("SELECT child.name,child.type,child.start,child.view,owner.name,parent.type,parent.start,parent.view"
+    try (Cursor c=db.rawQuery("SELECT child.name,child.type,child.start,child.view,owner.name,parent.type,parent.start,parent.view,0"
         +" FROM plot p JOIN plot_live child ON child.id=p.id JOIN plot owner ON owner.id=p.parent_plot"
-        +" LEFT JOIN plot_live parent ON parent.id=owner.id",null)) {
+        +" LEFT JOIN plot_live parent ON parent.id=owner.id"
+        +" UNION ALL SELECT DISTINCT drawing.name,drawing.type,drawing.start,drawing.view,"
+        +"target.name,section.type,section.start,section.view,1"
+        +" FROM sketch_item_live i JOIN plot_live drawing ON drawing.id=i.plot_id"
+        +" JOIN plot target ON target.id=i.link_plot_id LEFT JOIN plot_live section ON section.id=target.id",null)) {
       while (c.moveToNext()) {
         if (movesPlot(c.getLong(1),c.getString(2),c.getString(3),shotIds,labels)!=
-            (!c.isNull(5) && movesPlot(c.getLong(5),c.getString(6),c.getString(7),shotIds,labels)))
+            (!c.isNull(5) && movesPlot(c.getLong(5),c.getString(6),c.getString(7),shotIds,labels))) {
+          if (c.getInt(8)==1)
+            throw new com.topodroid.store.StoreException("Cannot split drawing "+c.getString(0)+" from its linked cross-section "+c.getString(4));
           throw new com.topodroid.store.StoreException("Cannot split private section "+c.getString(0)+" from its parent "+c.getString(4));
+        }
       }
     }
   }
@@ -203,24 +210,17 @@ final class SurveyTransfer {
   }
 
   private void copyDrawings() {
-    Map<String,String> names = new HashMap<>();
-    for (long plot : plots) {
-      String name = scalar(source,"SELECT name FROM plot_live WHERE id=?",Long.toString(plot));
-      names.put(fromDir.getName()+"-"+name,toDir.getName()+"-"+name);
-    }
     toStore.write(tx -> {
       for (long plot : plots) {
         String[] args = {Long.toString(plot)};
-        String query = "SELECT scrap,ord,codec,kind,symbol,data,link_photo_id,link_audio_id,link_asset_id FROM sketch_item_live WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid";
+        String query = "SELECT scrap,ord,codec,kind,symbol,data,link_photo_id,link_audio_id,link_asset_id,"
+            +"link_plot_id,link_station_id,link_plot_qualified,unresolved_section_name "
+            +"FROM sketch_item_live WHERE plot_id=? ORDER BY scrap,ord,uuid";
         try (Cursor original = source.rawQuery(query,args)) {
           if (!retry) {
             while (original.moveToNext()) {
-              ContentValues row = values(original);
-              translateAsset(row,"link_asset_id");
+              ContentValues row=transferredDrawing(tx,original);
               row.put("plot_id",plot);
-              row.put("data",transferredDrawing(original, names));
-              if (original.getInt(3)=='U') com.topodroid.store.StationSchema.stationId(tx,
-                  com.topodroid.store.TdrCodec.userStationName(original.getInt(2),row.getAsByteArray("data")));
               tx.insert("sketch_item",row);
             }
             try (Cursor c = source.rawQuery("SELECT * FROM sketch_import WHERE plot_id=?",args)) {
@@ -230,15 +230,18 @@ final class SurveyTransfer {
           }
           try (Cursor installed = target.rawQuery(query,args)) {
             while (original.moveToNext()) {
-              ContentValues expected = values(original);
-              translateAsset(expected,"link_asset_id");
+              ContentValues expected=transferredDrawing(tx,original);
               if (!installed.moveToNext() || original.getInt(0)!=installed.getInt(0)
                   || !original.getString(1).equals(installed.getString(1)) || original.getInt(2)!=installed.getInt(2)
                   || !java.util.Objects.equals(expected.getAsLong("link_asset_id"),installed.isNull(8) ? null : installed.getLong(8))
                   || !java.util.Objects.equals(original.getString(6),installed.getString(6))
                   || !java.util.Objects.equals(original.getString(7),installed.getString(7))
+                  || !java.util.Objects.equals(expected.getAsLong("link_plot_id"),installed.isNull(9) ? null : installed.getLong(9))
+                  || !java.util.Objects.equals(expected.getAsLong("link_station_id"),installed.isNull(10) ? null : installed.getLong(10))
+                  || original.getInt(11)!=installed.getInt(11)
+                  || !java.util.Objects.equals(original.getString(12),installed.getString(12))
                   || original.getInt(3)!=installed.getInt(3) || !java.util.Objects.equals(original.getString(4),installed.getString(4))
-                  || !java.util.Arrays.equals(transferredDrawing(original, names),installed.getBlob(5)))
+                  || !java.util.Arrays.equals(expected.getAsByteArray("data"),installed.getBlob(5)))
                 throw new IOException("Destination drawing differs from the source");
             }
             if (installed.moveToNext()) throw new IOException("Unexpected destination strokes");
@@ -269,10 +272,16 @@ final class SurveyTransfer {
     return result;
   }
 
-  private byte[] transferredDrawing(Cursor item, Map<String,String> names) throws IOException {
-    int codec = item.getInt(2);
-    byte[] renamed = SketchDrawingRewrite.rewriteItem(codec, item.getBlob(5), names, 0, 0);
-    return SketchDrawingRewrite.translateShotReferences(codec, renamed, shots);
+  private ContentValues transferredDrawing(Tx tx,Cursor item) throws IOException {
+    ContentValues row=values(item);
+    translateAsset(row,"link_asset_id");
+    if (!item.isNull(10)) {
+      String label=scalar(source,"SELECT label FROM station WHERE id=?",item.getString(10));
+      if (label==null) throw new IOException("Missing station for a transferred drawing marker");
+      row.put("link_station_id",com.topodroid.store.StationSchema.stationId(tx,label));
+    }
+    row.put("data",SketchDrawingRewrite.translateShotReferences(item.getInt(2),item.getBlob(5),shots));
+    return row;
   }
 
   private boolean select(String table, ContentValues row,Tx targetTx) throws IOException {

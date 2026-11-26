@@ -176,6 +176,77 @@ public class SurveyTransferInstrumentedTest {
     }
   }
 
+  @Test public void splitMapsDrawingMarkersIntoTheDestinationProject() throws Exception {
+    DataHelper data=TopoDroidApp.mData;
+    long oldSid=data.setSurvey("Source",0), newSid=data.setSurvey("Target",0);
+    long parent=data.insertPlot(oldSid,7,"mainp",1,0,"B","",0,0,1,0,0,"","",0);
+    long section=data.insertPlot(oldSid,8,"xs-B",0,0,"B","",0,0,1,0,0,"","",0);
+    try (ProjectRegistry.Connection source=data.db(oldSid); ProjectRegistry.Connection target=data.db(newSid)) {
+      FixtureRows.insert(source.store,"shot","id,fStation,tStation,distance,bearing,clino,ord",40,"A","B",1,2,3,"A");
+      FixtureRows.insert(target.store,"shot","id,fStation,tStation,distance,bearing,clino,ord",3,"X","Y",1,2,3,
+          com.topodroid.store.OrderKey.first());
+      byte[] drawing=SketchManagementFixtures.drawing("Source-mainp",1,"Source-xs-B",0,0,"B");
+      java.util.List<com.topodroid.store.TdrCodec.Item> items=com.topodroid.store.TdrCodec.split(drawing).items;
+      items.add(new com.topodroid.store.TdrCodec.Item(604028,0,
+          DrawingIO.encodeItem(new DrawingStationUser("Marker",8,10,1,0),0)));
+      data.prepareSketches(oldSid,"Source",null);
+      source.store.write(tx->{ ProjectDrawings.replace(tx,parent,items); return null; });
+      long sourceStation=scalar(source.database,"SELECT link_station_id FROM sketch_item_live WHERE kind=85");
+      assertTrue(SurveyTransfer.move(source.store,target.store,oldSid,newSid,40,true));
+      long targetStation=scalar(target.database,"SELECT link_station_id FROM sketch_item_live WHERE kind=85");
+      assertNotEquals(sourceStation,targetStation);
+      assertEquals(1,scalar(target.database,"SELECT count(*) FROM station WHERE id="+targetStation+" AND label='Marker'"));
+      assertEquals(2,scalar(target.database,"SELECT count(*) FROM sketch_item_resolved WHERE link_plot_id="+section
+          +" AND section_name='xs-B' AND survey_name='Target' AND deleted=0"));
+    }
+  }
+
+  @Test public void splitChecksConfirmedLinksAndLeavesUnmatchedMarkersAlone() throws Exception {
+    DataHelper data=TopoDroidApp.mData;
+    long sid=data.setSurvey("Source",0), dest=data.setSurvey("Target",0);
+    long drawing=data.insertPlot(sid,1,"mainp",1,0,"A","",0,0,1,0,0,"","",0);
+    try (ProjectRegistry.Connection p=data.db(sid); ProjectRegistry.Connection target=data.db(dest)) {
+      FixtureRows.insert(p.store,"shot","id,fStation,tStation,distance,bearing,clino,ord",1,"A","B",1,2,3,"A");
+      FixtureRows.insert(p.store,"shot","id,fStation,tStation,distance,bearing,clino,ord",2,"C","D",4,5,6,"B");
+      data.prepareSketches(sid,"Source",null);
+      byte[] wire=SketchManagementFixtures.drawing("Source-mainp",1,"Source-xs-C",0,0,"A");
+      java.util.List<com.topodroid.store.TdrCodec.Item> markers=new java.util.ArrayList<>();
+      for (com.topodroid.store.TdrCodec.Item item : com.topodroid.store.TdrCodec.split(wire).items) {
+        if ("section".equals(item.symbol)) markers.add(item);
+      }
+      assertEquals(2,markers.size());
+      markers.add(markers.get(0));
+      p.store.write(tx->{ProjectDrawings.replace(tx,drawing,markers); return null;});
+      long section=data.insertPlot(sid,2,"xs-C",0,0,"C","",0,0,1,0,0,"","",0);
+      SurveyTransfer.checkSplit(p.database,2);
+      int index=0;
+      try (Cursor c=p.database.rawQuery("SELECT id,codec,scrap,data,"+com.topodroid.store.SketchNameLinks.READ_COLUMNS
+          +" FROM sketch_item_resolved ORDER BY id",null)) {
+        while(c.moveToNext()) {
+          com.topodroid.store.TdrCodec.Item stored=new com.topodroid.store.TdrCodec.Item(c.getInt(1),c.getInt(2),c.getBlob(3));
+          assertFalse(new String(stored.data,"ISO-8859-1").contains("xs-C"));
+          assertArrayEquals(markers.get(index++).data,com.topodroid.store.SketchNameLinks.restore(stored,c,4).data);
+        }
+      }
+      assertEquals(3,index);
+      long point=scalar(p.database,"SELECT min(id) FROM sketch_item WHERE kind=80");
+      long line=scalar(p.database,"SELECT id FROM sketch_item WHERE kind=76");
+      p.store.write(tx->{
+        com.topodroid.store.SketchNameLinks.confirmSection(tx,drawing,section,point,"xs-C","Source");
+        com.topodroid.store.SketchNameLinks.confirmSection(tx,drawing,section,line,"xs-C","Source");
+        return null;
+      });
+      assertEquals(1,scalar(p.database,"SELECT count(*) FROM sketch_item WHERE unresolved_section_name='Source-xs-C' AND link_plot_id IS NULL"));
+      long sourceRevision=p.store.revision(),targetRevision=target.store.revision();
+      RuntimeException conflict=assertThrows(com.topodroid.store.StoreException.class,()->SurveyTransfer.checkSplit(p.database,2));
+      assertTrue(conflict.getMessage().contains("mainp"));
+      assertTrue(conflict.getMessage().contains("xs-C"));
+      assertFalse(SurveyTransfer.move(p.store,target.store,sid,dest,2,true));
+      assertEquals(sourceRevision,p.store.revision());
+      assertEquals(targetRevision,target.store.revision());
+    }
+  }
+
   @Test public void splitRejectsSeparatingPrivateDrawingsBeforeEitherProjectChanges() {
     DataHelper data=TopoDroidApp.mData;
     long sourceId=data.setSurvey("Source",0), targetId=data.setSurvey("Target",0);

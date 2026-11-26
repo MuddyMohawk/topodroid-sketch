@@ -174,7 +174,7 @@ final class SketchManagementService {
       if (!draft.hasEdits(sketch.name,sketch.origin())) return;
       boolean rename = !sketch.name.equals(draft.name), origin = draft.changesOrigin(sketch.origin());
       SurveyInfo info = survey(); List<PlotInfo> plots = data.selectAllPlots(sid);
-      Map<String,String> renamePlots = new LinkedHashMap<>(), references = new LinkedHashMap<>();
+      Map<String,String> renamePlots = new LinkedHashMap<>();
       if (rename) {
         renamePlots.put(sketch.plan.name,draft.name+"p"); renamePlots.put(sketch.profile.name,draft.name+"s");
         for (PlotInfo plot : plots) if (plot.isSectionPrivate() && renamePlots.containsKey(plot.hide) &&
@@ -186,8 +186,6 @@ final class SketchManagementService {
         for (Map.Entry<String,String> entry : renamePlots.entrySet()) {
           for (PlotInfo plot : plots) if (!plot.name.equals(entry.getKey()) && plot.name.equalsIgnoreCase(entry.getValue()))
             throw new IOException("A section already uses the new name");
-          references.put(entry.getKey(),entry.getValue());
-          references.put(info.name+"-"+entry.getKey(),info.name+"-"+entry.getValue());
           rejectExistingFiles(drawingFile(info.name,entry.getValue()),drawingFile(info.name,entry.getKey()));
         }
       }
@@ -202,12 +200,9 @@ final class SketchManagementService {
       try (com.topodroid.store.ProjectRegistry.Connection connection = data.db(sid)) {
         connection.store.sketchSaves().flush();
         data.writeSketch(sid, () -> {
-          connection.store.write(tx -> {
-            for (PlotInfo plot : plots) {
-              float dx = plot.id == sketch.plan.id ? px : plot.id == sketch.profile.id ? sx : 0;
-              float dy = plot.id == sketch.plan.id ? py : plot.id == sketch.profile.id ? sy : 0;
-              ProjectDrawings.patch(tx,plot.id,references,dx,dy);
-            }
+          if (origin) connection.store.write(tx -> {
+            ProjectDrawings.shift(tx,sketch.plan.id,px,py);
+            ProjectDrawings.shift(tx,sketch.profile.id,sx,sy);
             return null;
           });
           for (PlotInfo plot : plots) {

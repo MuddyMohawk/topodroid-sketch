@@ -151,6 +151,155 @@ public class ProjectDumpInstrumentedTest {
     }
   }
 
+  @Test public void schemaThirteenMovesDrawingNamesWithoutEditingTheDrawings() throws Exception {
+    File file=stageKitchenWithAssets(13);
+    String headers="id,hex(uuid),lamport,writer,hex(vv),local_seq,deleted,plot_id,scrap,ord,kind,codec,symbol";
+    List<List<String>> identities;
+    Map<Long,byte[]> original=new HashMap<>();
+    try (SQLiteDatabase old=ProjectStore.openReader(file)) {
+      assertEquals(13,old.getVersion());
+      identities=stringRows(old,"SELECT "+headers+" FROM sketch_item ORDER BY id");
+      try (Cursor c=old.rawQuery("SELECT id,data FROM sketch_item",null)) {
+        while (c.moveToNext()) original.put(c.getLong(0),c.getBlob(1));
+      }
+    }
+    fixtures.open();
+    long sid=fixtures.activate("Kitchen");
+    assertEquals(golden("Kitchen"),dumpTwice(sid));
+    try (com.topodroid.store.ProjectRegistry.Connection p=TopoDroidApp.mData.db(sid)) {
+      assertEquals(identities,stringRows(p.database,"SELECT "+headers+" FROM sketch_item ORDER BY id"));
+      int stations=0, sections=0;
+      try (Cursor c=p.database.rawQuery("SELECT id,codec,scrap,data,"+com.topodroid.store.SketchNameLinks.READ_COLUMNS
+          +" FROM sketch_item_resolved ORDER BY id",null)) {
+        while (c.moveToNext()) {
+          com.topodroid.store.TdrCodec.Item item=new com.topodroid.store.TdrCodec.Item(c.getInt(1),c.getInt(2),c.getBlob(3));
+          if (item.kind=='U') {
+            assertEquals("",com.topodroid.store.TdrCodec.userStationName(item.codec,item.data));
+            assertEquals("B",c.getString(4));
+            ++stations;
+          } else if ("section".equals(item.symbol)) {
+            assertEquals("xx0",c.getString(5));
+            assertFalse(new String(item.data,StandardCharsets.ISO_8859_1).contains("xx0"));
+            ++sections;
+          }
+          assertArrayEquals(original.remove(c.getLong(0)),com.topodroid.store.SketchNameLinks.restore(item,c,4).data);
+        }
+      }
+      assertTrue(original.isEmpty());
+      assertEquals(2,stations);
+      assertEquals(2,sections);
+      assertTrue(stringRows(p.database,"PRAGMA foreign_key_check").isEmpty());
+    }
+  }
+
+  @Test public void malformedHistoricalMarkerRollsBackAllDrawingLinkConversions() throws Exception {
+    File file=stageKitchenWithAssets(13);
+    List<List<String>> original;
+    String snapshot="SELECT id,hex(data),local_seq FROM sketch_item ORDER BY id";
+    try (SQLiteDatabase old=SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE sketch_item SET data=x'55',local_seq=local_seq+1 WHERE id=(SELECT max(id) FROM sketch_item WHERE kind=85)");
+      original=stringRows(old,snapshot);
+    }
+    assertThrows(com.topodroid.store.StoreException.class,()->ProjectStore.open(file));
+    try (SQLiteDatabase db=ProjectStore.openReader(file)) {
+      assertEquals(13,db.getVersion());
+      assertEquals(original,stringRows(db,snapshot));
+      assertEquals("0",textValue(db,"SELECT count(*) FROM sqlite_master WHERE name IN ('new_sketch_item','sketch_item_resolved')"));
+    }
+  }
+
+  @Test public void nativeZipRecreatesDrawingLinksAfterStationAndSectionRenames() throws Exception {
+    long sid=fixtures.importAsset("Kitchen");
+    DataHelper data=TopoDroidApp.mData;
+    data.remapStationNames(sid,Collections.singletonList(new StationMap("B","Next")));
+    long section=data.getPlotInfo(sid,"xx0").id;
+    try (com.topodroid.store.ProjectRegistry.Connection p=data.db(sid)) {
+      p.store.write(tx->{
+        android.content.ContentValues name=new android.content.ContentValues();
+        name.put("name","xx-next");
+        tx.update("plot",section,name);
+        return null;
+      });
+    }
+    File zip=new File(QaFixtureRule.root(),"drawing-links.zip");
+    assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(zip)));
+    try (java.util.zip.ZipFile archive=new java.util.zip.ZipFile(zip);
+         InputStream in=archive.getInputStream(archive.getEntry("Kitchen-mainp.tdr"))) {
+      ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+      ProjectDumpFixtures.copy(in,bytes);
+      int checked=0;
+      for (com.topodroid.store.TdrCodec.Item item : com.topodroid.store.TdrCodec.split(bytes.toByteArray()).items) {
+        if (item.kind=='U') {
+          assertEquals("Next",com.topodroid.store.TdrCodec.userStationName(item.codec,item.data));
+          ++checked;
+        } else if ("section".equals(item.symbol)) {
+          DrawingPath path=DrawingIO.decodeItem(item,0,0,null);
+          assertEquals(item.kind=='P' ? "Kitchen-xx-next" : "xx-next",path.getOption(item.kind=='P' ? "-scrap" : "-id"));
+          ++checked;
+        }
+      }
+      assertEquals(3,checked);
+    }
+    fixtures.switchFolder("drawing-links");
+    fixtures.open();
+    assertTrue(new Archiver().unArchive(fixtures.app,zip.getPath(),false)>=0);
+    long imported=fixtures.activate("Kitchen");
+    try (com.topodroid.store.ProjectRegistry.Connection p=TopoDroidApp.mData.db(imported)) {
+      assertEquals("2",textValue(p.database,"SELECT count(*) FROM sketch_item_resolved WHERE station_label='Next' AND kind=85"));
+      assertEquals("2",textValue(p.database,"SELECT count(*) FROM sketch_item_resolved WHERE section_name='xx-next' AND kind IN (76,80)"));
+    }
+  }
+
+  @Test public void ambiguousDrawingTargetLeavesBothOriginalPlotsIntact() throws Exception {
+    File file=stageKitchenWithAssets(13);
+    try (SQLiteDatabase old=SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE plot SET name='xx0',local_seq=local_seq+1 WHERE name='xx1'");
+    }
+    RuntimeException failure=assertThrows(com.topodroid.store.StoreException.class,()->ProjectStore.open(file));
+    assertTrue(failure.getMessage().contains("Ambiguous cross-section"));
+    try (SQLiteDatabase db=ProjectStore.openReader(file)) {
+      assertEquals(13,db.getVersion());
+      assertEquals("2",textValue(db,"SELECT count(*) FROM plot WHERE name='xx0'"));
+      assertEquals("0",textValue(db,"SELECT count(*) FROM sketch_item WHERE link_plot_id IS NOT NULL"));
+    }
+  }
+
+  @Test public void unresolvedLiveMarkerAndDeletedHistoricalLinkSurviveMigration() throws Exception {
+    File file=stageKitchenWithAssets(13);
+    byte[] point;
+    try (SQLiteDatabase old=SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READWRITE)) {
+      old.execSQL("UPDATE plot SET deleted=1,local_seq=local_seq+1 WHERE name='xx0'");
+      old.execSQL("UPDATE sketch_item SET deleted=1,local_seq=local_seq+1 WHERE symbol='section' AND kind=76");
+      try (Cursor c=old.rawQuery("SELECT data FROM sketch_item WHERE symbol='section' AND kind=80",null)) {
+        assertTrue(c.moveToFirst());
+        point=c.getBlob(0);
+      }
+    }
+    fixtures.open();
+    long sid=fixtures.activate("Kitchen");
+    try (com.topodroid.store.ProjectRegistry.Connection p=TopoDroidApp.mData.db(sid)) {
+      assertEquals("1",textValue(p.database,"SELECT count(*) FROM sketch_item i JOIN plot p ON i.link_plot_id=p.id "
+          +"WHERE i.kind=76 AND i.deleted=1 AND p.deleted=1 AND p.name='xx0'"));
+      try (Cursor c=p.database.rawQuery("SELECT codec,scrap,data,"+com.topodroid.store.SketchNameLinks.READ_COLUMNS
+          +" FROM sketch_item_resolved WHERE symbol='section' AND kind=80 AND link_plot_id IS NULL",null)) {
+        assertTrue(c.moveToFirst());
+        assertEquals("Kitchen-xx0",c.getString(7));
+        assertFalse(new String(c.getBlob(2),StandardCharsets.ISO_8859_1).contains("xx0"));
+        com.topodroid.store.TdrCodec.Item stored=new com.topodroid.store.TdrCodec.Item(c.getInt(0),c.getInt(1),c.getBlob(2));
+        assertArrayEquals(point,com.topodroid.store.SketchNameLinks.restore(stored,c,3).data);
+      }
+    }
+    File zip=new File(QaFixtureRule.root(),"unmatched.zip");
+    assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(zip)));
+    fixtures.switchFolder("unmatched");
+    fixtures.open();
+    assertTrue(new Archiver().unArchive(fixtures.app,zip.getPath(),false)>=0);
+    try (com.topodroid.store.ProjectRegistry.Connection p=TopoDroidApp.mData.db(fixtures.activate("Kitchen"))) {
+      assertEquals("1",textValue(p.database,"SELECT count(*) FROM sketch_item_live WHERE unresolved_section_name='Kitchen-xx0' AND link_plot_id IS NULL"));
+      assertEquals("0",textValue(p.database,"SELECT count(*) FROM plot WHERE name='xx0'"));
+    }
+  }
+
   @Test public void schemaTwelvePreservesPlotAndMediaOwnersAndTheGoldenDump() throws Exception {
     File file=stageKitchenWithAssets(12);
     String identity="id,hex(uuid),lamport,writer,local_seq,hex(vv),deleted";
@@ -638,18 +787,30 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(QaFixtureRule.owns(file));
     try (InputStream in = ProjectDumpFixtures.asset("fixtures/schema/kitchen-v7.sqlite");
          OutputStream out = new FileOutputStream(file)) { ProjectDumpFixtures.copy(in,out); }
-    String items = "SELECT id,hex(uuid),writer,lamport,hex(vv),local_seq,deleted,plot_id,scrap,ord,codec,hex(data),"
+    String items = "SELECT id,hex(uuid),writer,lamport,hex(vv),local_seq,deleted,plot_id,scrap,ord,codec,"
         +"link_photo_id,link_audio_id,link_asset_id FROM sketch_item ORDER BY id";
     List<String> before = new ArrayList<>();
+    Map<Long,byte[]> originalBytes=new HashMap<>();
     try (SQLiteDatabase old = ProjectStore.openReader(file); Cursor c = old.rawQuery(items,null)) {
       assertEquals(7,old.getVersion());
       while (c.moveToNext()) before.add(android.database.DatabaseUtils.dumpCurrentRowToString(c));
+      try (Cursor raw=old.rawQuery("SELECT id,data FROM sketch_item",null)) {
+        while (raw.moveToNext()) originalBytes.put(raw.getLong(0),raw.getBlob(1));
+      }
     }
     assertFalse(before.isEmpty());
     try (ProjectStore upgraded = ProjectStore.open(file); Cursor c = upgraded.db().rawQuery(items,null)) {
       List<String> after = new ArrayList<>();
       while (c.moveToNext()) after.add(android.database.DatabaseUtils.dumpCurrentRowToString(c));
       assertEquals(before,after);
+      try (Cursor raw=upgraded.db().rawQuery("SELECT id,codec,scrap,data,"+com.topodroid.store.SketchNameLinks.READ_COLUMNS
+          +" FROM sketch_item_resolved",null)) {
+        while (raw.moveToNext()) {
+          com.topodroid.store.TdrCodec.Item item=new com.topodroid.store.TdrCodec.Item(raw.getInt(1),raw.getInt(2),raw.getBlob(3));
+          assertArrayEquals(originalBytes.remove(raw.getLong(0)),com.topodroid.store.SketchNameLinks.restore(item,raw,4).data);
+        }
+      }
+      assertTrue(originalBytes.isEmpty());
       assertEquals("3,1,2,4,5,6",textValue(upgraded.db(),
           "SELECT group_concat(id) FROM (SELECT id FROM plot_live ORDER BY ord,id)"));
       assertEquals("0",textValue(upgraded.db(),"SELECT count(*) FROM local_state WHERE key='sketch_order'"));
@@ -1363,6 +1524,8 @@ public class ProjectDumpInstrumentedTest {
     offsetReferences(tx,"plot","parent_plot",offsets.get("plot"));
     offsetReferences(tx,"plot_hidden_station","plot_id",offsets.get("plot"));
     offsetReferences(tx,"plot_hidden_station","station_id",offsets.get("station"));
+    offsetReferences(tx,"sketch_item","link_plot_id",offsets.get("plot"));
+    offsetReferences(tx,"sketch_item","link_station_id",offsets.get("station"));
     for (String table : Arrays.asList("photo","audio","sensor")) offsetReferences(tx,table,"station_id",offsets.get("station"));
     offsetReferences(tx,"shot","from_station",offsets.get("station"));
     offsetReferences(tx,"shot","to_station",offsets.get("station"));

@@ -8986,7 +8986,7 @@ public class DrawingWindow extends ItemDrawer
    * @param clino   section clino
    * @return the xsection plot ID
    */
-  private long prepareXSection( String id, long type, String from, String to, String nick, float azimuth, float clino )
+  private long prepareXSection( DrawingLinePath line, String id, long type, String from, String to, String nick, float azimuth, float clino )
   {
     // mCurrentLine = BrushManager.getLineWallIndex();
     // if ( ! BrushManager.isLineEnabled( SymbolLibrary.WALL ) ) mCurrentLine = 0;
@@ -8996,12 +8996,22 @@ public class DrawingWindow extends ItemDrawer
 
     if ( id == null || id.length() == 0 ) return -1;
     mSectionName = id;
-    long pid = mApp_mData.getPlotId( TDInstance.sid, mSectionName );
-    if ( pid < 0 ) { 
-      // TDLog.v("insert 2D section");
-      pid = mApp.insert2dSection( TDInstance.sid, mSectionName, type, from, to, azimuth, clino, ( TDInstance.xsections? null : mName), nick );
+    try (com.topodroid.store.ProjectRegistry.Connection project=mApp_mData.db(mSid)) {
+      project.store.sketchSaves().flush();
+      return project.store.write(tx->{
+        long pid=mApp_mData.getPlotId(mSid,id);
+        if (pid<0) pid=mApp.insert2dSection(mSid,id,type,from,to,azimuth,clino,TDInstance.xsections ? null : mName,nick);
+        if (pid>=0) {
+          com.topodroid.store.SketchNameLinks.confirmSection(tx,mPid,pid,line.itemId(),id,TDInstance.survey);
+          if (mSectionPt!=null && mSectionPt.getLink()==line)
+            com.topodroid.store.SketchNameLinks.confirmSection(tx,mPid,pid,mSectionPt.itemId(),id,TDInstance.survey);
+        }
+        return pid;
+      });
+    } catch (com.topodroid.store.StoreException failure) {
+      TDToast.makeBad(failure.getMessage());
+      return -1;
     }
-    return pid;
   }
 
   /** make a photo (leg) X-Section from a section-line
@@ -9019,7 +9029,7 @@ public class DrawingWindow extends ItemDrawer
   void makePhotoXSection( DrawingLinePath line, String id, long type, String from, String to, String nick, float azimuth, float clino, float tt )
   {
     // TDLog.v("make photo x-section " + id );
-    long pid = prepareXSection( id, type, from, to, nick, azimuth, clino );
+    long pid = prepareXSection( line, id, type, from, to, nick, azimuth, clino );
     if ( pid >= 0 ) {
       if ( tt <= 1.0 ) {
         mApp_mData.updatePlotIntercept( pid, TDInstance.sid, tt );
@@ -9052,7 +9062,7 @@ public class DrawingWindow extends ItemDrawer
   {
     // TDLog.v( "PLOT make XSection: " + id + " <" + from + "-" + to + "> azimuth " + azimuth + " clino " + clino + " tt " + tt );
     // TDLog.v( "PLOT make xsection: " + mCurrentLine );
-    long pid = prepareXSection( id, type, from, to, nick, azimuth, clino );
+    long pid = prepareXSection( line, id, type, from, to, nick, azimuth, clino );
     if ( pid >= 0 ) {
       // TDLog.v( "push info: " + type + " <" + mSectionName + "> TT " + tt );
       if ( tt <= 1.0 ) {
@@ -9081,7 +9091,7 @@ public class DrawingWindow extends ItemDrawer
   void placePlotXSection( DrawingLinePath line, String id, long type, String from, String to, String nick,
                           float azimuth, float clino, float tt, Vector3D center )
   {
-    long pid = prepareXSection( id, type, from, to, nick, azimuth, clino );
+    long pid = prepareXSection( line, id, type, from, to, nick, azimuth, clino );
     if ( pid < 0 ) return;
 
     if ( tt <= 1.0f ) {

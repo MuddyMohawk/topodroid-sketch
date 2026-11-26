@@ -115,8 +115,8 @@ public final class SketchDrawingRewrite {
     return media;
   }
 
-  static byte[] rewriteItem(int version, byte[] record, Map<String,String> names, float dx, float dy) throws IOException {
-    SketchDrawingRewrite parser = new SketchDrawingRewrite(record, names, dx, dy);
+  static byte[] shiftItem(int version, byte[] record, float dx, float dy) throws IOException {
+    SketchDrawingRewrite parser = new SketchDrawingRewrite(record, Collections.emptyMap(), dx, dy);
     parser.version = version;
     parser.checkVersion();
     parser.readItem(parser.in.readUnsignedByte());

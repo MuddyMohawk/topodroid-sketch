@@ -48,6 +48,32 @@ public class SketchPersistenceInstrumentedTest {
     try (Cursor c = store.db().rawQuery(sql, null)) { assertTrue(c.moveToFirst()); return c.getLong(0); }
   }
   private int live() { return (int)scalar("SELECT count(*) FROM sketch_item WHERE deleted=0 AND plot_id=" + plotId); }
+
+  @Test public void editingAnOpenMarkerAfterARenameKeepsItsStationIdentity() throws Exception {
+    DrawingStationUser marker=new DrawingStationUser("Old marker",12,34,1,0);
+    manager.addUserStation(marker);
+    manager.saveSketchRows(store);
+    long owner=scalar("SELECT link_station_id FROM sketch_item WHERE id="+marker.itemId());
+    long stamp=scalar("SELECT local_seq FROM sketch_item WHERE id="+marker.itemId());
+    TopoDroidApp.mData.remapStationNames(TopoDroidApp.mData.getSurveyId("Demo"),
+        java.util.Collections.singletonList(new StationMap("Old marker","New marker")));
+    manager.saveSketchRows(store);
+    assertEquals(stamp,scalar("SELECT local_seq FROM sketch_item WHERE id="+marker.itemId()));
+    marker.cx+=5;
+    manager.saveSketchRows(store);
+    assertEquals(owner,scalar("SELECT link_station_id FROM sketch_item WHERE id="+marker.itemId()));
+    assertEquals(0,scalar("SELECT count(*) FROM station WHERE label='Old marker'"));
+    DrawingCommandManager reopened=new DrawingCommandManager(DrawingSurface.DRAWING_PROFILE,"profile");
+    reopened.loadSketchRows(store,plotId,"Demo");
+    java.util.List<com.topodroid.store.SketchPersistence.Capture> frame=reopened.captureSketch();
+    assertEquals(1,frame.size());
+    DrawingStationUser visible=(DrawingStationUser)frame.get(0).object;
+    assertEquals("New marker",visible.name());
+    assertEquals(17f,visible.cx,0f);
+    long before=seq();
+    reopened.saveSketchRows(store);
+    assertEquals(before,seq());
+  }
   private long seq() { return scalar("SELECT value FROM meta WHERE key='local_seq'"); }
   private DrawingLinePath addLine(int y) {
     DrawingLinePath line = new DrawingLinePath(BrushManager.getLineWallIndex(), 0);
@@ -169,15 +195,17 @@ public class SketchPersistenceInstrumentedTest {
     ProjectDrawings.restoreBackup(store,plotId,backup);
     assertEquals(1,scalar("SELECT deleted FROM sketch_item WHERE id="+first.itemId()));
     java.util.List<com.topodroid.store.TdrCodec.Item> expected = com.topodroid.store.TdrCodec.split(bytes).items;
-    try (Cursor rows = store.db().rawQuery("SELECT data,link_photo_id,link_audio_id FROM sketch_item WHERE deleted=0 AND plot_id=? ORDER BY scrap,ord,uuid",
+    try (Cursor rows = store.db().rawQuery("SELECT data,link_photo_id,link_audio_id,"+com.topodroid.store.SketchNameLinks.READ_COLUMNS
+        +" FROM sketch_item_resolved WHERE deleted=0 AND plot_id=? ORDER BY scrap,ord,uuid",
         new String[]{Long.toString(plotId)})) {
       for (com.topodroid.store.TdrCodec.Item item : expected) {
         assertTrue(rows.moveToNext());
         byte[] stored = rows.getBlob(0);
-        assertArrayEquals(item.mediaBytes(0),stored);
+        com.topodroid.store.TdrCodec.Item canonical=com.topodroid.store.SketchNameLinks.restore(
+            new com.topodroid.store.TdrCodec.Item(item.codec,item.scrap,stored),rows,3);
+        assertArrayEquals(item.mediaBytes(0),canonical.data);
         assertEquals(item.kind == 'Y' ? item.mediaId() : 0,rows.getLong(1));
         assertEquals(item.kind == 'Z' ? item.mediaId() : 0,rows.getLong(2));
-        com.topodroid.store.TdrCodec.Item canonical = new com.topodroid.store.TdrCodec.Item(item.codec,item.scrap,stored);
         assertArrayEquals(item.data,canonical.mediaBytes(rows.getLong(1) + rows.getLong(2)));
       }
       assertFalse(rows.moveToNext());
@@ -208,5 +236,24 @@ public class SketchPersistenceInstrumentedTest {
     session.flush();
     assertEquals(2, live());
     assertEquals(2, calls.get());
+  }
+
+  @Test public void restoringADrawingFromBeforeASurveyRenameKeepsItsSection() throws Exception {
+    DataHelper data=TopoDroidApp.mData;
+    long sid=data.getSurveyId("Demo");
+    long section=data.insertPlot(sid,-1,"xs-K",0,0,"K","",0,0,1,0,0,"","",0);
+    String profile=data.getPlotInfo(sid,plotId).name;
+    byte[] wire=SketchManagementFixtures.drawing("Old-Trip-"+profile,2,"Old-Trip-xs-K",0,0,"K");
+    File backup=new File(QaFixtureRule.root(),"original-profile.tdr.bck");
+    ProjectDumpFixtures.write(backup,wire);
+    ProjectDrawings.restoreBackup(store,plotId,backup);
+    assertEquals(2,scalar("SELECT count(*) FROM sketch_item_live WHERE plot_id="+plotId+" AND link_plot_id="+section));
+    assertEquals(1,scalar("SELECT count(*) FROM sketch_item_resolved WHERE kind=80 AND section_name='xs-K' AND survey_name='Demo' AND link_plot_qualified=1"));
+    assertArrayEquals(wire,LegacySketchJournalFixture.read(backup));
+    // A drawing can also have an old header and a section token that already uses the current prefix.
+    long other=data.insertPlot(sid,-1,"pairp",1,0,"K","",0,0,1,0,0,"","",0);
+    byte[] mixed=SketchManagementFixtures.drawing("Old-Trip-pairp",1,"Demo-xs-K",0,0,"K");
+    com.topodroid.store.SketchImport.importPlot(store,other,"pairp.tdr",mixed);
+    assertEquals(2,scalar("SELECT count(*) FROM sketch_item_live WHERE plot_id="+other+" AND link_plot_id="+section));
   }
 }

@@ -47,6 +47,7 @@ public final class SketchImport {
     }
     List<TdrCodec.Item> items = drawing == null ? Collections.emptyList() : drawing.items;
     Integer codec = drawing == null ? null : drawing.version;
+    String drawingName = drawing==null ? null : drawing.name;
     String source = bytes == null ? "none" : name;
     byte[] hash = bytes == null ? null : sha256(bytes);
     String[] plot = {Long.toString(plotId)};
@@ -64,6 +65,7 @@ public final class SketchImport {
             || (codec == null ? !c.isNull(4) : c.isNull(4) || codec != c.getInt(4))))
           throw new IOException("Source changed after import: " + name);
       }
+      String sourceSurvey=SketchNameLinks.sourceSurvey(tx,plotId,drawingName);
       if (!present) {
         Map<Integer,String> last = new HashMap<>();
         for (TdrCodec.Item item : items) {
@@ -73,7 +75,8 @@ public final class SketchImport {
           ContentValues values = new ContentValues();
           values.put("plot_id", plotId); values.put("scrap", item.scrap); values.put("ord", key);
           values.put("codec", item.codec); values.put("kind", (int)item.kind);
-          values.put("symbol", item.symbol); SketchMediaLinks.store(tx,values,item,item.mediaId());
+          values.put("symbol", item.symbol);
+          SketchMediaLinks.store(tx,values,item,item.mediaId(),sourceSurvey);
           tx.insert("sketch_item", values);
         }
         ContentValues receipt = new ContentValues();
@@ -83,11 +86,12 @@ public final class SketchImport {
         if (bytes != null) receipt.put("source_size", bytes.length);
         db.insertOrThrow("sketch_import", null, receipt);
       }
-      try (Cursor c = db.rawQuery("SELECT scrap,kind,data,codec,symbol,deleted,coalesce(link_photo_id,link_audio_id,0) FROM sketch_item WHERE plot_id=?"
+      try (Cursor c = db.rawQuery("SELECT scrap,kind,data,codec,symbol,deleted,coalesce(link_photo_id,link_audio_id,0),"
+          +SketchNameLinks.READ_COLUMNS+" FROM sketch_item_resolved WHERE plot_id=?"
           + " ORDER BY scrap,ord,uuid", plot)) {
         for (TdrCodec.Item item : items) {
           if (!c.moveToNext() || c.getInt(0) != item.scrap || c.getInt(1) != item.kind
-              || !Arrays.equals(new TdrCodec.Item(c.getInt(3),c.getInt(0),c.getBlob(2)).withMediaLink(c.getLong(6)).data,item.data) || c.getInt(3) != item.codec
+              || !matchesRecord(c,item,sourceSurvey) || c.getInt(3) != item.codec
               || !java.util.Objects.equals(c.getString(4), item.symbol) || c.getInt(5) != 0)
             throw new IOException("Imported item differs from " + name);
         }
@@ -95,6 +99,14 @@ public final class SketchImport {
       }
       return null;
     });
+  }
+
+  /** Retained drawings can carry their original survey prefix or the current one. */
+  private static boolean matchesRecord(Cursor row,TdrCodec.Item input,String sourceSurvey) throws IOException {
+    TdrCodec.Item stored=new TdrCodec.Item(row.getInt(3),row.getInt(0),row.getBlob(2)).withMediaLink(row.getLong(6));
+    if (Arrays.equals(SketchNameLinks.restore(stored,row,7).data,input.data)) return true;
+    return sourceSurvey!=null && !sourceSurvey.equals(row.getString(9))
+        && Arrays.equals(SketchNameLinks.restore(stored,row,7,sourceSurvey).data,input.data);
   }
 
   static byte[] sha256(byte[] data) {

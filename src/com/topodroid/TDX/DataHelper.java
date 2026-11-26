@@ -3357,11 +3357,10 @@ public class DataHelper extends DataSetObservable
   }
 
   private void renameStations(long sid,List<StationMap> edits,String prefix) {
-    String survey = getSurveyFromId(sid);
     try (ProjectRegistry.Connection project = db(sid)) {
       if (project.store==null) throw StoreException.unavailable();
       project.store.sketchSaves().flush();
-      project.store.write(tx -> { StationRename.apply(tx,survey,edits,prefix); return null; });
+      project.store.write(tx -> { StationRename.apply(tx,edits,prefix); return null; });
     }
   }
 

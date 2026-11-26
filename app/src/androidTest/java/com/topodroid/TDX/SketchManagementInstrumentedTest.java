@@ -39,14 +39,16 @@ public class SketchManagementInstrumentedTest {
     assertNotNull(plot);
     java.util.List<com.topodroid.store.TdrCodec.Item> items = com.topodroid.store.TdrCodec.split(expected).items;
     try (com.topodroid.store.ProjectRegistry.Connection project = data.db(sid);
-         android.database.Cursor c = project.database.rawQuery("SELECT data,link_photo_id,link_audio_id FROM sketch_item WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid",new String[]{Long.toString(plot.id)})) {
+         android.database.Cursor c = project.database.rawQuery("SELECT data,link_photo_id,link_audio_id,"
+             +com.topodroid.store.SketchNameLinks.READ_COLUMNS+" FROM sketch_item_resolved WHERE plot_id=? AND deleted=0 ORDER BY scrap,ord,uuid",new String[]{Long.toString(plot.id)})) {
       for (com.topodroid.store.TdrCodec.Item item : items) {
         assertTrue(c.moveToNext());
         byte[] stored = c.getBlob(0);
-        assertArrayEquals(item.mediaBytes(0),stored);
+        com.topodroid.store.TdrCodec.Item canonical=com.topodroid.store.SketchNameLinks.restore(
+            new com.topodroid.store.TdrCodec.Item(item.codec,item.scrap,stored),c,3);
+        assertArrayEquals(item.mediaBytes(0),canonical.data);
         assertEquals(item.kind == 'Y' ? item.mediaId() : 0,c.getLong(1));
         assertEquals(item.kind == 'Z' ? item.mediaId() : 0,c.getLong(2));
-        com.topodroid.store.TdrCodec.Item canonical = new com.topodroid.store.TdrCodec.Item(item.codec,item.scrap,stored);
         assertArrayEquals(item.data,canonical.mediaBytes(c.getLong(1) + c.getLong(2)));
       }
       assertFalse(c.moveToNext());
@@ -187,9 +189,30 @@ public class SketchManagementInstrumentedTest {
     }
     assertNotNull(data.getPlotInfo(sid,"oldp")); assertNull(data.getPlotInfo(sid,"newp"));
     assertArrayEquals(before,LegacySketchJournalFixture.read(drawing("oldp"))); assertFalse(drawing("newp").exists());
-    service.edit(edit(sketch,"new","A"));
+    try (com.topodroid.store.ProjectRegistry.Connection project=data.db(sid)) {
+      project.database.execSQL("CREATE TEMP TRIGGER reject_stroke_edit BEFORE UPDATE ON sketch_item "
+          +"BEGIN SELECT RAISE(ABORT,'rename rewrote a drawing item'); END");
+      try { service.edit(edit(sketch,"new","A")); }
+      finally { project.database.execSQL("DROP TRIGGER reject_stroke_edit"); }
+    }
     byte[] expected=SketchManagementFixtures.drawing(name+"-newp",1,name+"-xs-A-newp",0,0,"A");
     assertItems(expected,data.getPlotInfo(sid,"newp"));
+    try (com.topodroid.store.ProjectRegistry.Connection project=data.db(sid)) {
+      DrawingCommandManager reopened=new DrawingCommandManager(DrawingSurface.DRAWING_PLAN,"newp");
+      reopened.loadSketchRows(project.store,sketch.plan.id,name);
+      int resolved=0;
+      for (com.topodroid.store.SketchPersistence.Capture capture : reopened.captureSketch()) {
+        DrawingPath path=(DrawingPath)capture.object;
+        if (path instanceof DrawingPointPath && (path.getOption("-scrap")!=null)) {
+          assertEquals(name+"-xs-A-newp",path.getOption("-scrap"));
+          ++resolved;
+        } else if (path instanceof DrawingLinePath && path.getOption("-id")!=null) {
+          assertEquals("xs-A-newp",path.getOption("-id"));
+          ++resolved;
+        }
+      }
+      assertEquals(2,resolved);
+    }
     assertArrayEquals(before,LegacySketchJournalFixture.read(backup));
     assertItems(SketchManagementFixtures.drawing(name+"-retainedp",1,name+"-xs-A-newp",0,0,"A"),retained.plan);
     assertEquals(privateId,data.getPlotInfo(sid,"xs-A-newp").id);

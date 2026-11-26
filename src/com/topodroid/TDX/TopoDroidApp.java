@@ -1800,15 +1800,6 @@ public class TopoDroidApp extends Application
     if ( mData == null ) return false;
     if ( mData.renameSurvey( sid, name ) ) {  
       TDPath.setSurveyPaths(name);
-      try (com.topodroid.store.ProjectRegistry.Connection project = mData.db(sid)) {
-        List<PlotInfo> plots = mData.selectAllPlots(sid);
-        java.util.Map<String,String> names = new java.util.HashMap<>();
-        for (PlotInfo plot : plots) names.put(TDInstance.survey+"-"+plot.name,name+"-"+plot.name);
-        project.store.write(tx -> {
-          for (PlotInfo plot : plots) ProjectDrawings.patch(tx,plot.id,names,0,0);
-          return null;
-        });
-      }
       /* FIXME_SKETCH_3D *
       { // rename sketch files: th3
         List< Sketch3dInfo > sketches = mData.selectAllSketches( sid );

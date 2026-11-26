@@ -843,6 +843,8 @@ public class DrawingPath extends RectF
   public String getOption( String key )
   {
     if ( mOptions == null ) return null;
+    if ("-scrap".equals(key) || "-id".equals(key))
+      return com.topodroid.store.DrawingItemName.sectionOption(mOptions,key);
     String[] vals = mOptions.split(" ");
     int len = vals.length;
     for ( int k = 0; k < len; ++k ) {

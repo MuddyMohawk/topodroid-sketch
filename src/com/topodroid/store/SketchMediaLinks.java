@@ -9,8 +9,16 @@ public final class SketchMediaLinks {
   private SketchMediaLinks() { }
 
   public static void store(Tx tx, ContentValues values, TdrCodec.Item record, long mediaId) throws IOException {
+    store(tx,values,record,mediaId,null);
+  }
+
+  public static void store(Tx tx, ContentValues values, TdrCodec.Item record,long mediaId,String sourceSurvey) throws IOException {
+    storeMedia(tx,values,record,mediaId);
+    SketchNameLinks.store(tx,values,record,sourceSurvey);
+  }
+
+  private static void storeMedia(Tx tx, ContentValues values, TdrCodec.Item record,long mediaId) throws IOException {
     values.put("data",record.mediaBytes(0));
-    if (record.kind=='U') StationSchema.stationId(tx,TdrCodec.userStationName(record.codec,record.data));
     if (record.kind == 'Y' || record.kind == 'Z') {
       String column = record.kind == 'Y' ? "link_photo_id" : "link_audio_id";
       if (mediaId == 0) values.putNull(column);
@@ -25,8 +33,22 @@ public final class SketchMediaLinks {
   }
 
   /** Preserve the bound asset when editing geometry on a reference imported under a legacy filename. */
-  static void storeEdit(Tx tx, long id, ContentValues values, TdrCodec.Item record, long mediaId) throws IOException {
-    store(tx,values,record,mediaId);
+  static void storeEdit(Tx tx, long id, ContentValues values, TdrCodec.Item record, long mediaId,
+                        boolean keepOwner) throws IOException {
+    storeMedia(tx,values,record,mediaId);
+    DrawingItemName slot=DrawingItemName.read(record.codec,record.data);
+    if (keepOwner && slot!=null) {
+      // The label on an open canvas can predate a rename. A geometry edit retains the actual owner.
+      values.put("data",slot.geometry(record.data));
+    } else {
+      if (id!=0) {
+        values.putNull("link_station_id");
+        values.putNull("link_plot_id");
+        values.putNull("unresolved_section_name");
+        values.put("link_plot_qualified",0);
+      }
+      SketchNameLinks.store(tx,values,record,null);
+    }
     if (id == 0 || record.kind != 'P') return;
     String source = record.referenceName();
     if (source == null) return;

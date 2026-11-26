@@ -8,6 +8,7 @@ import com.topodroid.num.TDNum;
 import com.topodroid.prefs.TDSetting;
 import com.topodroid.store.OrderKey;
 import com.topodroid.store.SketchImport;
+import com.topodroid.store.SketchNameLinks;
 import com.topodroid.store.Tx;
 import com.topodroid.types.PlotType;
 import com.topodroid.util.TDStatus;
@@ -27,14 +28,14 @@ import java.io.*;
 public final class ProjectDrawings {
   private ProjectDrawings() { }
 
-  static void patch(Tx tx, long plot, Map<String,String> names, float dx, float dy)
+  static void shift(Tx tx, long plot, float dx, float dy)
       throws IOException {
-    if (names.isEmpty() && dx == 0 && dy == 0) return;
+    if (dx == 0 && dy == 0) return;
     try (Cursor c = tx.db().rawQuery("SELECT id,codec,data FROM sketch_item_live WHERE plot_id=? ORDER BY id",
         new String[]{Long.toString(plot)})) {
       while (c.moveToNext()) {
         byte[] before = c.getBlob(2);
-        byte[] after = SketchDrawingRewrite.rewriteItem(c.getInt(1),before,names,dx,dy);
+        byte[] after = SketchDrawingRewrite.shiftItem(c.getInt(1),before,dx,dy);
         if (before != after) {
           ContentValues values = new ContentValues();
           values.put("data",after);
@@ -52,6 +53,10 @@ public final class ProjectDrawings {
   }
 
   static void replace(Tx tx,long plot, List<TdrCodec.Item> items) throws IOException {
+    replace(tx,plot,items,null);
+  }
+
+  private static void replace(Tx tx,long plot,List<TdrCodec.Item> items,String sourceSurvey) throws IOException {
     removeItems(tx,plot);
     Map<Integer,String> last = new HashMap<>();
     for (TdrCodec.Item item : items) {
@@ -61,7 +66,7 @@ public final class ProjectDrawings {
       ContentValues values = new ContentValues();
       values.put("plot_id",plot); values.put("scrap",item.scrap); values.put("ord",order);
       values.put("kind",(int)item.kind); values.put("codec",item.codec); values.put("symbol",item.symbol);
-      com.topodroid.store.SketchMediaLinks.store(tx,values,item,item.mediaId());
+      com.topodroid.store.SketchMediaLinks.store(tx,values,item,item.mediaId(),sourceSurvey);
       tx.insert("sketch_item",values);
     }
   }
@@ -69,13 +74,13 @@ public final class ProjectDrawings {
   static void restoreBackup(ProjectStore store, long plot, File backup) throws IOException {
     byte[] bytes = SketchImport.readFile(backup);
     if (bytes == null) throw new IOException("Missing sketch backup " + backup.getName());
-    List<TdrCodec.Item> items = TdrCodec.split(bytes).items;
+    TdrCodec.Drawing drawing=TdrCodec.split(bytes);
     store.sketchSaves().flush();
     store.write(tx -> {
       try (Cursor c = tx.db().rawQuery("SELECT id FROM plot_live WHERE id=? AND status=0",new String[]{Long.toString(plot)})) {
         if (!c.moveToFirst()) throw new IOException("Sketch is no longer available");
       }
-      replace(tx,plot,items);
+      replace(tx,plot,drawing.items,SketchNameLinks.sourceSurvey(tx,plot,drawing.name));
       return null;
     });
   }
@@ -134,10 +139,12 @@ public final class ProjectDrawings {
     drawing.projection = (int)plot.azimuth;
     RectF bounds = new RectF();
     Map<Integer,RectF> scrapBounds = new HashMap<>();
-    try (Cursor c = store.db().rawQuery("SELECT codec,scrap,data,coalesce(link_photo_id,link_audio_id,0),link_asset_id FROM sketch_item_live WHERE plot_id=?"
+    try (Cursor c = store.db().rawQuery("SELECT codec,scrap,data,coalesce(link_photo_id,link_audio_id,0),link_asset_id,"
+        +SketchNameLinks.READ_COLUMNS+" FROM sketch_item_resolved WHERE deleted=0 AND plot_id=?"
         + " ORDER BY scrap,ord,uuid",new String[]{Long.toString(plot.id)})) {
       while (c.moveToNext()) {
         TdrCodec.Item item = new TdrCodec.Item(c.getInt(0), c.getInt(1), c.getBlob(2)).withMediaLink(c.getLong(3));
+        item=SketchNameLinks.restore(item,c,5);
         if (!c.isNull(4)) item = item.withReferenceLink();
         if (shots != null && (BeddingAttitudePointBehavior.THERION_NAME.equals(item.symbol)
             || BeddingAttitudePointBehavior.FULL_THERION_NAME.equals(item.symbol))) {
@@ -145,7 +152,7 @@ public final class ProjectDrawings {
           item = new TdrCodec.Item(item.codec, item.scrap, data);
         }
         drawing.items.add(item);
-        DrawingPath path = DrawingIO.decodeItem(item,0,0,survey);
+        DrawingPath path = DrawingIO.decodeItem(item,0,0,null);
         RectF scrap = scrapBounds.get(item.scrap);
         if (scrap == null) {
           scrap = new RectF(1000000,1000000,-1000000,-1000000);

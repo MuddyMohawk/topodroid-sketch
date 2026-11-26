@@ -2847,7 +2847,7 @@ public class DrawingCommandManager
     List<DrawingPath> paths = new ArrayList<>();
     SymbolsPalette palette = BrushManager.preparePalette();
     SketchPersistence loaded = SketchPersistence.load(store, plot, TDVersion.compatCode(), (id, item, referenceAsset) -> {
-      DrawingPath path = DrawingIO.decodeItem(item, 0, 0, survey);
+      DrawingPath path = DrawingIO.decodeItem(item, 0, 0, null);
       if (path instanceof DrawingReferencePath) {
         java.io.File file = referenceAsset == 0 ? null : new com.topodroid.store.AssetStore(store).file(referenceAsset);
         ((DrawingReferencePath)path).bindAsset(file);

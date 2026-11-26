@@ -3,7 +3,6 @@ package com.topodroid.TDX;
 import android.content.ContentValues;
 import android.database.Cursor;
 import com.topodroid.store.StoreException;
-import com.topodroid.store.TdrCodec;
 import com.topodroid.store.Tx;
 import com.topodroid.types.PlotType;
 import java.io.IOException;
@@ -19,7 +18,7 @@ import org.json.JSONException;
 final class StationRename {
   private StationRename() { }
 
-  static void apply(Tx tx,String survey,List<StationMap> edits,String prefix) throws IOException,JSONException {
+  static void apply(Tx tx,List<StationMap> edits,String prefix) throws IOException,JSONException {
     Map<String,Long> owners = new HashMap<>();
     Set<String> ambiguous = new HashSet<>();
     try (Cursor rows = tx.db().rawQuery("SELECT id,label FROM station_live",null)) {
@@ -53,20 +52,10 @@ final class StationRename {
       label.put("label",edit.getValue());
       tx.update("station",owners.get(edit.getKey()),label);
     }
-    renamePlotReferences(tx,survey,names);
-    try (Cursor rows = tx.db().rawQuery("SELECT id,codec,data FROM sketch_item_live WHERE kind=85",null)) {
-      while (rows.moveToNext()) {
-        byte[] data = rows.getBlob(2);
-        byte[] renamed = TdrCodec.renameUserStation(rows.getInt(1),data,names);
-        if (renamed==data) continue;
-        ContentValues change = new ContentValues();
-        change.put("data",renamed);
-        tx.update("sketch_item",rows.getLong(0),change);
-      }
-    }
+    renamePlotReferences(tx,names);
   }
 
-  private static void renamePlotReferences(Tx tx,String survey,Map<String,String> names) throws IOException,JSONException {
+  private static void renamePlotReferences(Tx tx,Map<String,String> names) throws IOException,JSONException {
     Map<String,String> sections = new HashMap<>();
     try (Cursor rows = tx.db().rawQuery("SELECT name,type,hide FROM plot_live",null)) {
       while (rows.moveToNext()) {
@@ -78,8 +67,6 @@ final class StationRename {
         if (label!=null) sections.put(plot,plot.substring(0,3)+label+suffix);
       }
     }
-    Map<String,String> drawingNames = new HashMap<>(sections);
-    for (Map.Entry<String,String> plot : sections.entrySet()) drawingNames.put(survey+"-"+plot.getKey(),survey+"-"+plot.getValue());
     if (sections.isEmpty()) return;
     try (Cursor rows = tx.db().rawQuery("SELECT id,name FROM plot_live",null)) {
       while (rows.moveToNext()) {
@@ -90,7 +77,6 @@ final class StationRename {
           change.put("name",renamed);
           tx.update("plot",id,change);
         }
-        ProjectDrawings.patch(tx,id,drawingNames,0,0);
       }
     }
   }

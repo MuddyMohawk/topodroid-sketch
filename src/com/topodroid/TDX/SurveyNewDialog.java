@@ -277,11 +277,13 @@ class SurveyNewDialog extends MyDialog
     try {
       if (mOldSid>=0 && mOldId>=0) {
         try (com.topodroid.store.ProjectRegistry.Connection source=TopoDroidApp.mData.db(mOldSid)) {
+          source.store.sketchSaves().flush();
+          TopoDroidApp.mData.prepareSketches(mOldSid,TopoDroidApp.mData.getSurveyFromId(mOldSid),null);
           SurveyTransfer.checkSplit(source.database,mOldId);
         }
       }
       TopoDroidApp.mData.createSurveyWithInfo(name,datamode,date,team,decl,comment,init_station,xsections);
-    } catch (com.topodroid.store.StoreException | IllegalStateException failure) {
+    } catch (com.topodroid.store.StoreException | IllegalStateException | java.io.IOException failure) {
       TDToast.makeBad(failure.getMessage());
       return false;
     }
