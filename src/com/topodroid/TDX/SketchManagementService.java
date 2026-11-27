@@ -111,9 +111,14 @@ final class SketchManagementService {
     synchronized (editLock) {
       ensureReady(); validate(draft);
       long id = data.writeSketch(sid, () -> {
-        long p = data.insertPlot(sid,-1,draft.name+"p",PlotType.PLOT_PLAN,0,draft.origin,"",0,0,TopoDroidApp.mScaleFactor,0,0,"","",0);
+        // A fresh plot opens centered on its origin. Keep that view as the portable
+        // starting point, including for a tablet opening the sketch from a ZIP.
+        float zoom = TopoDroidApp.mScaleFactor;
+        float x = TopoDroidApp.mDisplayWidth/(2*zoom) - DrawingUtil.CENTER_X;
+        float y = TopoDroidApp.mDisplayHeight/(2*zoom) - DrawingUtil.CENTER_Y;
+        long p = data.insertPlot(sid,-1,draft.name+"p",PlotType.PLOT_PLAN,0,draft.origin,"",x,y,zoom,0,0,"","",0);
         long s = data.insertPlot(sid,-1,draft.name+"s",draft.projected ? PlotType.PLOT_PROJECTED : PlotType.PLOT_EXTENDED,
-          0,draft.origin,"",0,0,TopoDroidApp.mScaleFactor,draft.projected ? draft.azimuth : 0,draft.projected ? draft.oblique : 0,"","",0);
+          0,draft.origin,"",x,y,zoom,draft.projected ? draft.azimuth : 0,draft.projected ? draft.oblique : 0,"","",0);
         if (p < 0 || s < 0) throw new IOException("Unable to create both sketch views");
         return p;
       });

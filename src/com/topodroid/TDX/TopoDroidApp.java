@@ -1762,6 +1762,10 @@ public class TopoDroidApp extends Application
   // ------------------------------------------------------------------
   // FILE NAMES
 
+  static String archiveManifest(String survey) {
+    return TDVersion.string()+" "+TDVersion.compatCode()+"\n"+TDVersion.DB_VERSION+"\n"+survey+"\n"+TDUtil.currentDate()+"\n";
+  }
+
   /** write the manifest file for the current survey
    */
   public void writeManifestFile()
@@ -1772,10 +1776,7 @@ public class TopoDroidApp extends Application
       // TDPath.checkPath( filename );
       FileWriter fw = TDFile.getFileWriter( filename );
       PrintWriter pw = new PrintWriter( fw );
-      pw.format( "%s %d\n",  TDVersion.string(), TDVersion.compatCode() );
-      pw.format( "%s\n", TDVersion.DB_VERSION );
-      pw.format( "%s\n", survey_info.name );
-      pw.format("%s\n", TDUtil.currentDate() );
+      pw.print(archiveManifest(survey_info.name));
       fw.flush();
       fw.close();
     } catch ( FileNotFoundException e ) {

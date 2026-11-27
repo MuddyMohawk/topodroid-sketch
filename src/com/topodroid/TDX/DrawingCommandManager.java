@@ -306,6 +306,7 @@ public class DrawingCommandManager
       if ( s.mScrapIdx == idx ) {
         mScraps.remove( s );
         setCurrentScrapByNr( 0 );
+        sketchChanged();
         return true;
       }    
     }

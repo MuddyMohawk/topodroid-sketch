@@ -1659,6 +1659,8 @@ public class MainWindow extends Activity
 
   private void showArchiveError( int result )
   {
+    String detail = Archiver.takeImportDetail();
+    if (detail != null) { TDToast.makeBad(detail); return; }
     int bad = -1;
     switch ( -result ) {
       case  1: bad = R.string.bad_manifest_zip;      break;

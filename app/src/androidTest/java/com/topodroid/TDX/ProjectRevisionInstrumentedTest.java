@@ -52,7 +52,7 @@ public class ProjectRevisionInstrumentedTest {
       raisesRevision(store, () -> data.updateShotDistanceBearingClino(shot,sid,7f,8f,9f));
       raisesRevision(store, () -> data.insertStation(sid,"B","Revised station",1,"B","mark"));
       long plot = scalar(store,"SELECT id FROM plot_live LIMIT 1");
-      raisesRevision(store, () -> data.updatePlot(plot,sid,1,2,0.75));
+      raisesRevision(store, () -> data.updatePlotName(sid,plot,"updatedplot"));
       long photo = scalar(store,"SELECT id FROM photo LIMIT 1");
       raisesRevision(store, () -> data.deletePhotoRecord(sid,photo));
       assertEquals(initialSequence+5,scalar(store,"SELECT value FROM meta WHERE key='local_seq'"));

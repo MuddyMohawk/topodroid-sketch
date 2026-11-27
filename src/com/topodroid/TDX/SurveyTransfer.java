@@ -47,11 +47,15 @@ final class SurveyTransfer {
     toDir = new File(this.target.getPath()).getParentFile();
   }
 
-  static synchronized boolean move(ProjectStore source,ProjectStore target,long oldSid,long sid,long first,boolean split) {
+  static boolean move(ProjectStore source,ProjectStore target,long oldSid,long sid,long first,boolean split) {
+    return move(source,target,oldSid,sid,first,split,false);
+  }
+
+  static synchronized boolean move(ProjectStore source,ProjectStore target,long oldSid,long sid,long first,boolean split,boolean requireReceipt) {
     if (source == null || target == null || oldSid == sid) return false;
     try {
       if (split) checkSplit(source.db(),first);
-      new SurveyTransfer(source,target,oldSid,sid,first,split).run();
+      new SurveyTransfer(source,target,oldSid,sid,first,split).run(requireReceipt);
       return true;
     }
     catch (IOException | JSONException | RuntimeException e) {
@@ -104,9 +108,22 @@ final class SurveyTransfer {
     }
   }
 
-  private void run() throws IOException, JSONException {
+  private static String receiptKey(SQLiteDatabase source,long first,boolean split) {
     String sourceUuid = scalar(source,"SELECT hex(value) FROM meta WHERE key='project_uuid'");
-    String receipt = "pending_transfer:" + sourceUuid + ":" + first + ":" + split;
+    return "pending_transfer:" + sourceUuid + ":" + first + ":" + split;
+  }
+
+  static boolean pendingSplit(DataHelper data,long sourceId,long destinationId,long first) {
+    if (sourceId<=0 || destinationId<=0 || sourceId==destinationId || first<0) return false;
+    try (com.topodroid.store.ProjectRegistry.Connection from=data.db(sourceId);
+         com.topodroid.store.ProjectRegistry.Connection to=data.db(destinationId)) {
+      return from.store!=null && to.store!=null && scalar(to.database,"SELECT value FROM meta WHERE key=?",
+          receiptKey(from.database,first,true))!=null;
+    }
+  }
+
+  private void run(boolean requireReceipt) throws IOException, JSONException {
+    String receipt = receiptKey(source,first,split);
     fromStore.sketchSaves().flush();
     toStore.sketchSaves().flush();
     TopoDroidApp.mData.prepareSketches(oldSid,fromDir.getName(),null);
@@ -116,6 +133,7 @@ final class SurveyTransfer {
       toStore.write(targetTx -> {
         String saved = scalar(target,"SELECT value FROM meta WHERE key=?",receipt);
         retry = saved != null;
+        if (requireReceipt && !retry) throw new IOException("This destination has no matching pending split");
         JSONArray mapping = new JSONArray();
         if (retry) {
           JSONObject previous = new JSONObject(saved);

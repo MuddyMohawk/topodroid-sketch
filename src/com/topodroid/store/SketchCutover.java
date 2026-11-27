@@ -35,10 +35,30 @@ public final class SketchCutover {
     return plots;
   }
 
-  private static File drawing(File root, String survey, String plot) throws IOException {
-    File file = new File(root, survey + "-" + plot + ".tdr");
-    if (!root.equals(file.getCanonicalFile().getParentFile())) throw new IOException("Invalid drawing path for " + plot);
-    return file;
+  public static String originalSurveyName(SQLiteDatabase db, String current) throws IOException {
+    try (Cursor c = db.rawQuery("SELECT value FROM meta WHERE key='legacy_source'",null)) {
+      if (!c.moveToFirst()) return current;
+      try { return new org.json.JSONObject(c.getString(0)).getString("name"); }
+      catch (org.json.JSONException e) { throw new IOException("Cannot identify the original survey for "+current,e); }
+    }
+  }
+
+  /** A folder may have been renamed, with or without renaming its pending files. */
+  public static File pendingFile(File dir,String original,String current,String suffix) throws IOException {
+    File root = dir.getCanonicalFile();
+    File oldFile = new File(root,original+suffix), currentFile = new File(root,current+suffix);
+    if (!root.equals(oldFile.getCanonicalFile().getParentFile()) || !root.equals(currentFile.getCanonicalFile().getParentFile()))
+      throw new IOException("Invalid legacy filename for "+current+suffix);
+    if (oldFile.equals(currentFile) || !currentFile.exists()) return oldFile;
+    if (oldFile.exists()) {
+      try {
+        android.system.StructStat old = android.system.Os.stat(oldFile.getPath());
+        android.system.StructStat currentStat = android.system.Os.stat(currentFile.getPath());
+        if (old.st_ino != 0 && old.st_dev == currentStat.st_dev && old.st_ino == currentStat.st_ino) return oldFile;
+      } catch (android.system.ErrnoException e) { throw new IOException("Cannot inspect legacy files",e); }
+      throw new IOException("Two possible source files: "+oldFile.getName()+" and "+currentFile.getName()+". Resolve the duplicate before converting.");
+    }
+    return currentFile;
   }
 
   /** Check sizes only, once per survey open. File contents are never consumed after the switch. */
@@ -72,22 +92,23 @@ public final class SketchCutover {
       recovery.settle();
       Map<Long,String> plots = plots(store.db());
       File root = directory.getCanonicalFile();
+      String original = originalSurveyName(store.db(),survey);
       // Find an unreadable or malformed plot before committing any new imports.
       for (String plot : plots.values()) {
         try {
-          byte[] bytes = SketchImport.readFile(drawing(root, survey, plot));
+          byte[] bytes = SketchImport.readFile(pendingFile(root,original,survey,"-"+plot+".tdr"));
           if (bytes != null) TdrCodec.split(bytes);
         } catch (IOException e) { throw new IOException("Cannot read sketch " + plot + ": " + e.getMessage(), e); }
       }
       int completed = 0;
       for (Map.Entry<Long,String> plot : plots.entrySet()) {
-        SketchImport.importPlot(store, plot.getKey(), drawing(root, survey, plot.getValue()));
+        SketchImport.importPlot(store, plot.getKey(), pendingFile(root,original,survey,"-"+plot.getValue()+".tdr"));
         completed++;
         if (progress != null) progress.imported(plot.getValue(), completed, plots.size());
       }
       // Recheck earlier sources too. A changed file must block the final authority switch.
       for (Map.Entry<Long,String> plot : plots.entrySet())
-        SketchImport.importPlot(store, plot.getKey(), drawing(root, survey, plot.getValue()));
+        SketchImport.importPlot(store, plot.getKey(), pendingFile(root,original,survey,"-"+plot.getValue()+".tdr"));
       store.write(tx -> {
         if (!plots.equals(plots(tx.db()))) throw new IOException("Plot list changed during sketch import");
         tx.db().execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES ('sketch_cutover_from_files',1)");

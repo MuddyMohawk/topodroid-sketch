@@ -122,7 +122,11 @@ public final class ProjectStore implements Closeable {
     }
   }
 
-  public SQLiteDatabase db() { return database; }
+  /** Nested project helpers on a reader thread must see the same committed state. */
+  public SQLiteDatabase db() {
+    SQLiteDatabase snapshot = reader.get();
+    return snapshot == null ? database : snapshot;
+  }
 
   public SketchSaveQueue sketchSaves() { return sketchSaves; }
 

@@ -535,7 +535,15 @@ public class DataHelper extends DataSetObservable
    */
   void updateSurveyExtend( long sid, int extend )
   {
-    if (isSurveyMutable(sid, "updateSurveyExtend")) doUpdateSurvey(sid, makeSurveyExtend(extend));
+    if (!isSurveyMutable(sid, "updateSurveyExtend")) return;
+    writeProject(sid,tx -> {
+      // Returning to the shot list redraws the azimuth button with its existing value.
+      try (Cursor row = tx.db().rawQuery(qExtend,null)) {
+        if (row.moveToFirst() && !row.isNull(0) && row.getInt(0)==extend) return null;
+      }
+      com.topodroid.store.SurveySchema.updateHeader(tx,makeSurveyExtend(extend));
+      return null;
+    });
   }
 
   void prefixSurveyStations(long sid,String prefix) {
@@ -2183,9 +2191,13 @@ public class DataHelper extends DataSetObservable
    */
   boolean transferShots( long sid, long old_sid, long old_id )
   {
+    return transferShots(sid,old_sid,old_id,false);
+  }
+
+  boolean transferShots(long sid,long old_sid,long old_id,boolean requireReceipt) {
     if (!isSurveyMutable(old_sid) || !isSurveyMutable(sid)) return false;
     try (ProjectRegistry.Connection source = db(old_sid); ProjectRegistry.Connection target = db(sid)) {
-      return SurveyTransfer.move(source.store,target.store,old_sid,sid,old_id,true);
+      return SurveyTransfer.move(source.store,target.store,old_sid,sid,old_id,true,requireReceipt);
     }
   }
 
@@ -2308,29 +2320,37 @@ public class DataHelper extends DataSetObservable
   // -----------------------------------------------------------------
   // PLOT
 
-  /** update plot position and zoom
-   * @param pid     plot ID
-   * @param sid     survey ID
-   * @param xoffset X offset
-   * @param yoffset Y offset
-   * @param zoom    zoom
-   */
-  void updatePlot( long pid, long sid, double xoffset, double yoffset, double zoom )
-  {
-    ContentValues cv = new ContentValues();
-    cv.put("xoffset", Double.parseDouble(String.format(Locale.US,"%.2f",xoffset)));
-    cv.put("yoffset", Double.parseDouble(String.format(Locale.US,"%.2f",yoffset)));
-    cv.put("zoom", Double.parseDouble(String.format(Locale.US,"%.2f",zoom)));
-    writeProject(sid,tx -> {
-      try (Cursor old = tx.db().query(LIVE_PLOTS,new String[]{"xoffset","yoffset","zoom"},"id=?",
-          new String[]{Long.toString(pid)},null,null,null)) {
-        if (old.moveToFirst() && !old.isNull(0) && !old.isNull(1) && !old.isNull(2)
-            && old.getDouble(0)==cv.getAsDouble("xoffset") && old.getDouble(1)==cv.getAsDouble("yoffset")
-            && old.getDouble(2)==cv.getAsDouble("zoom")) return null;
+  // Keep navigation in app-private preferences. A copy of the project (including a
+  // full database snapshot) carries only the plot's original view to another tablet.
+  private String viewportKey(long sid,long pid) {
+    try (ProjectRegistry.Connection project = db(sid)) {
+      if (project.database == null) return null;
+      try (Cursor c = project.database.rawQuery("SELECT hex(uuid) FROM plot_live WHERE id=?",
+          new String[]{Long.toString(pid)})) {
+        return c.moveToFirst() ? c.getString(0) : null;
       }
-      rowUpdate(tx,PLOT_TABLE,pid,cv);
-      return null;
-    });
+    }
+  }
+
+  void savePlotViewport(long pid,long sid,double x,double y,double zoom) {
+    String key = viewportKey(sid,pid);
+    if (key == null) return;
+    android.content.SharedPreferences prefs = TDInstance.context.getSharedPreferences("plot_views",Context.MODE_PRIVATE);
+    prefs.edit().putFloat(key+"/x",(float)x).putFloat(key+"/y",(float)y).putFloat(key+"/zoom",(float)zoom).apply();
+  }
+
+  PlotInfo getDrawingPlot(long sid,String name) {
+    PlotInfo plot = getPlotInfo(sid,name);
+    if (plot != null) {
+      String key = viewportKey(sid,plot.id);
+      if (key != null) {
+        android.content.SharedPreferences prefs = TDInstance.context.getSharedPreferences("plot_views",Context.MODE_PRIVATE);
+        plot.xoffset = prefs.getFloat(key+"/x",plot.xoffset);
+        plot.yoffset = prefs.getFloat(key+"/y",plot.yoffset);
+        plot.zoom = prefs.getFloat(key+"/zoom",plot.zoom);
+      }
+    }
+    return plot;
   }
 
   void updatePlotOrigin( long sid, long pid, String station )

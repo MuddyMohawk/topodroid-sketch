@@ -37,6 +37,7 @@ import android.net.Uri;
 public class ImportZipTask extends ImportTask
 {
   boolean mForce;
+  private String mImportDetail;
   Uri mUri;
 
   public ImportZipTask( MainWindow main, Uri uri, boolean force )
@@ -58,12 +59,15 @@ public class ImportZipTask extends ImportTask
     ParcelFileDescriptor pfd = TDsafUri.docReadFileDescriptor( mUri );
     if ( pfd == null ) {
       Archiver archiver = new Archiver( );
-      return (long)archiver.unArchive( app, TDPath.getZipFile( filename ), /* name, */ mForce );
+      long result = archiver.unArchive( app, TDPath.getZipFile( filename ), /* name, */ mForce );
+      mImportDetail = Archiver.takeImportDetail();
+      return result;
     } else {
       long ret = -1L;
       try {
         fis = TDsafUri.docFileInputStream( pfd ); // super.fis
         ret = (long)Archiver.unArchive( app, fis );
+        mImportDetail = Archiver.takeImportDetail();
         fis.close(); 
       } catch ( IOException e ) {
         TDLog.e("Error " + e.getMessage() );
@@ -83,7 +87,9 @@ public class ImportZipTask extends ImportTask
     mProgress.dismiss();
     if ( mMain.get() != null && ! mMain.get().isFinishing() ) {
       mMain.get().setTheTitle( );
-      if ( result < -5 ) {
+      if (result < 0 && mImportDetail != null) {
+        TDToast.makeBad(mImportDetail);
+      } else if ( result < -5 ) {
         TDToast.makeBad( R.string.unzip_fail );
       } else if ( result == -5 ) {
         TDToast.makeBad( R.string.unzip_fail_sqlite );

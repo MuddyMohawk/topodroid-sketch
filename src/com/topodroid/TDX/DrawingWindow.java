@@ -1011,7 +1011,7 @@ public class DrawingWindow extends ItemDrawer
     if (mManagingSketches || mTh2Edit || !PlotType.isSketch2D(mType)) return;
     mManagingSketches = true;
     mDrawingSurface.setDrawing(false);
-    mApp_mData.updatePlot(mPid,mSid,mOffset.x,mOffset.y,mZoom);
+    mApp_mData.savePlotViewport(mPid,mSid,mOffset.x,mOffset.y,mZoom);
     android.os.AsyncTask.SERIAL_EXECUTOR.execute(() -> {
       boolean success=true;
       try (com.topodroid.store.ProjectRegistry.Connection project = mApp_mData.db(mSid)) {
@@ -3733,7 +3733,7 @@ public class DrawingWindow extends ItemDrawer
     if ( mPid3 >= 0 ) {
       // TDLog.v( "update xsection pid " + mPid3 + " X " + mOffset.x + " Y " + mOffset.y + " zoom " + mZoom );
       try {
-        mApp_mData.updatePlot( mPid3, mSid, mOffset.x, mOffset.y, mZoom );
+        mApp_mData.savePlotViewport( mPid3, mSid, mOffset.x, mOffset.y, mZoom );
       } catch ( IllegalStateException e ) {
         TDLog.e("cannot save plot state: " + e.getMessage() );
       }
@@ -4152,7 +4152,7 @@ public class DrawingWindow extends ItemDrawer
     refreshStylusOnlyUi();
 
     if ( ! mTh2Edit ) { // TH2EDIT
-      PlotInfo info = mApp_mData.getPlotInfo( mSid, mName );
+      PlotInfo info = mApp_mData.getDrawingPlot( mSid, mName );
       if (info == null) { finish(); return; }
       mOffset.x = info.xoffset;
       mOffset.y = info.yoffset;
@@ -4176,7 +4176,7 @@ public class DrawingWindow extends ItemDrawer
     if ( mPid >= 0 ) {
       try {
         // TDLog.v("PLOT pause: " + mOffset.x + " " + mOffset.y + " " + mZoom );
-        mApp_mData.updatePlot( mPid, mSid, mOffset.x, mOffset.y, mZoom );
+        mApp_mData.savePlotViewport( mPid, mSid, mOffset.x, mOffset.y, mZoom );
       } catch ( IllegalStateException e ) {
         TDLog.e("cannot save plot state: " + e.getMessage() );
       }
@@ -4366,8 +4366,8 @@ public class DrawingWindow extends ItemDrawer
     // TDLog.v( "load files - type " + type );
     if ( PlotType.isSketch2D( type ) ) {
       // TDLog.v( "load files type " + type + " " + mName1 + " " + mName2 );
-      mPlot1 = mApp_mData.getPlotInfo( mSid, mName1 );
-      mPlot2 = mApp_mData.getPlotInfo( mSid, mName2 );
+      mPlot1 = mApp_mData.getDrawingPlot( mSid, mName1 );
+      mPlot2 = mApp_mData.getDrawingPlot( mSid, mName2 );
       if ( mPlot1 == null ) return false;
       if ( mPlot2 == null ) return false;
       mPid1  = mPlot1.id;
@@ -4378,7 +4378,7 @@ public class DrawingWindow extends ItemDrawer
       // filename2  = TDPath.getTh2FileWithExt( mFullName2 );
       // TDLog.v( "PLOT load files " + filename1b + " " + filename2b );
     } else {
-      mPlot3 = mApp_mData.getPlotInfo( mSid, mName3 );
+      mPlot3 = mApp_mData.getDrawingPlot( mSid, mName3 );
       if ( mPlot3 == null ) return false;
       mPid3  = mPlot3.id;
       // TDLog.v( "load files type " + type + " " + mName3 + " pid " + mPid3 );
@@ -4498,7 +4498,7 @@ public class DrawingWindow extends ItemDrawer
     plot.xoffset = mOffset.x;
     plot.yoffset = mOffset.y;
     plot.zoom    = mZoom;
-    mApp_mData.updatePlot( pid, mSid, mOffset.x, mOffset.y, mZoom );
+    mApp_mData.savePlotViewport( pid, mSid, mOffset.x, mOffset.y, mZoom );
   }
 
   /** restore the current reference from the plot info struct

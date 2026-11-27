@@ -491,6 +491,11 @@ final class VisualTestSupport
     fail( "Expected config " + key + "=" + expectedValue + " but was " + lastValue );
   }
 
+  void onDrawing(java.util.function.Consumer<DrawingWindow> action)
+  {
+    runOnMainChecked("active drawing", () -> action.accept(requireCurrentDrawingWindow()));
+  }
+
   private DrawingWindow requireCurrentDrawingWindow()
   {
     DrawingWindow window = findCurrentDrawingWindow();

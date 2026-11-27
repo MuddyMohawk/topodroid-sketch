@@ -131,7 +131,9 @@ public final class SurveyAssets {
     if (ready(project.db())) return;
     File directory = new File(project.db().getPath()).getParentFile();
     checkName(survey);
-    File note = new File(new File(directory,"note"),survey+".txt");
+    String original = com.topodroid.store.SketchCutover.originalSurveyName(project.db(),survey);
+    File note = com.topodroid.store.SketchCutover.pendingFile(new File(directory,"note"),original,survey,".txt");
+    if (note.exists() && !note.isFile()) throw new IOException("Cannot read survey note "+note.getName());
     importFiles(project,entries(new File(directory,"photo")),entries(new File(directory,"audio")),
         note.isFile() ? note : null);
   }

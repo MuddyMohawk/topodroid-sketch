@@ -180,6 +180,7 @@ class SurveyNewDialog extends MyDialog
 
       if ( b == mBTback ) {
         dismiss();
+        return;
       }
       if ( b == mEditDate ) {
         String date = TDUtil.stringToDate( mEditDate.getText().toString() );
@@ -194,11 +195,14 @@ class SurveyNewDialog extends MyDialog
       String name = TDString.spacesToUnderscore( mEditName.getText().toString() ); // this trims the string
       if ( ! TDString.checkName( name, mEditName, mContext.getResources() ) ) return; // check against null, empty, special chars
       if ( mApp.hasSurveyName( name ) ) {
-        mEditName.setError( resString( R.string.survey_exists ) );
-        return;
-      }
-      
-      if ( ! saveSurvey( name ) ) {
+        DataHelper data = TopoDroidApp.mData;
+        long destination = data.getSurveyId(name);
+        if (!SurveyTransfer.pendingSplit(data,mOldSid,destination,mOldId)) {
+          mEditName.setError(resString(R.string.survey_exists));
+          return;
+        }
+        if (!data.transferShots(destination,mOldSid,mOldId,true) || mApp.setSurveyFromName(name,-1,true,true)<=0) return;
+      } else if ( ! saveSurvey( name ) ) {
         return;
       }
 
@@ -274,6 +278,7 @@ class SurveyNewDialog extends MyDialog
     int datamode  = SurveyInfo.DATAMODE_NORMAL;
     if ( TDLevel.overExpert && TDSetting.mDivingMode && mCBdatamode.isChecked() ) datamode = SurveyInfo.DATAMODE_DIVING;
 
+    long destination;
     try {
       if (mOldSid>=0 && mOldId>=0) {
         try (com.topodroid.store.ProjectRegistry.Connection source=TopoDroidApp.mData.db(mOldSid)) {
@@ -282,20 +287,19 @@ class SurveyNewDialog extends MyDialog
           SurveyTransfer.checkSplit(source.database,mOldId);
         }
       }
-      TopoDroidApp.mData.createSurveyWithInfo(name,datamode,date,team,decl,comment,init_station,xsections);
+      destination = TopoDroidApp.mData.createSurveyWithInfo(name,datamode,date,team,decl,comment,init_station,xsections);
     } catch (com.topodroid.store.StoreException | IllegalStateException | java.io.IOException failure) {
       TDToast.makeBad(failure.getMessage());
       return false;
     }
-    if (mApp.setSurveyFromName(name,datamode,true,true) <= 0) return false;
 
     if ( mOldSid >= 0L && mOldId >= 0L ) {  // SPLIT_SURVEY
-      if (!TopoDroidApp.mData.transferShots(TDInstance.sid,mOldSid,mOldId)) return false;
+      if (!TopoDroidApp.mData.transferShots(destination,mOldSid,mOldId)) return false;
       mOldSid = -1L;
       mOldId = -1L;
     }
     
-    return true;
+    return mApp.setSurveyFromName(name,datamode,true,true)>0;
   }
 
   @Override

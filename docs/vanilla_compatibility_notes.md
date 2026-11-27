@@ -5,6 +5,10 @@
 
 - A Sketch work folder stores each survey in its own `project.sqlite`. In schema v3, check `meta.sketch_authority`. After conversion (`rows`), live strokes are in `sketch_item` and any old TDRs are frozen. Native survey ZIPs still contain ordinary TDR entries and v60 `survey.sql`. A converter reading live Sketch data must open the project folder, since the retained `distox14.sqlite` holds the pre-conversion survey state.
 
+- During the first open of a renamed 0.44.x survey folder, Sketch checks the original and current survey names for each legacy TDR and note. Two distinct files matching the same drawing or note require the surveyor to resolve the filenames before conversion can finish.
+
+- Every TDR present in a native ZIP must be readable and match a plot before Sketch accepts the import. A plot with no TDR entry is still valid. Native ZIPs retain the plot�s stored starting view. Each tablet remembers subsequent pan and zoom locally.
+
 - With schema v4, live media bytes reside in UUID-named files under each project’s `assets/`, and the survey note lives in `surveys.note` (in `survey.note` from schema v6). Native ZIPs keep the v60 `surveys` record and survey ID. Native ZIPs emit the original media names and TDR media IDs. Section JPG and PNG entries follow the current section name, and unmatched attachments retain their filenames.
 
 - From project schema v9, photos, audio and sensor readings store their owner separately from the v60 media role. Preserve the drawing and cross-section roles even when both refer to one plot. Audio ZIP filenames carry the role suffix. A station photo can have item number zero and still be linked by the station’s photo ID.
