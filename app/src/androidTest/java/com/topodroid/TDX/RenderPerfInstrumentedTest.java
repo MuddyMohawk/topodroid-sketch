@@ -67,7 +67,7 @@ public class RenderPerfInstrumentedTest
     File importZip = mSupport.copyAssetToDownloads( FIXTURE_ASSET, FIXTURE_FILE );
     mSupport.importArchiveThroughProductionApi(importZip,SURVEY_NAME);
 
-    mSupport.openExistingPlanPlot( PLAN_PLOT_LABEL );
+    mSupport.openPlanForMeasurement( PLAN_PLOT_LABEL );
     mSupport.enterDrawMode();
     mSupport.setCanonicalToolbarState();
 

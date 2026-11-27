@@ -1429,7 +1429,7 @@ public class ProjectDumpInstrumentedTest {
     store.db().execSQL("INSERT INTO benchmark_payload VALUES(zeroblob(20971520))");
     File file = new File(directory,"timed-snapshot.sqlite");
     long start = System.nanoTime();
-    store.db().execSQL("VACUUM INTO ?",new Object[]{file.getPath()});
+    store.snapshotTo(file);
     long elapsed = System.nanoTime()-start;
     try (SQLiteDatabase copy = ProjectStore.openReader(file);
          Cursor c=copy.rawQuery("SELECT length(data) FROM benchmark_payload",null)) {

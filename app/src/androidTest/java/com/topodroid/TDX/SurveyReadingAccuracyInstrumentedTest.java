@@ -160,10 +160,23 @@ public class SurveyReadingAccuracyInstrumentedTest
 
   @Test public void processedCsvMatchesEveryTraverseLeg() throws Exception {
     seed(fixtureRows("shots"));
+    assertProcessedCsv();
+  }
+
+  private void assertProcessedCsv() throws Exception {
     List<String[]> expected = fixtureRows("traverse");
+    List<String[]> expectedSplays = activeSplays(fixtureRows("shots"));
     int legs = 0, splays = 0;
     for (String[] row : csv(false)) {
-      if (row[0].equals("-") || row[1].equals("-")) { ++splays; continue; }
+      if (row[0].equals("-") || row[1].equals("-")) {
+        String[] source = expectedSplays.get(splays++);
+        assertEquals(source[1]+"@"+NAME,row[0]);
+        assertEquals("-",row[1]);
+        assertEquals(Double.parseDouble(source[3])*TDUtil.M2FT,Double.parseDouble(row[2]),.0051);
+        assertEquals(Double.parseDouble(source[4]),Double.parseDouble(row[3]),.0501);
+        assertEquals(Double.parseDouble(source[5]),Double.parseDouble(row[4]),.0501);
+        continue;
+      }
       String[] ref = expected.get(legs++);
       assertEquals(ref[0] + "@" + NAME, row[0]);
       assertEquals(ref[1] + "@" + NAME, row[1]);
@@ -175,6 +188,10 @@ public class SurveyReadingAccuracyInstrumentedTest
 
   @Test public void compassDatMatchesEveryTraverseLegAndPassageDimension() throws Exception {
     seed(fixtureRows("shots"));
+    assertCompassTraverse();
+  }
+
+  private void assertCompassTraverse() throws Exception {
     List<String[]> expected = fixtureRows("traverse");
     for (boolean splays : new boolean[]{false, true}) {
       List<String[]> rows = datTraverse(dat(splays));
@@ -188,8 +205,17 @@ public class SurveyReadingAccuracyInstrumentedTest
   @Test public void compassRoundTripPreservesEachFieldSplay() throws Exception {
     List<String[]> shots = fixtureRows("shots");
     seed(shots);
+    assertCompassSplays(shots);
+  }
+
+  private static List<String[]> activeSplays(List<String[]> shots) {
     List<String[]> splays = new ArrayList<>();
     for (String[] r : shots) if (!r[1].isEmpty() && r[2].isEmpty() && r[7].equals("0")) splays.add(r);
+    return splays;
+  }
+
+  private void assertCompassSplays(List<String[]> shots) throws Exception {
+    List<String[]> splays = activeSplays(shots);
     assertEquals(27, QaCompassParser.parse(dat(false)).size());
     int count = 0, legs = 0;
     for (ParserShot shot : QaCompassParser.parse(dat(true))) {
@@ -216,6 +242,10 @@ public class SurveyReadingAccuracyInstrumentedTest
     csv(false);
     dat(true);
     reopen();
+    assertRawShots(shots);
+  }
+
+  private void assertRawShots(List<String[]> shots) {
     List<String[]> raw = csv(true);
     assertEquals(324, raw.size());
     for (int i = 0; i < raw.size(); ++i) {
@@ -224,6 +254,39 @@ public class SurveyReadingAccuracyInstrumentedTest
       for (int j = 3; j <= 5; ++j) assertEquals(Double.parseDouble(r[j]), Double.parseDouble(out[j]), .00001);
       assertArrayEquals(new String[]{device(r), r[8], r[9], r[6], r[7]}, Arrays.copyOfRange(out, 12, 17));
     }
+  }
+
+  @Test public void directSharedDatabaseUpgradePreservesFieldSequenceAndBothProcessedExports() throws Exception {
+    ProjectDumpFixtures folders = new ProjectDumpFixtures();
+    File root = folders.switchFolder("released-readings");
+    ProjectDumpFixtures.unpack(root, ProjectDumpFixtures.asset("fixtures/legacy-workdir-v60.zip"));
+    List<String[]> shots = fixtureRows("shots");
+    File legacy = new File(root, "distox14.sqlite");
+    // Populate a third survey in the released database shape, before the production converter opens it.
+    try (SQLiteDatabase db = SQLiteDatabase.openDatabase(legacy.getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
+      assertEquals(60, db.getVersion());
+      db.beginTransaction();
+      try {
+        db.execSQL("INSERT INTO surveys(id,name,day,team,comment,declination,init_station,xsections,datamode,extend,created,immutable)"
+            + " SELECT 25,?,day,team,comment,0,'S01',xsections,datamode,extend,created,immutable FROM surveys WHERE name='Kitchen'",
+            new Object[]{NAME});
+        for (String[] r : shots) {
+          db.execSQL("INSERT INTO shots(surveyId,id,fStation,tStation,distance,bearing,clino,leg,status,extend,flag,address,comment,"
+              + "roll,acceleration,magnetic,dip,type,millis,color) VALUES(25,?,?,?,?,?,?,?,?,?,?,?,'',0,0,0,0,0,0,0)",
+              new Object[]{r[0],r[1],r[2],r[3],r[4],r[5],r[6],r[7],r[8],r[9],device(r)});
+        }
+        db.setTransactionSuccessful();
+      } finally { db.endTransaction(); }
+    }
+    folders.open();
+    data = TopoDroidApp.mData;
+    assertTrue(data.getSurveyId(NAME) > 0);
+    sid = folders.activate(NAME);
+    info = data.selectSurveyInfo(sid);
+    assertRawShots(shots);
+    assertProcessedCsv();
+    assertCompassTraverse();
+    assertCompassSplays(shots);
   }
 
   @Test public void reopenedSketchUsesOnlyTheOwningHeadsActiveRepeats() throws Exception {

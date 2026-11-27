@@ -126,6 +126,34 @@ public final class ProjectStore implements Closeable {
 
   public SketchSaveQueue sketchSaves() { return sketchSaves; }
 
+  /** Write a standalone database image including pending drawing edits. */
+  public void snapshotTo(File target) {
+    requireIndependentTransaction();
+    sketchSaves.flush();
+    database.execSQL("VACUUM INTO ?", new Object[]{target.getAbsolutePath()});
+  }
+
+  /** Give future edits to a restored copy their own author while retaining its history. */
+  public void adoptAsNewReplica() {
+    requireIndependentTransaction();
+    write(tx -> {
+      ContentValues replica = new ContentValues();
+      replica.put("uuid", Uuids.random());
+      replica.put("name", android.os.Build.MODEL);
+      long index = tx.db().insertOrThrow("replica", null, replica);
+      ContentValues self = new ContentValues();
+      self.put("value", index);
+      if (tx.db().update("meta", self, "key='self_replica'", null) != 1)
+        throw new StoreException("Project has no current replica");
+      return null;
+    });
+  }
+
+  private void requireIndependentTransaction() {
+    if (database.inTransaction() || reader.get() != null)
+      throw new StoreException("Operation requires its own project transaction");
+  }
+
   private static void configureReader(SQLiteDatabase db) {
     db.execSQL("PRAGMA foreign_keys=ON");
     db.execSQL("PRAGMA synchronous=FULL");

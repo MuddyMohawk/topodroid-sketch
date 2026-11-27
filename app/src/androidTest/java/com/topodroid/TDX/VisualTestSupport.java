@@ -2173,6 +2173,15 @@ selection.mHotItem.getHandleRole() );
     waitForDrawingWindow();
   }
 
+  void openPlanForMeasurement(String name) {
+    runOnMainChecked("open benchmark drawing", () -> {
+      android.app.Activity activity = findCurrentActivity();
+      assertTrue("Expected the shot list",activity instanceof ShotWindow);
+      ((ShotWindow)activity).startExistingPlot(name,com.topodroid.types.PlotType.PLOT_PLAN,null);
+    });
+    waitForDrawingWindow();
+  }
+
   void pressBackToShotWindow()
   {
     backToWindow(R.id.list,"shot");
