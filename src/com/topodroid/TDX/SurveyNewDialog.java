@@ -279,15 +279,17 @@ class SurveyNewDialog extends MyDialog
     if ( TDLevel.overExpert && TDSetting.mDivingMode && mCBdatamode.isChecked() ) datamode = SurveyInfo.DATAMODE_DIVING;
 
     long destination;
+    String splitKey = null;
     try {
       if (mOldSid>=0 && mOldId>=0) {
         try (com.topodroid.store.ProjectRegistry.Connection source=TopoDroidApp.mData.db(mOldSid)) {
           source.store.sketchSaves().flush();
           TopoDroidApp.mData.prepareSketches(mOldSid,TopoDroidApp.mData.getSurveyFromId(mOldSid),null);
           SurveyTransfer.checkSplit(source.database,mOldId);
+          splitKey = SurveyTransfer.receiptKey(source.database,mOldId,true);
         }
       }
-      destination = TopoDroidApp.mData.createSurveyWithInfo(name,datamode,date,team,decl,comment,init_station,xsections);
+      destination = TopoDroidApp.mData.createSurveyWithInfo(name,datamode,date,team,decl,comment,init_station,xsections,splitKey);
     } catch (com.topodroid.store.StoreException | IllegalStateException | java.io.IOException failure) {
       TDToast.makeBad(failure.getMessage());
       return false;

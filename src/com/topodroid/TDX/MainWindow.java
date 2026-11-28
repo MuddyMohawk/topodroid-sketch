@@ -1448,8 +1448,12 @@ public class MainWindow extends Activity
   }
 
   public void showProjectNotices() {
-    java.util.List<String> problems = TopoDroidApp.mData.takeConversionProblems();
-    if (!problems.isEmpty()) TopoDroidAlertDialog.makeAlert(this,getResources(),android.text.TextUtils.join("\n",problems));
+    DataHelper data = TopoDroidApp.mData;
+    java.util.List<String> problems = data.conversionProblems();
+    if (!problems.isEmpty()) TopoDroidAlertDialog.makeAlert(this,getResources(),android.text.TextUtils.join("\n",problems),
+        -1,R.string.button_ok,null,(dialog,button) -> {
+          if (data == TopoDroidApp.mData) data.acknowledgeConversionProblems(problems);
+        });
   }
 
   private boolean doubleBack = false;

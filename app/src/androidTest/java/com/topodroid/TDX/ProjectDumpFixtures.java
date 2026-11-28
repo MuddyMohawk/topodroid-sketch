@@ -16,6 +16,12 @@ import java.util.zip.*;
 import static org.junit.Assert.*;
 
 final class ProjectDumpFixtures {
+  static java.util.List<String> acknowledgeNotices() {
+    java.util.List<String> messages = TopoDroidApp.mData.conversionProblems();
+    TopoDroidApp.mData.acknowledgeConversionProblems(messages);
+    return messages;
+  }
+
   static final String NOTE = "Survey notes from the entrance.\nSecond line: café at station B.\n";
   static final String COMMENT = "Measured twice\nRésumé at B";
   static final String DATE = "2026.11.16";

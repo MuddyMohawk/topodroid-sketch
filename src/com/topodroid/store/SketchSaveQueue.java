@@ -65,11 +65,13 @@ public final class SketchSaveQueue {
       }
     }
 
-    /** Wait for all modifications observed by this caller, including any in-flight transaction. */
+    /** Reconcile even an unreported edit at a durability boundary. The diff skips unchanged rows. */
     public void flush() {
       Future<?> job;
       synchronized (this) {
-        if (retired || committed == generation) return;
+        if (retired) return;
+        // An explicit capture is a new request, including when the preceding capture is still running.
+        generation++;
         if (timer != null) { ++scheduled; timer.cancel(false); timer = null; }
         job = worker.submit(() -> saveOne(0));
       }

@@ -28,6 +28,14 @@ import java.io.*;
 public final class ProjectDrawings {
   private ProjectDrawings() { }
 
+  static void insertItem(Tx tx,long plot,String order,TdrCodec.Item item,String sourceSurvey) throws IOException {
+    ContentValues values = new ContentValues();
+    values.put("plot_id",plot); values.put("scrap",item.scrap); values.put("ord",order);
+    values.put("kind",(int)item.kind); values.put("codec",item.codec); values.put("symbol",item.symbol);
+    com.topodroid.store.SketchMediaLinks.store(tx,values,item,item.mediaId(),sourceSurvey);
+    tx.insert("sketch_item",values);
+  }
+
   static void shift(Tx tx, long plot, float dx, float dy)
       throws IOException {
     if (dx == 0 && dy == 0) return;
@@ -63,11 +71,7 @@ public final class ProjectDrawings {
       String prev = last.get(item.scrap);
       String order = prev == null ? OrderKey.first() : OrderKey.after(prev);
       last.put(item.scrap,order);
-      ContentValues values = new ContentValues();
-      values.put("plot_id",plot); values.put("scrap",item.scrap); values.put("ord",order);
-      values.put("kind",(int)item.kind); values.put("codec",item.codec); values.put("symbol",item.symbol);
-      com.topodroid.store.SketchMediaLinks.store(tx,values,item,item.mediaId(),sourceSurvey);
-      tx.insert("sketch_item",values);
+      insertItem(tx,plot,order,item,sourceSurvey);
     }
   }
 

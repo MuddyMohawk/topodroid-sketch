@@ -95,8 +95,14 @@ public class ProjectDumpInstrumentedTest {
       UiDevice device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
       assertTrue("Missing recovery dialog",device.wait(Until.hasObject(By.text(RECOVERY_NOTICE)),15000));
       assertTrue(TopoDroidApp.mData.getSurveyId("Kitchen") > 0);
-      assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
-      device.pressBack();
+      assertEquals(Collections.singletonList(RECOVERY_NOTICE),TopoDroidApp.mData.conversionProblems());
+      device.pressBack(); // Leaving without acknowledgment must preserve the report.
+      assertTrue(device.wait(Until.gone(By.text(RECOVERY_NOTICE)),5000));
+      InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> TopoDroidApp.mMainActivity.showProjectNotices());
+      assertTrue(device.wait(Until.hasObject(By.text(RECOVERY_NOTICE)),5000));
+      device.findObject(By.res("android","button1")).click();
+      assertTrue(device.wait(Until.gone(By.text(RECOVERY_NOTICE)),5000));
+      assertTrue(TopoDroidApp.mData.conversionProblems().isEmpty());
     } finally { ui.finish(); }
   }
 
@@ -111,8 +117,8 @@ public class ProjectDumpInstrumentedTest {
     fixtures.open();
     assertEquals(golden("Kitchen"),dumpTwice(fixtures.activate("Kitchen")));
     assertEquals(Collections.singletonList(RECOVERY_NOTICE),
-        TopoDroidApp.mData.takeConversionProblems());
-    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+        ProjectDumpFixtures.acknowledgeNotices());
+    assertTrue(ProjectDumpFixtures.acknowledgeNotices().isEmpty());
   }
 
   private File stageKitchenWithAssets(int schemaVersion) throws IOException {
@@ -741,8 +747,8 @@ public class ProjectDumpInstrumentedTest {
       assertEquals("1",textValue(project.database,"SELECT id=2 AND longitude=-81.1234567 FROM fixed_live WHERE station='C'"));
       assertEquals("1",textValue(project.database,"SELECT id=3 AND longitude=-82.2345678 FROM fixed_live WHERE station='D'"));
     }
-    assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 2"),TopoDroidApp.mData.takeConversionProblems());
-    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+    assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 2"),ProjectDumpFixtures.acknowledgeNotices());
+    assertTrue(ProjectDumpFixtures.acknowledgeNotices().isEmpty());
     File exported = new File(QaFixtureRule.root(),"recovered.zip");
     assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(exported)));
     TopoDroidApp.mData.doDeleteSurvey(sid);
@@ -751,7 +757,7 @@ public class ProjectDumpInstrumentedTest {
       assertEquals("3",textValue(project.database,"SELECT count(*) FROM fixed_live WHERE (id=1 AND station='A' AND longitude=-83.01234) "
           +"OR (id=2 AND station='C' AND longitude=-81.1234567) OR (id=3 AND station='D' AND longitude=-82.2345678)"));
     }
-    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+    assertTrue(ProjectDumpFixtures.acknowledgeNotices().isEmpty());
   }
 
   @Test public void duplicateOrInvalidRealFixedIdRejectsTheZipWithoutPublishingIt() throws Exception {
@@ -1152,8 +1158,8 @@ public class ProjectDumpInstrumentedTest {
           +"AND altimetric=299.654321 FROM fixed_live WHERE station='E'"));
     }
     assertArrayEquals(frozen,LegacySketchJournalFixture.read(legacy));
-    assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 2"),TopoDroidApp.mData.takeConversionProblems());
-    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+    assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 2"),ProjectDumpFixtures.acknowledgeNotices());
+    assertTrue(ProjectDumpFixtures.acknowledgeNotices().isEmpty());
   }
 
   @Test public void conversionRecoversPendingSketchEditsFromCopiedCommitTokens() throws Exception {
@@ -1189,8 +1195,8 @@ public class ProjectDumpInstrumentedTest {
     assertTrue(prepared.renameTo(legacy));
     byte[] frozen=LegacySketchJournalFixture.read(legacy);
     fixtures.open();
-    assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 1"),TopoDroidApp.mData.takeConversionProblems());
-    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+    assertEquals(Collections.singletonList("Kitchen: Fixed points assigned new IDs: 1"),ProjectDumpFixtures.acknowledgeNotices());
+    assertTrue(ProjectDumpFixtures.acknowledgeNotices().isEmpty());
     assertArrayEquals(frozen,LegacySketchJournalFixture.read(legacy));
     for (String name : Arrays.asList("Demo","Kitchen")) {
       assertTrue(fixtures.activate(name) > 0);

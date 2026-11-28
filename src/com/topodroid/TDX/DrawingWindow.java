@@ -6850,7 +6850,7 @@ public class DrawingWindow extends ItemDrawer
 
   /** create a "photo" point item
    */
-  private void createPhotoPoint()
+  private DrawingPhotoPath makePhotoPoint()
   {
     float x = mMediaManager.getX();
     float y = mMediaManager.getY();
@@ -6861,16 +6861,10 @@ public class DrawingWindow extends ItemDrawer
       "", // String.format(Locale.US, "-size %.2f", mMediaManager.getPhotoSize() ),
       id, scrap );
     photo.mLandscape = mLandscape;
-    mDrawingSurface.addDrawingPath( photo );
-    SymbolSketchPreferences.rememberMissing( mApp_mData, mMediaInsertionPreferences );
-    mMediaInsertionPreferences = null;
-
     DrawingPicturePath picture = new DrawingPicturePath( s, x+1, y+1, id, scrap );
     picture.setLink( photo );
     photo.setPicture( picture );
-    mDrawingSurface.addDrawingPath( picture );
-
-    modified();
+    return photo;
   }
 
   // public boolean insertPhoto( Bitmap bitmap )
@@ -6893,11 +6887,14 @@ public class DrawingWindow extends ItemDrawer
    */
   public boolean insertPhoto( )
   {
-    // TDLog.v("Drawing Window insert photo type PLOT, id " + mMediaManager.getPhotoId() );
+    DrawingPhotoPath point = makePhotoPoint();
     if (!SurveyAssets.savePhoto( TDInstance.sid, mMediaManager.getPhotoId(), mMediaManager.getItemId(), "", TDUtil.currentDateTime(),
-      mMediaManager.getComment(), mMediaManager.getCamera(), mMediaManager.getCode(), MediaInfo.TYPE_PLOT, PhotoInfo.FORMAT_JPEG, mMediaManager.getImageFilepath())) return false;
-    // FIXME NOTIFY ? no
-    createPhotoPoint();
+      mMediaManager.getComment(), mMediaManager.getCamera(), mMediaManager.getCode(), MediaInfo.TYPE_PLOT, PhotoInfo.FORMAT_JPEG, mMediaManager.getImageFilepath(),point)) return false;
+    mDrawingSurface.addDrawingPath(point);
+    mDrawingSurface.addDrawingPath(point.getPicture());
+    SymbolSketchPreferences.rememberMissing(mApp_mData,mMediaInsertionPreferences);
+    mMediaInsertionPreferences = null;
+    modified();
     return true;
   }
 
@@ -6936,7 +6933,6 @@ public class DrawingWindow extends ItemDrawer
             java.io.File capture = new java.io.File(imagefile);
             try { SurveyAssets.saveSection(surveyId,pid,capture,mMediaManager); }
             catch (com.topodroid.store.StoreException e) { TDToast.makeBad(e.getMessage()); return false; }
-            finally { capture.delete(); }
           }
           return true;
         }
@@ -7039,18 +7035,16 @@ public class DrawingWindow extends ItemDrawer
   //   // nothing
   // }
 
-  /** stop recording an audio 
-   * @param audio_id    ID of the recording audio
-   *
-   * @note from IAudioInserter
-   */
-  public void stopRecordAudio( long audio_id )
-  {
-    DrawingAudioPath audio = mDrawingSurface.getAudioPoint( audio_id );
-    if ( audio == null ) {
-      // assert bid == mMediaManager.getAudioId()
-      audio = new DrawingAudioPath( mMediaManager.getX(), mMediaManager.getY(), mPointScale, null, audio_id, mDrawingSurface.scrapIndex() );
-      audio.mLandscape = mLandscape;
+  /** Capture the planned marker before recording data is committed, so recovery can restore its position. */
+  public DrawingAudioPath newRecordingPoint(long audioId) {
+    if (mDrawingSurface.getAudioPoint(audioId) != null) return null;
+    DrawingAudioPath point = new DrawingAudioPath(mMediaManager.getX(),mMediaManager.getY(),mPointScale,null,audioId,mDrawingSurface.scrapIndex());
+    point.mLandscape = mLandscape;
+    return point;
+  }
+
+  public void stopRecordAudio(DrawingAudioPath audio) {
+    if (audio != null) {
       mDrawingSurface.addDrawingPath( audio );
       SymbolSketchPreferences.rememberMissing( mApp_mData, mMediaInsertionPreferences );
       mMediaInsertionPreferences = null;

@@ -134,7 +134,11 @@ public final class ProjectStore implements Closeable {
   public void snapshotTo(File target) {
     requireIndependentTransaction();
     sketchSaves.flush();
-    database.execSQL("VACUUM INTO ?", new Object[]{target.getAbsolutePath()});
+    // VACUUM INTO starts its own read transaction. Keep that work off the active writer connection.
+    database.acquireReference();
+    try (SQLiteDatabase source = independentReader()) {
+      source.execSQL("VACUUM INTO ?", new Object[]{target.getAbsolutePath()});
+    } finally { database.releaseReference(); }
   }
 
   /** Give future edits to a restored copy their own author while retaining its history. */
@@ -202,6 +206,17 @@ public final class ProjectStore implements Closeable {
     }
   }
 
+  private SQLiteDatabase independentReader() {
+    SQLiteDatabase source = SQLiteDatabase.openDatabase(database.getPath(),null,SQLiteDatabase.OPEN_READONLY,PRESERVE_FILE);
+    try {
+      configureReader(source);
+      return source;
+    } catch (RuntimeException e) {
+      source.close();
+      throw e;
+    }
+  }
+
   public <T> T read(ReadBody<T> body) {
     WriteTransaction tx = writer.get();
     if (tx != null) return body.run(tx.db());
@@ -210,9 +225,7 @@ public final class ProjectStore implements Closeable {
     // The binding pins deferred transactions to a primary handle. A separate read-only
     // handle gives this snapshot its own connection while the project writer proceeds.
     database.acquireReference();
-    try (SQLiteDatabase snapshot = SQLiteDatabase.openDatabase(database.getPath(), null,
-        SQLiteDatabase.OPEN_READONLY, PRESERVE_FILE)) {
-      configureReader(snapshot);
+    try (SQLiteDatabase snapshot = independentReader()) {
       snapshot.beginTransactionDeferred();
       try {
         reader.set(snapshot);

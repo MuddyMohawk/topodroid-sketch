@@ -16,7 +16,6 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -35,8 +34,8 @@ public final class LegacyConversion {
 
   public static boolean hasSource(File root) { return new File(root,LEGACY).isFile(); }
 
-  public static List<String> run(ProjectRegistry registry, File cache, Progress progress) {
-    try { return new LegacyConversion(registry,null).convert(cache,progress); }
+  public static synchronized List<String> run(ProjectRegistry registry, File privateDirectory, Progress progress) {
+    try { return new LegacyConversion(registry,null).convert(privateDirectory,progress); }
     catch (IOException | JSONException e) { throw new IllegalStateException("Cannot convert legacy surveys: " + e.getMessage(),e); }
   }
 
@@ -121,11 +120,18 @@ public final class LegacyConversion {
     return true;
   }
 
-  List<String> convert(File cache, Progress progress) throws IOException, JSONException {
+  List<String> convert(File privateDirectory, Progress progress) throws IOException, JSONException {
     List<String> failures = registry.problems();
     for (Map.Entry<String,String> source : registry.legacySources.entrySet()) {
       JSONObject src = new JSONObject(source.getValue());
       if (!converted(key(src))) record(src,source.getKey(),null);
+    }
+    // Only this converter owns this directory. Reclaim a private copy left by a stopped process.
+    File dir = new File(privateDirectory,"working");
+    File snapshot = new File(dir,LEGACY);
+    if (dir.exists()) {
+      SQLiteDatabase.deleteDatabase(snapshot);
+      if (!dir.delete()) throw new IOException("Cannot clear the private conversion folder");
     }
     File original = new File(registry.root,LEGACY);
     if (!original.exists()) return failures;
@@ -133,10 +139,8 @@ public final class LegacyConversion {
       throw new IOException("The legacy database has an outstanding write-ahead log. Close and checkpoint it in the application that wrote it before conversion.");
     String fingerprint = fingerprint(original,null);
     if (complete(fingerprint)) return failures;
-    File dir = new File(cache,"legacy-"+UUID.randomUUID());
     if (!dir.mkdir()) throw new IOException("Cannot create private conversion folder");
     try {
-      File snapshot = new File(dir,LEGACY);
       if (!fingerprint.equals(fingerprint(original,snapshot)) || !fingerprint.equals(fingerprint(original,null)))
         throw new IOException("Legacy database changed during conversion. Close the other writer and retry.");
       if (hook != null) hook.reached("open",null);
@@ -264,6 +268,7 @@ public final class LegacyConversion {
             throw new IOException("Row count mismatch in " + table);
         }
         Migrations.apply(db);
+        ProjectStore.check(db,"integrity_check");
         try (Cursor c = db.rawQuery("SELECT hex(value) FROM meta WHERE key='project_uuid'",null)) {
           c.moveToFirst();
           uuid = c.getString(0);

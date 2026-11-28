@@ -251,81 +251,104 @@ public final class SurveyAssets {
   }
 
   static String scratch(String ext) {
-    return new File(TDInstance.context.getCacheDir(), "capture-" + java.util.UUID.randomUUID() + "." + ext).getPath();
+    return PendingCapture.scratch(ext).getPath();
   }
 
   static boolean savePhoto(long sid, long id, long item, String title, String date, String comment,
                            int camera, String code, int type, int format, String staging) {
-    File file = new File(staging);
-    try (ProjectRegistry.Connection p = project(sid)) {
-      p.store.write(tx -> {
-        DataHelper data = TopoDroidApp.mData;
-        boolean station = type == MediaInfo.TYPE_STATION && format == PhotoInfo.FORMAT_JPEG;
-        long row = -1;
-        if (station) {
-          try (Cursor current = tx.db().rawQuery("SELECT f.id FROM stations_live s JOIN photo_live f ON f.id=s.photoId"
-              + " WHERE s."+DataHelper.DETAILS_FOR_LABEL+" AND f.reftype=?",new String[]{title,Integer.toString(type)})) {
-            if (current.moveToFirst()) row = current.getLong(0);
-          }
-        }
-        if (row >= 0) {
-          ContentValues replacement = data.makePhotoContentValues(-1,item,com.topodroid.util.TDStatus.NORMAL,
-              "",date,comment,camera,code,type,format);
-          DataHelper.rowUpdate(tx,"photo",row,replacement);
-        } else {
-          row = data.insertPhotoRecord(sid,id,item,type==MediaInfo.TYPE_STATION ? "" : title,date,comment,camera,code,type,format);
-          if (row < 0) throw new IOException("Could not record photo");
-        }
-        if (station) {
-          ContentValues link = new ContentValues();
-          link.put("photoId",row);
-          DataHelper.rowUpdate(tx,"stations",title,link);
-        } else if (type==MediaInfo.TYPE_STATION && title!=null && !title.isEmpty()) {
-          ContentValues owner=new ContentValues();
-          owner.put("station_id",com.topodroid.store.StationSchema.stationId(tx,title));
-          tx.update("photo",row,owner);
-        }
-        String ext = format == PhotoInfo.FORMAT_PNG ? "png" : "jpg";
-        long asset = new AssetStore(p.store).put(file,AssetStore.PHOTO,ext);
-        new Link("photo","asset_id",row,0,row+"."+ext,AssetStore.PHOTO,false).set(tx,asset);
-        return null;
-      });
+    return savePhoto(sid,id,item,title,date,comment,camera,code,type,format,staging,null);
+  }
+
+  static boolean savePhoto(long sid,long id,long item,String title,String date,String comment,
+                           int camera,String code,int type,int format,String staging,DrawingPhotoPath point) {
+    try {
+      PendingCapture.save(sid,"photo",id,item,type,format,title,date,comment,camera,code,new File(staging),point);
       return true;
     } catch (StoreException e) { TDToast.makeBad(e.getMessage()); return false; }
-    finally { if (file.exists() && !file.delete()) com.topodroid.util.TDLog.e("Cannot remove photo staging file"); }
   }
 
   static void saveSection(long sid, long plotId, File file, MediaManager camera) {
-    try (ProjectRegistry.Connection p = project(sid)) {
-      p.store.write(tx -> {
-        long row = -1;
-        try (Cursor c = tx.db().rawQuery("SELECT f.id FROM photo_live f JOIN plot_live p ON p.id=f.plot_id"
-            + " WHERE p.id=? AND f.reftype=? AND f.format=? AND f.asset_id IS p.section_jpg_asset_id ORDER BY f.id LIMIT 1",
-            new String[]{Long.toString(plotId),Integer.toString(MediaInfo.TYPE_XSECTION),Integer.toString(PhotoInfo.FORMAT_JPEG)})) {
-          if (c.moveToFirst()) row = c.getLong(0);
-        }
-        row = TopoDroidApp.mData.insertOrUpdatePhoto(sid,row,plotId,camera.getTitle(),com.topodroid.util.TDUtil.currentDateTime(),
-            camera.getComment(),camera.getCamera(),"",MediaInfo.TYPE_XSECTION,PhotoInfo.FORMAT_JPEG);
-        if (row < 0) throw new IOException("Could not record section photo");
-        long asset = new AssetStore(p.store).put(file,AssetStore.PHOTO,"jpg");
-        new Link("plot","section_jpg_asset_id",plotId,0,file.getName(),AssetStore.PHOTO,true).set(tx,asset);
-        new Link("photo","asset_id",row,0,file.getName(),AssetStore.PHOTO,false).set(tx,asset);
-        return null;
-      });
-    }
+    PendingCapture.save(sid,"section",-1,plotId,MediaInfo.TYPE_XSECTION,PhotoInfo.FORMAT_JPEG,
+        camera.getTitle(),com.topodroid.util.TDUtil.currentDateTime(),camera.getComment(),camera.getCamera(),"",file,null);
   }
 
   static String saveAudio(long sid, long id, long item, int refType, File file) {
-    try (ProjectRegistry.Connection p = project(sid)) {
-      long asset = p.store.write(tx -> {
-        if (!TopoDroidApp.mData.isSurveyMutable(sid,"saveAudio")) throw new StoreException("Survey is immutable");
-        TopoDroidApp.mData.updateAudio(sid,id,item,null,refType);
-        long value = new AssetStore(p.store).put(file,AssetStore.AUDIO,"wav");
-        new Link("audio","asset_id",id,0,file.getName(),AssetStore.AUDIO,false).set(tx,value);
-        return value;
-      });
-      return new AssetStore(p.store).file(asset).getPath();
+    return saveAudio(sid,id,item,refType,file,null);
+  }
+
+  static String saveAudio(long sid,long id,long item,int refType,File file,DrawingAudioPath point) {
+    long asset = PendingCapture.save(sid,"audio",id,item,refType,0,null,com.topodroid.util.TDUtil.currentDate(),null,0,null,file,point);
+    try (ProjectRegistry.Connection p = project(sid)) { return new AssetStore(p.store).file(asset).getPath(); }
+  }
+
+  static long installCapture(DataHelper data, ProjectStore store, Tx tx, long sid, org.json.JSONObject job, File file) throws Exception {
+    long id = job.getLong("id"), item = job.getLong("owner");
+    int type = job.getInt("role"), format = job.getInt("format"), camera = job.getInt("camera");
+    String date = job.optString("date",null), title = job.optString("title",null);
+    String comment = job.optString("comment",""), code = job.optString("code","");
+    if (!data.isSurveyMutable(sid,"saveCapture")) throw new StoreException("Survey is immutable");
+    if (type == MediaInfo.TYPE_SHOT || type == MediaInfo.TYPE_PLOT || type == MediaInfo.TYPE_XSECTION) {
+      String table = type == MediaInfo.TYPE_SHOT ? "shot_live" : "plot_live";
+      try (Cursor owner = tx.db().rawQuery("SELECT 1 FROM "+table+" WHERE id=?",new String[]{Long.toString(item)})) {
+        if (!owner.moveToFirst()) throw new IOException("The capture owner is missing");
+      }
     }
+    if (job.has("station")) {
+      try (Cursor c = tx.db().rawQuery("SELECT label FROM station_live WHERE id=?",new String[]{job.getString("station")})) {
+        if (!c.moveToFirst()) throw new IOException("The capture station was deleted");
+        title = c.getString(0);
+      }
+    }
+    AssetStore assets = new AssetStore(store);
+    if ("audio".equals(job.getString("kind"))) {
+      data.updateAudio(sid,id,item,date,type);
+      long asset = assets.put(file,AssetStore.AUDIO,"wav");
+      new Link("audio","asset_id",id,0,file.getName(),AssetStore.AUDIO,false).set(tx,asset);
+      return asset;
+    }
+    if ("section".equals(job.getString("kind"))) {
+      long row = -1;
+      try (Cursor c = tx.db().rawQuery("SELECT f.id FROM photo_live f JOIN plot_live p ON p.id=f.plot_id"
+          + " WHERE p.id=? AND f.reftype=? AND f.format=? AND f.asset_id IS p.section_jpg_asset_id ORDER BY f.id LIMIT 1",
+          new String[]{Long.toString(item),Integer.toString(type),Integer.toString(format)})) {
+        if (c.moveToFirst()) row = c.getLong(0);
+      }
+      row = data.insertOrUpdatePhoto(sid,row,item,title,date,comment,camera,code,type,format);
+      if (row < 0) throw new IOException("Could not record section photo");
+      long asset = assets.put(file,AssetStore.PHOTO,"jpg");
+      new Link("plot","section_jpg_asset_id",item,0,file.getName(),AssetStore.PHOTO,true).set(tx,asset);
+      new Link("photo","asset_id",row,0,file.getName(),AssetStore.PHOTO,false).set(tx,asset);
+      return asset;
+    }
+    boolean station = type == MediaInfo.TYPE_STATION && format == PhotoInfo.FORMAT_JPEG;
+    long row = -1;
+    if (station) {
+      try (Cursor current = tx.db().rawQuery("SELECT f.id FROM stations_live s JOIN photo_live f ON f.id=s.photoId"
+          + " WHERE s."+DataHelper.DETAILS_FOR_LABEL+" AND f.reftype=?",new String[]{title,Integer.toString(type)})) {
+        if (current.moveToFirst()) row = current.getLong(0);
+      }
+    }
+    if (row >= 0) {
+      ContentValues replacement = data.makePhotoContentValues(-1,item,com.topodroid.util.TDStatus.NORMAL,
+          "",date,comment,camera,code,type,format);
+      DataHelper.rowUpdate(tx,"photo",row,replacement);
+    } else {
+      row = data.insertPhotoRecord(sid,id,item,type==MediaInfo.TYPE_STATION ? "" : title,date,comment,camera,code,type,format);
+      if (row < 0) throw new IOException("Could not record photo");
+    }
+    if (station) {
+      ContentValues link = new ContentValues();
+      link.put("photoId",row);
+      DataHelper.rowUpdate(tx,"stations",title,link);
+    } else if (type==MediaInfo.TYPE_STATION && title!=null && !title.isEmpty()) {
+      ContentValues owner=new ContentValues();
+      owner.put("station_id",com.topodroid.store.StationSchema.stationId(tx,title));
+      tx.update("photo",row,owner);
+    }
+    String ext = format == PhotoInfo.FORMAT_PNG ? "png" : "jpg";
+    long asset = assets.put(file,AssetStore.PHOTO,ext);
+    new Link("photo","asset_id",row,0,row+"."+ext,AssetStore.PHOTO,false).set(tx,asset);
+    return asset;
   }
 
   static String readNote(String survey) {

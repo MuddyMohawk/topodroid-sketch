@@ -3,6 +3,7 @@ package com.topodroid.TDX;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -151,21 +152,18 @@ public class AreaPatternRendererInstrumentedTest
     for ( int y = 0; y < HEIGHT; ++y ) {
       for ( int x = 0; x < WIDTH; ++x ) {
         int crossAlpha = Color.alpha( crosshatch.getPixel( x, y ) );
-        boolean expectedSolidInk = Color.alpha( negative.getPixel( x, y ) ) > 32
-                                || Color.alpha( positive.getPixel( x, y ) ) > 32;
-        boolean crossSolidInk = crossAlpha > 32;
-        if ( expectedSolidInk ) {
-          assertTrue( "Crosshatch omitted solid mirrored-stripe ink at " + x + "," + y,
-                      crossAlpha > 8 );
+        int negativeAlpha = Color.alpha( negative.getPixel( x, y ) );
+        int positiveAlpha = Color.alpha( positive.getPixel( x, y ) );
+        if ( (negativeAlpha > 32 || positiveAlpha > 32) && crossAlpha <= 8 ) {
+          fail( "Crosshatch omitted solid mirrored-stripe ink at " + x + "," + y );
         }
-        if ( crossSolidInk ) {
-          assertTrue( "Crosshatch introduced ink outside both mirrored families at " + x + "," + y,
-                      Color.alpha( negative.getPixel( x, y ) ) > 8
-                          || Color.alpha( positive.getPixel( x, y ) ) > 8 );
+        if ( crossAlpha > 32 && negativeAlpha <= 8 && positiveAlpha <= 8 ) {
+          fail( "Crosshatch introduced ink outside both mirrored families at " + x + "," + y );
         }
-        assertTrue( "Crosshatch intersections accumulated opacity at " + x + "," + y,
-                    crossAlpha <= expectedAlpha );
-        if ( crossAlpha > 8 && Color.alpha( negative.getPixel( x, y ) ) <= 8 ) ++crossOnly;
+        if ( crossAlpha > expectedAlpha ) {
+          fail( "Crosshatch intersections accumulated opacity at " + x + "," + y );
+        }
+        if ( crossAlpha > 8 && negativeAlpha <= 8 ) ++crossOnly;
       }
     }
     assertTrue( "Mirrored positive-angle stripes were not visible", crossOnly > 100 );

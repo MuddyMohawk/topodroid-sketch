@@ -112,11 +112,16 @@ public class DataHelper extends DataSetObservable
 
   void checkpoint() { if (registry != null) registry.checkpoint(); }
 
-  synchronized List<String> takeConversionProblems() {
+  synchronized List<String> conversionProblems() {
     List<String> result = new ArrayList<>(conversionProblems);
-    if (registry != null) result.addAll(registry.takeMigrationNotices());
-    conversionProblems = java.util.Collections.emptyList();
+    if (registry != null) result.addAll(registry.migrationNotices());
     return result;
+  }
+
+  synchronized void acknowledgeConversionProblems(List<String> displayed) {
+    if (registry != null) registry.acknowledgeMigrationNotices(displayed);
+    conversionProblems = new ArrayList<>(conversionProblems);
+    conversionProblems.removeAll(displayed);
   }
 
   // private SQLiteStatement updateConfig = null;
@@ -256,7 +261,7 @@ public class DataHelper extends DataSetObservable
     boolean created = !new java.io.File(root,"catalog.sqlite").exists();
     ProjectRegistry next = new ProjectRegistry(root,TDVersion.VERSION);
     try {
-      conversionProblems = LegacyConversion.run(next,context.getCacheDir(),progress);
+      conversionProblems = LegacyConversion.run(next,context.getDir("legacy_conversion",Context.MODE_PRIVATE),progress);
       registry = next;
       return created;
     } catch (RuntimeException e) { registry = null; next.close(); throw e; }
@@ -1148,9 +1153,16 @@ public class DataHelper extends DataSetObservable
 
   long createSurveyWithInfo(String name, int dataMode, String date, String team, double decl,
                             String comment, String station, int xsections) {
+    return createSurveyWithInfo(name,dataMode,date,team,decl,comment,station,xsections,null);
+  }
+
+  long createSurveyWithInfo(String name, int dataMode, String date, String team, double decl,
+                            String comment, String station, int xsections, String splitKey) {
     if (registry == null) throw StoreException.unavailable();
     if (registry.reserved(name)) throw new StoreException("Survey already exists: " + name);
-    long sid = registry.beginNew(name,dataMode,makeSurveyInfoContentValues(date,team,decl,comment,station,xsections),null);
+    long sid = registry.beginNew(name,dataMode,makeSurveyInfoContentValues(date,team,decl,comment,station,xsections),
+        splitKey == null ? null : (id,store,tx) -> tx.db().execSQL("INSERT INTO meta(key,value) VALUES(?,?)",
+            new Object[]{splitKey,SurveyTransfer.AWAITING_COPY}));
     try {
       return registry.finishNew(sid);
     } finally { registry.abandonNew(sid); }
@@ -5638,6 +5650,7 @@ public class DataHelper extends DataSetObservable
             TDToast.makeWarn(TDInstance.context.getString(R.string.sketch_frozen_file_changed,changed)));
       }
       registry.select(sid);
+      PendingCapture.retry(this,sid); // The shot window offers recovery for any capture still pending.
       return sid;
     }
     catch (IOException | RuntimeException e) {
@@ -5647,6 +5660,8 @@ public class DataHelper extends DataSetObservable
     }
   }
    
+  String localProjectKey(long sid) { return registry == null ? null : registry.localProjectKey(sid); }
+
   /** @return the survey id given the survey name (-1L on error)
    * @param name     survey name
    */

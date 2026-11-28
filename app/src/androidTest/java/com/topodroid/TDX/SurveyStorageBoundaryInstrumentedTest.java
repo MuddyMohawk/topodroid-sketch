@@ -29,6 +29,38 @@ public class SurveyStorageBoundaryInstrumentedTest {
     }
   }
 
+  @Test public void zipIncludesUnsignaledEditsInAnOpenDrawing() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    long sid = fixtures.importAsset("Kitchen");
+    DataHelper data = TopoDroidApp.mData;
+    File zip = new File(QaFixtureRule.root(),"edited.zip");
+    byte[] expected;
+    try (ProjectRegistry.Connection p = data.db(sid)) {
+      PlotInfo plot = data.getPlotInfo(sid,"mainp");
+      DrawingCommandManager manager = new DrawingCommandManager(DrawingSurface.DRAWING_PLAN,"Kitchen-mainp");
+      manager.openSketch(p.store,plot.id,"Kitchen");
+      try {
+        DrawingLinePath line = new DrawingLinePath(BrushManager.getLineWallIndex(),0);
+        line.addStartPoint(12,34);
+        line.addPoint(56,78);
+        expected = DrawingIO.captureItem(line,-1);
+        manager.addCommand(line); // No changed() notification.
+        assertTrue(new Archiver().archiveSurvey(fixtures.app,android.net.Uri.fromFile(zip)));
+        assertTrue(line.itemId()>0);
+        long revision = p.store.revision();
+        manager.flushSketch();
+        assertEquals(revision,p.store.revision());
+      } finally { manager.closeSketch(); }
+    }
+    try (ZipFile archive = new ZipFile(zip)) {
+      byte[] bytes = read(archive.getInputStream(archive.getEntry("Kitchen-mainp.tdr")));
+      int found = 0;
+      for (com.topodroid.store.TdrCodec.Item item : com.topodroid.store.TdrCodec.split(bytes).items)
+        if (java.util.Arrays.equals(expected,item.data)) ++found;
+      assertEquals(1,found);
+    }
+  }
+
   @Test public void releasedFolderRenameResolvesEachSourceAndRefusesAmbiguousDrawings() throws Exception {
     ProjectDumpFixtures f = new ProjectDumpFixtures();
     File root = f.switchFolder("released");

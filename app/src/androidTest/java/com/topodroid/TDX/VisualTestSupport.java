@@ -2179,10 +2179,14 @@ selection.mHotItem.getHandleRole() );
   }
 
   void openPlanForMeasurement(String name) {
+    openPlotForMeasurement(name,com.topodroid.types.PlotType.PLOT_PLAN);
+  }
+
+  void openPlotForMeasurement(String name,long type) {
     runOnMainChecked("open benchmark drawing", () -> {
       android.app.Activity activity = findCurrentActivity();
       assertTrue("Expected the shot list",activity instanceof ShotWindow);
-      ((ShotWindow)activity).startExistingPlot(name,com.topodroid.types.PlotType.PLOT_PLAN,null);
+      ((ShotWindow)activity).startExistingPlot(name,type,null);
     });
     waitForDrawingWindow();
   }
@@ -3598,7 +3602,8 @@ selection.mHotItem.getHandleRole() );
 
   private void adoptShellPermissions()
   {
-    if ( mShellIdentityAdopted ) return;
+    // Android 9 runs these cases with the package's granted permissions.
+    if ( mShellIdentityAdopted || android.os.Build.VERSION.SDK_INT < 29 ) return;
     UiAutomation automation = mInstrumentation.getUiAutomation();
     automation.adoptShellPermissionIdentity();
     mShellIdentityAdopted = true;

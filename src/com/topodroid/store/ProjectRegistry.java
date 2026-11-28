@@ -49,23 +49,36 @@ public final class ProjectRegistry implements Closeable {
   public SQLiteDatabase catalog() { return catalog; }
   public static File workFolder() { return new File(com.topodroid.TDX.TDPath.getPathBase()); }
   public List<String> problems() { return new ArrayList<>(problems); }
-  public synchronized List<String> takeMigrationNotices() {
-    List<String> notices = new ArrayList<>();
+  public synchronized List<String> migrationNotices() {
+    List<String> messages = new ArrayList<>();
     for (long sid : migrationNotices) {
       try (Connection project = borrow(sid)) {
         if (project.store == null) continue;
-        notices.addAll(project.store.write(tx -> {
-          List<String> messages = new ArrayList<>();
-          try (Cursor rows = tx.db().rawQuery("SELECT value FROM meta WHERE key GLOB 'migration_notice:*' ORDER BY key",null)) {
-            while (rows.moveToNext()) messages.add(folder(sid) + ": " + rows.getString(0));
-          }
-          tx.db().delete("meta","key GLOB 'migration_notice:*'",null);
-          return messages;
-        }));
+        try (Cursor rows = project.database.rawQuery("SELECT value FROM meta WHERE key GLOB 'migration_notice:*' ORDER BY key",null)) {
+          while (rows.moveToNext()) messages.add(folder(sid) + ": " + rows.getString(0));
+        }
       }
     }
-    migrationNotices.clear();
-    return notices;
+    return messages;
+  }
+
+  public synchronized void acknowledgeMigrationNotices(List<String> displayed) {
+    for (long sid : new ArrayList<>(migrationNotices)) {
+      try (Connection project = borrow(sid)) {
+        if (project.store == null) continue;
+        String prefix = folder(sid) + ": ";
+        boolean empty = project.store.write(tx -> {
+          for (String message : displayed) {
+            if (message.startsWith(prefix)) tx.db().delete("meta","key GLOB 'migration_notice:*' AND value=?",
+                new String[]{message.substring(prefix.length())});
+          }
+          try (Cursor rows = tx.db().rawQuery("SELECT 1 FROM meta WHERE key GLOB 'migration_notice:*' LIMIT 1",null)) {
+            return !rows.moveToFirst();
+          }
+        });
+        if (empty) migrationNotices.remove(sid);
+      }
+    }
   }
 
   void failedLegacy(String name) { failedLegacyNames.add(name); }
@@ -92,6 +105,15 @@ public final class ProjectRegistry implements Closeable {
     if (name == null) return -1;
     try (Cursor c = catalog.rawQuery("SELECT sid FROM project WHERE folder=? COLLATE NOCASE",new String[]{name})) {
       return c.moveToFirst() ? c.getLong(0) : -1;
+    }
+  }
+
+  /** A copied work folder must not consume this tablet's outstanding captures for the original. */
+  public synchronized String localProjectKey(long sid) {
+    try (Cursor c = catalog.rawQuery("SELECT hex(uuid) FROM project WHERE sid=?",new String[]{Long.toString(sid)})) {
+      if (!c.moveToFirst()) return null;
+      String location = root.getAbsolutePath()+"/"+c.getString(0);
+      return java.util.UUID.nameUUIDFromBytes(location.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
     }
   }
 

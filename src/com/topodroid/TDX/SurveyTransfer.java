@@ -108,7 +108,9 @@ final class SurveyTransfer {
     }
   }
 
-  private static String receiptKey(SQLiteDatabase source,long first,boolean split) {
+  static final String AWAITING_COPY = "awaiting-copy";
+
+  static String receiptKey(SQLiteDatabase source,long first,boolean split) {
     String sourceUuid = scalar(source,"SELECT hex(value) FROM meta WHERE key='project_uuid'");
     return "pending_transfer:" + sourceUuid + ":" + first + ":" + split;
   }
@@ -132,8 +134,8 @@ final class SurveyTransfer {
       if (split) checkSplit(source,first);
       toStore.write(targetTx -> {
         String saved = scalar(target,"SELECT value FROM meta WHERE key=?",receipt);
-        retry = saved != null;
-        if (requireReceipt && !retry) throw new IOException("This destination has no matching pending split");
+        retry = saved != null && !AWAITING_COPY.equals(saved);
+        if (requireReceipt && saved == null) throw new IOException("This destination has no matching pending split");
         JSONArray mapping = new JSONArray();
         if (retry) {
           JSONObject previous = new JSONObject(saved);
@@ -189,7 +191,7 @@ final class SurveyTransfer {
                 .put(file.getKey().getName()).put(file.getValue().getName()));
           }
           String state = new JSONObject().put("shots",mapping).put("files",pending).toString();
-          target.execSQL("INSERT INTO meta (key,value) VALUES (?,?)",new Object[]{receipt,state});
+          target.execSQL("INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)",new Object[]{receipt,state});
         }
         return null;
       });

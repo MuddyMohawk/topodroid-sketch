@@ -15,5 +15,6 @@ interface IAudioInserter
 {
     void deletedAudio( long bid );
     // void startRecordAudio( long bid );
-    void stopRecordAudio( long bid );
+    DrawingAudioPath newRecordingPoint(long audioId);
+    void stopRecordAudio(DrawingAudioPath point);
 }

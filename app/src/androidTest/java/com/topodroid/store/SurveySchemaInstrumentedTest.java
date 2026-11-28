@@ -25,6 +25,13 @@ import static org.junit.Assert.*;
 @TestTier(TestTier.Tier.FAST)
 @TestFeatures({TestFeatures.Feature.DATA,TestFeatures.Feature.EXCHANGE})
 public class SurveySchemaInstrumentedTest {
+  private static List<String> acknowledged(ProjectRegistry registry) {
+    List<String> notices = registry.migrationNotices();
+    assertEquals(notices,registry.migrationNotices());
+    registry.acknowledgeMigrationNotices(notices);
+    return notices;
+  }
+
   @Rule public final QaFixtureRule fixture = new QaFixtureRule();
 
   private static File previous(File root) throws Exception {
@@ -95,12 +102,11 @@ public class SurveySchemaInstrumentedTest {
           +"(team IS NULL AND xsections IS NULL AND note IS NULL) FROM survey"));
       assertEquals(revision,value(db,"SELECT value FROM meta WHERE key='revision'"));
       assertEquals("0",value(db,"SELECT count(*) FROM meta WHERE key='routing_sid'"));
-      List<String> messages = registry.takeMigrationNotices();
+      List<String> messages = registry.migrationNotices();
       assertEquals(1,messages.size());
       String report = value(db,"SELECT value FROM meta WHERE key='migration_report:6'");
       assertTrue(report.contains("created: 1") && report.contains("immutable: 1"));
       assertTrue(messages.get(0).contains(report));
-      assertTrue(registry.takeMigrationNotices().isEmpty());
       assertEquals("1",value(db,"PRAGMA foreign_keys"));
       rejectsRow(db,"survey","id,name","1,'duplicate'");
       rejectsRow(db,"survey","id,name","2,'extra'");
@@ -109,7 +115,8 @@ public class SurveySchemaInstrumentedTest {
       violates(db,"UPDATE survey SET local_seq=local_seq+1,created='unrecognized'");
     }
     try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) {
-      assertTrue(reopened.takeMigrationNotices().isEmpty());
+      assertEquals(1,acknowledged(reopened).size());
+      assertTrue(reopened.migrationNotices().isEmpty());
       assertTrue(reopened.id("Kitchen")>0);
     }
   }
@@ -166,15 +173,15 @@ public class SurveySchemaInstrumentedTest {
       for (String term : new String[]{"Fixed points assigned new IDs: 2","stations.flag defaulted: 1","stations.photoId defaulted: 1",
           "stations.presentation defaulted: 1","stations.code defaulted: 1","fixeds.accuracy_v defaulted: 1","fixeds.m_to_units defaulted: 1"})
         assertTrue(report,report.contains(term));
-      assertEquals(java.util.Collections.singletonList("Kitchen: "+report),registry.takeMigrationNotices());
-      assertTrue(registry.takeMigrationNotices().isEmpty());
+      assertEquals(java.util.Collections.singletonList("Kitchen: "+report),acknowledged(registry));
+      assertTrue(acknowledged(registry).isEmpty());
       rejectsRow(db,"stations","station_id","(SELECT id FROM station WHERE label='B')");
       rejectsRow(db,"stations","station_id","NULL");
       rejectsRow(db,"fixed","id,station_id,longitude,latitude,altitude,altimetric,status","20,(SELECT id FROM station_live WHERE label='D'),0,0,0,0,0");
       violates(db,"UPDATE fixed SET local_seq=local_seq+1,longitude='bad' WHERE id=20");
       try (Cursor fk = db.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(fk.moveToFirst()); }
     }
-    try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) { assertTrue(reopened.takeMigrationNotices().isEmpty()); }
+    try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) { assertTrue(acknowledged(reopened).isEmpty()); }
   }
 
   @Test public void invalidStationsOrFixedPointsLeaveBothOldTablesIntact() throws Exception {
@@ -227,8 +234,8 @@ public class SurveySchemaInstrumentedTest {
       for (String term : new String[]{"photos.camera defaulted: 1","photos.code defaulted: 1",
           "photo missing owners detached: 1","photo undefined owners detached: 1","audio missing owners detached: 1"})
         assertTrue(report,report.contains(term));
-      assertEquals(1,registry.takeMigrationNotices().size());
-      assertTrue(registry.takeMigrationNotices().isEmpty());
+      assertEquals(1,acknowledged(registry).size());
+      assertTrue(acknowledged(registry).isEmpty());
       for (String table : new String[]{"photo","audio","sensor"}) {
         rejectsRow(db,table,"id","(SELECT min(id) FROM "+table+")");
         rejectsRow(db,table,"reftype,shot_id","1,999");
@@ -273,10 +280,10 @@ public class SurveySchemaInstrumentedTest {
     try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
       SQLiteDatabase db = registry.db(registry.id("Kitchen"));
       assertEquals("1",value(db,"SELECT orientation=0 AND view IS NULL FROM plot_live WHERE id=1"));
-      List<String> messages = registry.takeMigrationNotices();
+      List<String> messages = acknowledged(registry);
       assertEquals(1,messages.size());
       assertTrue(messages.get(0),messages.get(0).contains("plots.orientation defaulted: 1"));
-      assertTrue(registry.takeMigrationNotices().isEmpty());
+      assertTrue(acknowledged(registry).isEmpty());
       violates(db,"UPDATE sketch_item SET plot_id=99999,local_seq=local_seq+1 WHERE id=(SELECT min(id) FROM sketch_item)");
       violates(db,"DELETE FROM plot WHERE id=(SELECT plot_id FROM sketch_item LIMIT 1)");
       rejectsRow(db,"plot","id,name,type,status,ord","1,'duplicate',1,0,'A'");
@@ -318,7 +325,7 @@ public class SurveySchemaInstrumentedTest {
       SQLiteDatabase db = registry.db(registry.id("Kitchen"));
       assertEquals("1",value(db,"SELECT count(*) FROM shot_original WHERE shot_id=1"));
       assertEquals("1",value(db,"SELECT address='' AND millis IS NULL FROM shot WHERE id=1"));
-      List<String> notices = registry.takeMigrationNotices();
+      List<String> notices = acknowledged(registry);
       assertEquals(1,notices.size());
       assertTrue(notices.get(0),notices.get(0).contains("Original measurements without a shot: 2"));
       assertTrue(notices.get(0),notices.get(0).contains("shots.address defaulted: 1"));
@@ -329,7 +336,7 @@ public class SurveySchemaInstrumentedTest {
       violates(db,"UPDATE shot SET local_seq=local_seq+1,distance=NULL WHERE id=1");
       assertEquals("1",value(db,"SELECT count(*) FROM shot_original"));
     }
-    try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) { assertTrue(reopened.takeMigrationNotices().isEmpty()); }
+    try (ProjectRegistry reopened = new ProjectRegistry(root,"qa")) { assertTrue(acknowledged(reopened).isEmpty()); }
   }
 
   @Test public void invalidShotMigrationLeavesEveryOriginalRowAvailable() throws Exception {

@@ -308,8 +308,9 @@ class AudioDialog extends MyDialog
     try {
       mMR.stop();
       if (update) {
-        mFilepath = SurveyAssets.saveAudio(TDInstance.sid,mAudioId,mBid,(int)mReftype,new java.io.File(recordingPath));
-        if (mParent != null) mParent.stopRecordAudio(mAudioId);
+        DrawingAudioPath point = mParent == null ? null : mParent.newRecordingPoint(mAudioId);
+        mFilepath = SurveyAssets.saveAudio(TDInstance.sid,mAudioId,mBid,(int)mReftype,new java.io.File(recordingPath),point);
+        if (mParent != null) mParent.stopRecordAudio(point);
       }
     } catch (RuntimeException e) {
       TDToast.makeBad(e.getMessage());
@@ -323,7 +324,7 @@ class AudioDialog extends MyDialog
       mBtnPlay.setState(hasFile ? 1 : 0);
       mAction = ACTION_NONE;
       mBtnConfirm.setText(R.string.audio_paused);
-      if (recordingPath != null) new java.io.File(recordingPath).delete();
+      if (!update && recordingPath != null) new java.io.File(recordingPath).delete();
       recordingPath = null;
     }
   }

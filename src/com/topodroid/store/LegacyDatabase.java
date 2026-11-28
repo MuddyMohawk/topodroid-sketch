@@ -9,7 +9,7 @@ import com.topodroid.util.TDLog;
 import io.requery.android.database.sqlite.SQLiteDatabase;
 import java.io.File;
 
-/** Frozen v14..60 upgrades. Caller supplies only a snapshot in the private cache. */
+/** Frozen v14..60 upgrades. Caller supplies only a private working copy. */
 final class LegacyDatabase {
   static final int VERSION = 60;
   private static final String create_table = "CREATE TABLE IF NOT EXISTS ";

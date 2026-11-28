@@ -151,7 +151,7 @@ public class FoundationFolderInstrumentedTest {
       try {
         DrawingLinePath line = wall(manager);
         assertEquals(0,line.itemId());
-        manager.sketchChanged();
+        // A tool changed the manager without notifying the autosave timer.
         p.store.snapshotTo(snapshot);
         assertTrue(line.itemId()>0);
         captured = ProjectDump.dump(sid);
@@ -176,6 +176,143 @@ public class FoundationFolderInstrumentedTest {
   @Test public void archiveSnapshotIncludesPendingSketchAtItsOwnRevision() throws Exception {
     ProjectDumpFixtures folders = new ProjectDumpFixtures();
     snapshotPendingStroke(folders,folders.importAsset("Kitchen"));
+  }
+
+  private static int compareRows(SQLiteDatabase legacy,String source,long sid,SQLiteDatabase current,String query) {
+    int count = 0;
+    try (Cursor before = legacy.rawQuery(source,new String[]{Long.toString(sid)});
+         Cursor after = current.rawQuery(query,null)) {
+      assertEquals(before.getColumnCount(),after.getColumnCount());
+      while (before.moveToNext()) {
+        assertTrue("Missing converted row "+count,after.moveToNext());
+        for (int i=0;i<before.getColumnCount();i++) {
+          String field = before.getColumnName(i)+" at row "+count;
+          assertEquals(field,before.getType(i),after.getType(i));
+          switch (before.getType(i)) {
+            case Cursor.FIELD_TYPE_INTEGER: assertFalse(field,after.isNull(i)); assertEquals(field,before.getLong(i),after.getLong(i)); break;
+            case Cursor.FIELD_TYPE_FLOAT: assertFalse(field,after.isNull(i)); assertEquals(field,before.getDouble(i),after.getDouble(i),0); break;
+            default: assertEquals(field,before.getString(i),after.getString(i));
+          }
+        }
+        ++count;
+      }
+      assertFalse("Unexpected extra converted row",after.moveToNext());
+    }
+    return count;
+  }
+
+  @Test public void releasedMeasurementsAndAttachmentBytesSurviveDirectConversion() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    File root = fixtures.switchFolder("direct-conversion");
+    // An explicit instrumentation argument selects a disposable private field rehearsal on the emulator.
+    boolean field = "true".equals(InstrumentationRegistry.getArguments().getString("fieldRehearsal"));
+    File input = new File(fixtures.app.getExternalFilesDir(null),"released-input.zip");
+    ProjectDumpFixtures.unpack(root,field ? new FileInputStream(input) : ProjectDumpFixtures.asset("fixtures/legacy-workdir-v60.zip"));
+    File source = new File(root,"distox14.sqlite");
+    byte[] sourceHash = MessageDigest.getInstance("SHA-256").digest(bytes(source));
+    fixtures.open();
+    int projects = 0, shots = 0, originals = 0, plots = 0, attachments = 0;
+    try (SQLiteDatabase legacy = SQLiteDatabase.openDatabase(source.getPath(),null,SQLiteDatabase.OPEN_READONLY);
+         Cursor surveys = legacy.rawQuery("SELECT id,name FROM surveys ORDER BY id",null)) {
+      while (surveys.moveToNext()) {
+        String name = surveys.getString(1);
+        long old = surveys.getLong(0);
+        assertTrue("Legacy project was registered",TopoDroidApp.mData.getSurveyId(name)>0);
+        long sid = fixtures.activate(name);
+        try (ProjectRegistry.Connection p = TopoDroidApp.mData.db(sid)) {
+          checkIntegrity(p.database);
+          String fields = "id,coalesce(fStation,''),coalesce(tStation,''),distance,bearing,clino,roll,"
+              +"acceleration,magnetic,dip,coalesce(extend,0),coalesce(flag,0),coalesce(leg,0),coalesce(status,0)";
+          shots += compareRows(legacy,"SELECT "+fields+" FROM shots WHERE surveyId=? ORDER BY id",old,p.database,
+              "SELECT "+fields+" FROM shot_live ORDER BY ord,uuid");
+          fields = "distance,bearing,clino,depth,datamode";
+          originals += compareRows(legacy,"SELECT shotId,"+fields+" FROM originals WHERE surveyId=? AND EXISTS "
+              +"(SELECT 1 FROM shots WHERE shots.surveyId=originals.surveyId AND shots.id=originals.shotId) ORDER BY shotId,rowid",
+              old,p.database,"SELECT shot_id,"+fields+" FROM shot_original_live ORDER BY shot_id,id");
+          fields = "id,name,type,status,coalesce(start,''),coalesce(view,'')";
+          plots += compareRows(legacy,"SELECT "+fields+" FROM plots WHERE surveyId=? ORDER BY id",old,p.database,
+              "SELECT "+fields+" FROM plot_live ORDER BY id");
+          try (Cursor converted = p.database.rawQuery("SELECT source,source_sha256,item_count,plot_id FROM sketch_import",null)) {
+            while (converted.moveToNext()) {
+              if (converted.isNull(1)) continue;
+              File original = new File(new File(root,name+"/tdr"),converted.getString(0));
+              assertArrayEquals(converted.getBlob(1),MessageDigest.getInstance("SHA-256").digest(bytes(original)));
+              assertEquals(converted.getLong(2),number(p.database,
+                  "SELECT count(*) FROM sketch_item_live WHERE plot_id="+converted.getLong(3)));
+            }
+          }
+          Map<String,File> files = SurveyAssets.archiveEntries(p.store);
+          for (String sub : Arrays.asList("audio","photo")) {
+            File[] originalsOnDisk = new File(new File(root,name),sub).listFiles(File::isFile);
+            if (originalsOnDisk == null) continue;
+            for (File original : originalsOnDisk) {
+              assertTrue("Original attachment is exportable",files.containsKey(original.getName()));
+              assertArrayEquals(bytes(original),bytes(files.get(original.getName())));
+              ++attachments;
+            }
+          }
+          ++projects;
+        }
+      }
+    }
+    assertEquals(projects,TopoDroidApp.mData.selectAllSurveys().size());
+    assertArrayEquals(sourceHash,MessageDigest.getInstance("SHA-256").digest(bytes(source)));
+    android.util.Log.i("ReleaseRehearsal","projects="+projects+" shots="+shots+" originals="+originals+" plots="+plots+" files="+attachments);
+  }
+
+  @Test public void snapshotDuringDrawingContainsACompletePrefixOfTheEdits() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    long sid = fixtures.importAsset("Kitchen");
+    File snapshot = new File(QaFixtureRule.root(),"concurrent-snapshot.sqlite");
+    try (ProjectRegistry.Connection p = TopoDroidApp.mData.db(sid)) {
+      long plot = TopoDroidApp.mData.getPlotId(sid,"mainp");
+      // Exercise a multi-page copy while the editor is committing changes.
+      p.database.execSQL("INSERT INTO local_state(key,value) VALUES('qa_padding',hex(zeroblob(4194304)))");
+      DrawingCommandManager manager = new DrawingCommandManager(DrawingSurface.DRAWING_PLAN,"Kitchen-mainp");
+      manager.openSketch(p.store,plot,"Kitchen");
+      java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+      java.util.concurrent.CountDownLatch first = new java.util.concurrent.CountDownLatch(1);
+      java.util.concurrent.atomic.AtomicBoolean copying = new java.util.concurrent.atomic.AtomicBoolean(true);
+      List<Long> committed = new ArrayList<>();
+      java.util.concurrent.Future<Long> edits = executor.submit(() -> {
+        long longest = 0;
+        do {
+          long started = android.os.SystemClock.elapsedRealtime();
+          DrawingLinePath line = wall(manager);
+          manager.sketchChanged();
+          manager.flushSketch();
+          longest = Math.max(longest,android.os.SystemClock.elapsedRealtime()-started);
+          committed.add(line.itemId());
+          first.countDown();
+          android.os.SystemClock.sleep(5);
+        } while (copying.get());
+        return longest;
+      });
+      try {
+        assertTrue(first.await(10,java.util.concurrent.TimeUnit.SECONDS));
+        long started = android.os.SystemClock.elapsedRealtime();
+        p.store.snapshotTo(snapshot);
+        long elapsed = android.os.SystemClock.elapsedRealtime()-started;
+        copying.set(false);
+        long longest = edits.get(10,java.util.concurrent.TimeUnit.SECONDS);
+        android.util.Log.i("SketchSnapshot","snapshotMs="+elapsed+" maxEditCommitMs="+longest);
+        try (ProjectStore copy = ProjectStore.open(snapshot)) {
+          checkIntegrity(copy.db());
+          boolean pastSnapshot = false;
+          for (long id : committed) {
+            boolean included = number(copy.db(),"SELECT count(*) FROM sketch_item_live WHERE id="+id)==1;
+            assertFalse("A later stroke appeared before an earlier one",included && pastSnapshot);
+            if (!included) pastSnapshot = true;
+          }
+          assertEquals(1,number(copy.db(),"SELECT count(*) FROM sketch_item_live WHERE id="+committed.get(0)));
+        }
+      } finally {
+        copying.set(false);
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(10,java.util.concurrent.TimeUnit.SECONDS));
+        manager.closeSketch();
+      }
+    }
   }
 
   @Test public void snapshotsRejectNestedCallsAndPreserveAnExistingDestination() throws Exception {

@@ -1710,6 +1710,10 @@ public class ShotWindow extends Activity
     super.onResume();
     try { new SketchManagementService(mApp_mData,TDInstance.sid).ensureReady(); }
     catch (java.io.IOException e) { TDToast.makeBad(e.getMessage()); finish(); return; }
+    if (!checkedPendingCaptures && TDInstance.sid > 0) {
+      checkedPendingCaptures = true;
+      PendingCapture.showPending(this,mApp_mData,TDInstance.sid);
+    }
     ActionKeyBindingManager.registerHost( this );
     TDLog.v( "Shot Activity on Resume SID " + TDInstance.sid );
     // FIXME NOTIFY register ILister
@@ -1741,6 +1745,7 @@ public class ShotWindow extends Activity
 
   // --------------------------------------------------------------
 
+  private boolean checkedPendingCaptures;
   private boolean doubleBack = false;
   private Handler doubleBackHandler = new Handler();
   private Toast   doubleBackToast = null;

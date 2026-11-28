@@ -53,6 +53,28 @@ public class FoundationReplicaInstrumentedTest {
     return rows;
   }
 
+  @Test public void copiedFolderDoesNotReplaceTheRegisteredProjectOrRewriteEitherReplica() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    long sid = fixtures.importAsset("Kitchen");
+    File copy = new File(ProjectRegistry.workFolder(),"AnotherFolder");
+    assertTrue(copy.mkdir());
+    File file = new File(copy,ProjectStore.FILE_NAME);
+    UUID author;
+    try (ProjectRegistry.Connection p = TopoDroidApp.mData.db(sid)) {
+      author = self(p.store);
+      p.store.snapshotTo(file);
+    }
+    TopoDroidApp.mData.closeDatabase();
+    fixtures.open();
+    assertEquals(sid,TopoDroidApp.mData.getSurveyId("Kitchen"));
+    assertTrue(TopoDroidApp.mData.getSurveyId("AnotherFolder")<0);
+    assertTrue(TopoDroidApp.mData.conversionProblems().toString().contains("already registered"));
+    try (ProjectStore b = ProjectStore.open(file); ProjectRegistry.Connection a = TopoDroidApp.mData.db(sid)) {
+      assertEquals(author,self(a.store));
+      assertEquals(author,self(b));
+    }
+  }
+
   @Test public void forkRetainsAllIdentitiesAndResolvesBothKindsOfConcurrentEditSymmetrically() throws Exception {
     ProjectDumpFixtures folders = new ProjectDumpFixtures();
     long sid = folders.importAsset("Kitchen");

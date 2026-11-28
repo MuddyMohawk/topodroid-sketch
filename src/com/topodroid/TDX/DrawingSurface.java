@@ -248,8 +248,12 @@ public class DrawingSurface extends SurfaceView // TH2EDIT was package
     String survey = TopoDroidApp.mData.getSurveyFromId(sid);
     resetManager(mode,survey + "-" + plot.name,com.topodroid.types.PlotType.isExtended(plot.type),false);
     try (com.topodroid.store.ProjectRegistry.Connection project = TopoDroidApp.mData.db(sid)) {
-      commandManager.openSketch(project.store,plot.id,survey);
-      editingManagers.add(commandManager);
+      if (TopoDroidApp.mData.isSurveyMutable(sid)) {
+        commandManager.openSketch(project.store,plot.id,survey);
+        editingManagers.add(commandManager);
+      } else {
+        commandManager.loadSketchRows(project.store,plot.id,survey);
+      }
     }
     requestSceneRender();
   }

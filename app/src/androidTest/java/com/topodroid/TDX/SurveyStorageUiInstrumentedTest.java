@@ -45,6 +45,26 @@ public class SurveyStorageUiInstrumentedTest {
     return ids;
   }
 
+  @Test public void drawingAStrokeAutosavesBeforeLeavingTheSketch() throws Exception {
+    VisualTestSupport ui = new VisualTestSupport("autosave-live-stroke");
+    ui.prepareForCase(Collections.emptyList());
+    try (ActivityScenario<MainWindow> main = ActivityScenario.launch(MainWindow.class)) {
+      openPlan(ui,main);
+      try (ProjectRegistry.Connection p = TopoDroidApp.mData.db(TDInstance.sid)) {
+        long plot = TopoDroidApp.mData.getPlotId(TDInstance.sid,"mainp");
+        String lines = "SELECT count(*) FROM sketch_item_live WHERE kind=76 AND plot_id="+plot;
+        long before = number(p.database,lines);
+        ui.enterDrawMode();
+        ui.clickRecentLineByThName(SymbolLibrary.USER);
+        ui.drawCurveStrokeNormalized(0.25,0.4,0.72,0.44,0.07,12,14);
+        long deadline = android.os.SystemClock.uptimeMillis()+4000;
+        while (number(p.database,lines)==before && android.os.SystemClock.uptimeMillis()<deadline)
+          android.os.SystemClock.sleep(50);
+        assertEquals(before+1,number(p.database,lines));
+      }
+    } finally { ui.finish(); }
+  }
+
   @Test public void closingAfterDeletingASavedScrapPersistsTheTombstone() throws Exception {
     VisualTestSupport ui = new VisualTestSupport("saved-scrap-delete");
     ui.prepareForCase(Collections.emptyList());
@@ -113,6 +133,13 @@ public class SurveyStorageUiInstrumentedTest {
         ui.pressBackToShotWindow();
         ui.openPlanForMeasurement("main");
         assertArrayEquals(changed,ui.currentPlotViewForRenderHash(),0.011f);
+        ui.onDrawing(window -> window.openExistingXSection(null,"xx0",null));
+        ui.onDrawing(DrawingWindow::zoomIn);
+        ui.onDrawing(DrawingWindow::onBackPressed); // A section returns to its parent inside the same activity.
+        ui.pressBackToShotWindow();
+        ui.openPlotForMeasurement("main",data.getPlotInfo(sid,"mains").type);
+        ui.onDrawing(DrawingWindow::zoomIn);
+        ui.pressBackToShotWindow();
         assertEquals("Navigation changed the shared revision",revision,p.store.revision());
         assertEquals(sequence,number(p.database,seq));
         PlotInfo shared = data.getPlotInfo(sid,"mainp");
@@ -143,6 +170,34 @@ public class SurveyStorageUiInstrumentedTest {
       fail("Split dialog did not open");
     });
     return closed[0];
+  }
+
+  @Test public void splitDialogCanRetryAfterFailureBeforeAnyShotsWereCopied() throws Exception {
+    VisualTestSupport ui = new VisualTestSupport("retry-empty-split");
+    try {
+      ui.prepareForCase(Collections.emptyList());
+      try (ActivityScenario<MainWindow> main = ActivityScenario.launch(MainWindow.class)) {
+        QaFixtureRule.awaitPaletteLoad();
+        long source = new ProjectDumpFixtures().activate("Source");
+        DataHelper data = TopoDroidApp.mData;
+        try (ProjectRegistry.Connection p = data.db(source)) {
+          FixtureRows.insert(p.store,"shot","id,fStation,tStation,distance,bearing,clino,ord",7,"A","B",1,2,3,"A");
+          // The copy cannot find the requested start shot after the destination was published.
+          assertFalse(pressSplitButton(main,source,8,"Target",R.id.surveySave));
+          long target = data.getSurveyId("Target");
+          assertTrue(SurveyTransfer.pendingSplit(data,source,target,8));
+          assertFalse(pressSplitButton(main,source,7,"Target",R.id.surveySave));
+          try (ProjectRegistry.Connection dest = data.db(target)) {
+            assertEquals(0,number(dest.database,"SELECT count(*) FROM shot_live"));
+            FixtureRows.insert(p.store,"shot","id,fStation,tStation,distance,bearing,clino,ord",8,"B","C",4,5,6,"B");
+            assertTrue(pressSplitButton(main,source,8,"Target",R.id.surveySave));
+            assertEquals(1,number(dest.database,"SELECT count(*) FROM shot_live WHERE fStation='B' AND tStation='C'"));
+            assertEquals(1,number(p.database,"SELECT count(*) FROM shot_live WHERE id=7"));
+            assertFalse(SurveyTransfer.pendingSplit(data,source,target,8));
+          }
+        }
+      }
+    } finally { ui.finish(); }
   }
 
   @Test public void splitDialogResumesOnlyTheMatchingDestinationAfterCleanupFailure() throws Exception {

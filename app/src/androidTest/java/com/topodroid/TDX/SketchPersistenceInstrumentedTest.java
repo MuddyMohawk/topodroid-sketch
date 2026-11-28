@@ -147,7 +147,8 @@ public class SketchPersistenceInstrumentedTest {
       EraseCommand erase = new EraseCommand();
       kitchen.deletePath(area,erase);
       erase.completeCommand(); kitchen.addEraseCommand(erase);
-      kitchen.sketchChanged(); kitchen.closeSketch();
+      // Simulate an editing tool that forgot to notify the autosave timer.
+      kitchen.closeSketch();
       java.util.Set<Long> changed = new java.util.HashSet<>();
       try (Cursor c = project.database.rawQuery("SELECT id,deleted FROM sketch_item WHERE local_seq>?",
           new String[]{Long.toString(sequence)})) {

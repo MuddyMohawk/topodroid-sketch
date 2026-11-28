@@ -189,6 +189,100 @@ public class ProjectAssetsInstrumentedTest {
     assertArrayEquals(before,bytes(new java.io.FileInputStream(original)));
   }
 
+  @Test public void failedCapturesRetainTheirBytesAndOwnersAcrossReopen() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    long sid = fixtures.importAsset("Kitchen");
+    DataHelper data = TopoDroidApp.mData;
+    long photo = data.nextPhotoId(sid), annotation = data.nextPhotoId(sid), recording = data.nextAudioId(sid);
+    long plot = data.getPlotId(sid,"xx0");
+    String[] extensions = {"jpg","png","wav","jpg"};
+    File[] captures = new File[extensions.length];
+    for (int i=0;i<captures.length;++i) {
+      captures[i] = new File(SurveyAssets.scratch(extensions[i]));
+      ProjectDumpFixtures.write(captures[i],new byte[]{(byte)(i+1),7,8});
+    }
+    long shot;
+    try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
+      shot = FoundationFolderInstrumentedTest.number(p.database,"SELECT min(id) FROM shot_live");
+      p.database.execSQL("CREATE TEMP TRIGGER reject_capture BEFORE INSERT ON asset BEGIN SELECT RAISE(ABORT,'injected capture failure'); END");
+      androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+        assertFalse(SurveyAssets.savePhoto(sid,photo,shot,"","today","",0,"",MediaInfo.TYPE_SHOT,PhotoInfo.FORMAT_JPEG,captures[0].getPath()));
+        assertFalse(SurveyAssets.savePhoto(sid,annotation,0,"B","today","",0,"",MediaInfo.TYPE_STATION,PhotoInfo.FORMAT_PNG,captures[1].getPath()));
+      });
+      try { SurveyAssets.saveAudio(sid,recording,shot,MediaInfo.TYPE_SHOT,captures[2]); fail(); }
+      catch (StoreException expected) { assertTrue(expected.getMessage().contains("injected capture failure")); }
+      try { SurveyAssets.saveSection(sid,plot,captures[3],new MediaManager(data)); fail(); }
+      catch (StoreException expected) { assertTrue(expected.getMessage().contains("injected capture failure")); }
+      for (File capture : captures) assertTrue(capture.isFile());
+    }
+    data.closeDatabase();
+    fixtures.open();
+    assertEquals(sid,fixtures.activate("Kitchen"));
+    try (com.topodroid.store.ProjectRegistry.Connection p = TopoDroidApp.mData.db(sid)) {
+      String[] links = {"SELECT asset_id FROM photo_live WHERE id="+photo+" AND shot_id="+shot,
+          "SELECT asset_id FROM photo_live WHERE id="+annotation+" AND station_id=(SELECT id FROM station_live WHERE label='B')",
+          "SELECT asset_id FROM audio_live WHERE id="+recording+" AND shot_id="+shot,
+          "SELECT section_jpg_asset_id FROM plot_live WHERE id="+plot};
+      for (int i=0;i<links.length;++i) {
+        long asset = FoundationFolderInstrumentedTest.number(p.database,links[i]);
+        assertArrayEquals(new byte[]{(byte)(i+1),7,8},bytes(new java.io.FileInputStream(new AssetStore(p.store).file(asset))));
+        assertFalse(captures[i].exists());
+      }
+      long revision = p.store.revision();
+      assertEquals(0,PendingCapture.retry(TopoDroidApp.mData,sid));
+      assertEquals(revision,p.store.revision());
+    }
+  }
+
+  @Test public void recoveredPlotCapturesRetainTheirDrawingSymbolsAndOnlyAppearOnce() throws Exception {
+    ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
+    long sid = fixtures.importAsset("Kitchen");
+    DataHelper data = TopoDroidApp.mData;
+    long plot = data.getPlotId(sid,"mainp"), photoId = data.nextPhotoId(sid), audioId = data.nextAudioId(sid);
+    DrawingAudioPath audio = new DrawingAudioPath(41,62,1,null,audioId,0);
+    DrawingPhotoPath photo = new DrawingPhotoPath("caption",31,52,1,"",photoId,0);
+    DrawingPicturePath picture = new DrawingPicturePath(2,32,53,photoId,0);
+    picture.setLink(photo);
+    photo.setPicture(picture);
+    File jpg = new File(SurveyAssets.scratch("jpg")), wav = new File(SurveyAssets.scratch("wav"));
+    ProjectDumpFixtures.write(jpg,BYTES);
+    ProjectDumpFixtures.write(wav,BYTES);
+    android.content.SharedPreferences journal = fixtures.app.getSharedPreferences("captures-"+data.localProjectKey(sid),0);
+    String originalJob;
+    try (com.topodroid.store.ProjectRegistry.Connection p = data.db(sid)) {
+      p.database.execSQL("CREATE TEMP TRIGGER fail_capture BEFORE INSERT ON asset BEGIN SELECT RAISE(ABORT,'unavailable'); END");
+      androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+          assertFalse(SurveyAssets.savePhoto(sid,photoId,plot,"","today","caption",0,"",MediaInfo.TYPE_PLOT,PhotoInfo.FORMAT_JPEG,jpg.getPath(),photo)));
+      try { SurveyAssets.saveAudio(sid,audioId,plot,MediaInfo.TYPE_PLOT,wav,audio); fail(); }
+      catch (StoreException expected) { assertTrue(expected.getMessage().contains("unavailable")); }
+      originalJob = journal.getString(jpg.getName(),null);
+      assertNotNull(originalJob);
+      // Keep the receipt so we can replay the crash window immediately after the project commit.
+      p.database.execSQL("CREATE TRIGGER keep_receipt BEFORE DELETE ON meta WHEN OLD.key GLOB 'capture_committed:*' BEGIN SELECT RAISE(ABORT,'interrupted cleanup'); END");
+    }
+    data.closeDatabase();
+    fixtures.open();
+    assertEquals(sid,fixtures.activate("Kitchen"));
+    try (com.topodroid.store.ProjectRegistry.Connection p = TopoDroidApp.mData.db(sid)) {
+      long revision = p.store.revision();
+      assertTrue(journal.edit().putString(jpg.getName(),originalJob).commit());
+      assertFalse(jpg.exists());
+      p.database.execSQL("DROP TRIGGER keep_receipt");
+      assertEquals(0,PendingCapture.retry(TopoDroidApp.mData,sid));
+      assertEquals(revision,p.store.revision());
+      for (DrawingPath point : new DrawingPath[]{photo,audio}) {
+        String link = point == photo ? "link_photo_id" : "link_audio_id";
+        long id = point == photo ? photoId : audioId;
+        try (Cursor c = p.database.rawQuery("SELECT data FROM sketch_item_live WHERE plot_id=? AND "+link+"=?",
+            new String[]{Long.toString(plot),Long.toString(id)})) {
+          assertTrue(c.moveToFirst());
+          assertArrayEquals(DrawingIO.captureItem(point,-1),c.getBlob(0));
+          assertFalse(c.moveToNext());
+        }
+      }
+    }
+  }
+
   @Test public void registeredSectionPhotoRetakeReplacesItsLinkAndKeepsOriginalBytes() throws Exception {
     ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
     long sid = fixtures.importFileProject("Kitchen");
@@ -304,8 +398,8 @@ public class ProjectAssetsInstrumentedTest {
       try (Cursor rows = p.database.rawQuery("PRAGMA foreign_key_check",null)) { assertFalse(rows.moveToFirst()); }
     }
     assertEquals(java.util.Collections.singletonList("Kitchen: Kept media records with missing shot or plot owners (2)"
-        +" or an unspecified owner type (0)."),TopoDroidApp.mData.takeConversionProblems());
-    assertTrue(TopoDroidApp.mData.takeConversionProblems().isEmpty());
+        +" or an unspecified owner type (0)."),ProjectDumpFixtures.acknowledgeNotices());
+    assertTrue(ProjectDumpFixtures.acknowledgeNotices().isEmpty());
   }
 
   @Test public void captureIdsSurviveCancellationDeletionAndReopen() throws Exception {

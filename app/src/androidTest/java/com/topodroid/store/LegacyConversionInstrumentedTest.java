@@ -41,7 +41,8 @@ public class LegacyConversionInstrumentedTest {
 
   private void unpack() throws Exception {
     root = new File(QaFixtureRule.root(),"work");
-    cache = InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir();
+    cache = new File(QaFixtureRule.root(),"conversion-private");
+    assertTrue(cache.mkdir());
     try (ZipInputStream zip = new ZipInputStream(InstrumentationRegistry.getInstrumentation()
         .getContext().getAssets().open("fixtures/legacy-workdir-v60.zip"))) {
       ZipEntry entry;
@@ -62,6 +63,21 @@ public class LegacyConversionInstrumentedTest {
 
   private List<String> run(ProjectRegistry r, LegacyConversion.Hook hook) throws Exception {
     return new LegacyConversion(r,hook).convert(cache,null);
+  }
+
+  @Test public void interruptedPrivateSnapshotIsReplacedFromTheOriginal() throws Exception {
+    unpack();
+    File working = new File(cache,"working");
+    assertTrue(working.mkdir());
+    File interrupted = new File(working,LegacyConversion.LEGACY);
+    try (FileOutputStream out = new FileOutputStream(interrupted)) { out.write(42); }
+    try (ProjectRegistry registry = new ProjectRegistry(root,"qa")) {
+      assertTrue(run(registry,(step,name) -> {
+        if ("open".equals(step)) assertEquals(new File(root,LegacyConversion.LEGACY).length(),interrupted.length());
+      }).isEmpty());
+      assertEquals(2,registry.names().size());
+      assertFalse(working.exists());
+    }
   }
 
   @Test public void verifiedConversionDoesNotResurrectRenamedOrDeletedSurveys() throws Exception {
