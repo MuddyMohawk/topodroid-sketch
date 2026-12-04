@@ -2468,12 +2468,9 @@ public class ShotWindow extends Activity
       TDToast.makeBad( R.string.no_db );
     // } else if ( ret == -2 ) {
     //   TDToast.make( R.string.makes_cycle );
-    } else {
-      // update same shots of the given block
-      List< DBlock > blk_list = mApp_mData.selectShotsAfterId( blk.mId, TDInstance.sid, 0L );
-      for ( DBlock blk1 : blk_list ) {
-        if ( ! blk1.isRelativeDistance( blk ) ) break;
-        mApp_mData.updateShotLeg( blk1.mId, TDInstance.sid, LegType.EXTRA );
+    } else if (!from.isEmpty() && !to.isEmpty()) {
+      for (DBlock repeat : mApp_mData.selectLegRepeats(TDInstance.sid, blk.mId, blk)) {
+        if (!repeat.isSecLeg()) mApp_mData.updateShotLeg(repeat.mId, TDInstance.sid, LegType.EXTRA);
       }
     }
 

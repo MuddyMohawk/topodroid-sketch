@@ -86,8 +86,6 @@ public class DataHelper extends DataSetObservable
   private final static String WHERE_SID_TYPE    = "surveyId=? AND type=?";
   private final static String WHERE_SID_STATUS  = "surveyId=? AND status=?";
   private final static String WHERE_SID_STATUS_FROM  = "surveyId=? AND status=? AND id>=?";
-  // private final static String WHERE_SID_STATUS_LEG   = "surveyId=? AND status=? AND leg=?";
-  private final static String WHERE_SID_STATUS_LEG  = "surveyId=? AND status=? AND fStation > \"\" AND tStation > \"\"";
   private final static String WHERE_SID_LEG     = "surveyId=? AND fStation > \"\" AND tStation > \"\"";
   private final static String WHERE_SID_FROM    = "surveyId=? AND fStation > \"\"";
   private final static String WHERE_ID_SID_LEG  = "id<=? AND surveyId=? AND fStation > \"\" AND tStation > \"\"";
@@ -391,6 +389,11 @@ public class DataHelper extends DataSetObservable
    */
   private void fillBlock( long sid, DBlock blk, Cursor cursor )
   {
+    fillBlock(sid, blk, cursor, TDInstance.datamode);
+  }
+
+  private void fillBlock(long sid, DBlock blk, Cursor cursor, int datamode)
+  {
     long leg = cursor.getLong(11);
     blk.setId( cursor.getLong(0), sid );
     blk.setBlockName( cursor.getString(1), cursor.getString(2), (leg == LegType.BACK) );  // from - to
@@ -402,7 +405,7 @@ public class DataHelper extends DataSetObservable
     blk.mMagnetic     = (float)( cursor.getDouble(7) );
     blk.mDip          = (float)( cursor.getDouble(8) );
 
-    if ( TDInstance.datamode == SurveyInfo.DATAMODE_NORMAL ) {
+    if ( datamode == SurveyInfo.DATAMODE_NORMAL ) {
       blk.mClino = clino;
       blk.mDepth = 0;
     } else { // DATAMODE_DIVING
@@ -449,8 +452,6 @@ public class DataHelper extends DataSetObservable
   private static final String qExtend       = "select extend from surveys where id=?";
   private static final String qCreated      = "select day, created, immutable from surveys where id=?";
   private static final String qSurveysStat1 = "select flag, acceleration, magnetic, dip, address from shots where surveyId=? AND status=0 AND acceleration > 1 ";
-  private static final String qSurveysStat2 =
-    "select flag, distance, fStation, tStation, clino, extend from shots where surveyId=? AND status=0 AND fStation!=\"\" AND tStation!=\"\" ";
   // private static String qSurveysStat3 = "select fStation, clino from shots where surveyId=? AND status=0 AND fStation!=\"\" AND tStation!=\"\" ";
   // private static String qSurveysStat4 =
   //   "select flag, distance, fStation, tStation, clino, extend from shots where surveyId=? AND status=0 AND fStation!=\"\" AND tStation!=\"\" ";
@@ -642,6 +643,35 @@ public class DataHelper extends DataSetObservable
     } finally { myDB.endTransaction(); }
   }
 
+  /** Connectivity of named survey stations. A repeated connection closes one loop. */
+  private static final class StationGraph {
+    final HashMap<String, String> parent = new HashMap<>();
+    int components;
+    int loops;
+
+    private String root(String station) {
+      if (!parent.containsKey(station)) {
+        parent.put(station, station);
+        ++components;
+      }
+      while (!station.equals(parent.get(station))) {
+        String next = parent.get(parent.get(station));
+        parent.put(station, next);
+        station = next;
+      }
+      return station;
+    }
+
+    void connect(String from, String to) {
+      String a = root(from), b = root(to);
+      if (a.equals(b)) ++loops;
+      else {
+        parent.put(b, a);
+        --components;
+      }
+    }
+  }
+
   /** @return the survey data statistics
    * @param sid     survey ID
    * @param devices list of known devices
@@ -650,17 +680,12 @@ public class DataHelper extends DataSetObservable
   {
     SurveyStat stat = new SurveyStat( sid );
     if ( myDB == null ) return stat;
-    int n0 = 0;
-    int nc = 0; // number of components
-    int ne = 0; // number of edges
-    int nl = 0; // number of loops
-    int nv = 0; // number of vertices
-
     String[] args = new String[1];
     args[0] = Long.toString( sid );
 
     int datamode = getSurveyDataMode( sid );
-    HashMap< String, Integer > map = new HashMap< String, Integer >(); // stations hash-map
+    StationGraph surveyed = new StationGraph();
+    StationGraph passage = new StationGraph();
 
     // TDLog.Log( TDLog.LOG_DB, "Get Survey Stat sid " + sid );
     List<String> addresses = getListDevices( sid );
@@ -803,181 +828,32 @@ public class DataHelper extends DataSetObservable
     }
 
     // count components
-    if ( datamode == 0 ) {
-      // cursor = myDB.query( SHOT_TABLE,
-      //                      new String[] { "flag", "distance", "fStation", "tStation", "clino", "extend" },
-      //                      "surveyId=? AND status=0 AND fStation!=\"\" AND tStation!=\"\" ", 
-      //                      new String[] { Long.toString(sid) },
-      //                      null, null, null );
-      Cursor cursor = myDB.rawQuery( qSurveysStat2, args );
-      if (cursor.moveToFirst()) {
-        do {
-          float len = (float)( cursor.getDouble(1) );
-          switch ( (int)(cursor.getLong(0)) ) {
-            case 0: // NORMAL SHOT
-              ++ stat.countLeg;
-              stat.lengthLeg += len;
-              if ( cursor.getLong(5) == 0 ) {
-                stat.extLength += len * Math.abs( Math.sin( cursor.getDouble(4)*TDMath.DEG2RAD ) );
-              } else {
-                stat.extLength += len;
-              }
-              stat.planLength += (float)( len * Math.cos( cursor.getDouble(4)*TDMath.DEG2RAD ) );
-              break;
-            case 1: // SURFACE SHOT
-              ++ stat.countSurface;
-              stat.lengthSurface += len;
-              break;
-            case 2: // DUPLICATE SHOT
-              ++ stat.countDuplicate;
-              stat.lengthDuplicate += len;
-              break;
-          }
-          String f = cursor.getString(2);
-          String t = cursor.getString(3);
-          ++ ne;
-          if ( map.containsKey( f ) ) {
-            Integer fi = map.get( f );
-            if ( map.containsKey( t ) ) {
-              Integer ti = map.get( t );
-              if ( fi.equals( ti ) ) {
-                ++ nl;
-              } else { // merge 
-                for ( String k : map.keySet() ) {
-                  if ( map.get( k ).equals( ti ) ) {
-                    map.put(k, fi );
-                  }
-                }
-                -- nc;
-              }
-            } else {
-              map.put( t, fi );
-              ++ nv;
-            }
-          } else {
-            if ( map.containsKey( t ) ) {
-              Integer ti = map.get( t );
-              map.put( f, ti );
-              ++ nv;
-            } else {
-              ++ n0;
-              Integer fi = Integer.valueOf( n0 );
-              map.put( t, fi );
-              map.put( f, fi );
-              nv += 2;
-              ++ nc;
-            }
-          }
-
-        } while ( cursor.moveToNext() );
+    List<DBlock> surveyShots = selectSurveyShots(sid, datamode);
+    if (datamode == SurveyInfo.DATAMODE_DIVING) ShotSiblingCheck.prepareDivingShots(surveyShots);
+    for (SurveyShotPairing.Leg leg : SurveyShotPairing.resolve(surveyShots).values()) {
+      DBlock head = leg.forward.head;
+      surveyed.connect(head.mFrom, head.mTo);
+      float len = leg.measurement.length();
+      if (head.isSurface()) {
+        ++stat.countSurface;
+        stat.lengthSurface += len;
+        continue;
       }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-    } else {
-      // // select s1.flag, s1.distance, s1.fStation, s1.tStation, s1.clino-s2.clino, "extent" 
-      // //        from shots as s1 inner join shots as s2 on s1.tStation = s2.fStation
-      // //        where s1.surveyId=? and s2.surveyId=? and s1.tStation != ""
-      // //
-      // HashMap< String, Float > depths = new HashMap< String, Float >();
-      // // cursor = myDB.query( SHOT_TABLE,
-      // //                      new String[] { "fStation", "clino" },
-      // //                      "surveyId=? AND status=0 AND fStation!=\"\" AND tStation!=\"\" ", 
-      // //                      new String[] { Long.toString(sid) },
-      // //                      null, null, null );
-      // cursor = myDB.rawQuery( qSurveysStat3, args );
-      // if (cursor.moveToFirst()) {
-      //   do {
-      //     String station = cursor.getString(0);
-      //     float  depth   = (float)(cursor.getDouble(1));
-      //     // depths.putIfAbsent( station, new Float(depth) );
-      //     if ( ! depths.containsKey(station) ) depths.put( station, new Float(depth) );
-      //   } while ( cursor.moveToNext() );
-      // }
-      // if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-
-      // // select s.flag, s.distance, s.fStation, s.tStation, s.clino, z.clino, s.extend 
-      // //        from shots as s join shots as z on z.fStation=s.tStation
-      // //        where s.surveyId=? AND z.surveyId=? AND s.fStation!="" AND s.tStation!="" AND s.status=0
-      // // cursor = myDB.query( SHOT_TABLE,
-      // //                      new String[] { "flag", "distance", "fStation", "tStation", "clino", "extend" },
-      // //                      "surveyId=? AND status=0 AND fStation!=\"\" AND tStation!=\"\" ", 
-      // //                      new String[] { Long.toString(sid) },
-      // //                      null, null, null );
-      // cursor = myDB.rawQuery( qSurveysStat4, args );
-
-      Cursor cursor = myDB.rawQuery( qjShots, new String[] { Long.toString(sid), Long.toString(sid) } );
-      if (cursor.moveToFirst()) {
-        do {
-          String f = cursor.getString(2);
-          String t = cursor.getString(3);
-          float len = (float)( cursor.getDouble(1) );
-          switch ( (int)(cursor.getLong(0)) ) {
-            case 0: // NORMAL SHOT
-              ++ stat.countLeg;
-              stat.lengthLeg += len;
-              // if ( depths.containsKey( t ) ) {
-                // float dep = (float)( cursor.getDouble(4) ) - depths.get( t ).floatValue();
-                float dep = (float)( cursor.getDouble(4) - cursor.getDouble(5) );
-                if ( cursor.getLong(6) == 0 ) {
-                  stat.extLength += Math.abs( dep );
-                } else {
-                  stat.extLength += len;
-                }
-        	if ( len > dep ) stat.planLength += (float)( Math.sqrt( len*len - dep*dep ) );
-              // }
-              break;
-            case 1: // SURFACE SHOT
-              ++ stat.countSurface;
-              stat.lengthSurface += len;
-              break;
-            case 2: // DUPLICATE SHOT
-              ++ stat.countDuplicate;
-              stat.lengthDuplicate += len;
-              break;
-          }
-          ++ ne;
-          if ( map.containsKey( f ) ) {
-            Integer fi = map.get( f );
-            if ( map.containsKey( t ) ) {
-              Integer ti = map.get( t );
-              if ( fi.equals( ti ) ) {
-                ++ nl;
-              } else { // merge 
-                for ( String k : map.keySet() ) {
-                  if ( map.get( k ).equals( ti ) ) {
-                    map.put(k, fi );
-                  }
-                }
-                -- nc;
-              }
-            } else {
-              map.put( t, fi );
-              ++ nv;
-            }
-          } else {
-            if ( map.containsKey( t ) ) {
-              Integer ti = map.get( t );
-              map.put( f, ti );
-              ++ nv;
-            } else {
-              ++ n0;
-              Integer fi = Integer.valueOf( n0 );
-              map.put( t, fi );
-              map.put( f, fi );
-              nv += 2;
-              ++ nc;
-            }
-          }
-
-        } while ( cursor.moveToNext() );
+      if (head.isDuplicate()) {
+        ++stat.countDuplicate;
+        stat.lengthDuplicate += len;
+        continue;
       }
-      if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
+      ++stat.countLeg;
+      stat.lengthLeg += len;
+      double slope = leg.measurement.clino() * TDMath.DEG2RAD;
+      stat.extLength += head.getIntExtend() == 0 ? len * Math.abs(Math.sin(slope)) : len;
+      stat.planLength += len * Math.cos(slope);
+      passage.connect(head.mFrom, head.mTo);
     }
-
-    stat.countStation = map.size();
-    stat.countLoop = nl;
-    stat.countComponent = nc;
-    // TDLog.Log( TDLog.LOG_DB, "Get Survey Stats NV " + nv + " NE " + ne + " NL " + nl + " NC " + nc);
-    
+    stat.countStation = surveyed.parent.size();
+    stat.countLoop = passage.loops;
+    stat.countComponent = surveyed.components;
 
     // cursor = myDB.query( SHOT_TABLE,
     //                      new String[] { "count()" },
@@ -1000,7 +876,7 @@ public class DataHelper extends DataSetObservable
     }
     if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
 
-    stat.lengthSurvey = getSurveyLength( sid );
+    stat.lengthSurvey = stat.lengthLeg;
     return stat;
   }
 
@@ -1846,28 +1722,14 @@ public class DataHelper extends DataSetObservable
   int updateShotNameAndData( long id, long sid, String fStation, String tStation, long extend, long flag, long leg, String comment )
   {
     if ( myDB == null ) return -1;
-    // if ( makesCycle( id, sid, fStation, tStation ) ) return -2;
-
-    if ( tStation == null ) tStation = TDString.EMPTY;
-
-    // TDLog.v("UPDATE shot " + id + " name and data - flag " + flag ); 
-    StringWriter sw = new StringWriter();
-    PrintWriter pw = new PrintWriter( sw );
-    if ( comment != null ) {
-      // TDLog.v("DB update shot. id " + id + " extend " + extend + " leg " + leg + " comment <" + comment + ">" );
-      pw.format( Locale.US,
-        "UPDATE shots SET fStation=\"%s\", tStation=\"%s\", extend=%d, flag=%d, leg=%d, comment=\"%s\" WHERE surveyId=%d AND id=%d",
-        fStation, tStation, extend, flag, leg, comment, sid, id );
-    } else {
-      // TDLog.v("DB update shot. id " + id + " extend " + extend + " leg " + leg );
-      pw.format( Locale.US,
-        "UPDATE shots SET fStation=\"%s\", tStation=\"%s\", extend=%d, flag=%d, leg=%d WHERE surveyId=%d AND id=%d",
-        fStation, tStation, extend, flag, leg, sid, id );
-    }
-    doExecShotSQL( id, sw );
-
-    // TDLog.v("DB update shot " + fStation + " " + tStation + " success " + success );
-    return 0;
+    ContentValues values = new ContentValues();
+    values.put("fStation", fStation);
+    values.put("tStation", tStation == null ? TDString.EMPTY : tStation);
+    values.put("extend", extend);
+    values.put("flag", flag);
+    values.put("leg", leg);
+    if (comment != null) values.put("comment", comment);
+    return doUpdate(SHOT_TABLE, values, sid, id, "shot name and readings") ? 0 : -1;
   }
 
   private void shiftShotsId( long sid, long id )
@@ -2093,16 +1955,26 @@ public class DataHelper extends DataSetObservable
   /** Active consecutive repeat readings in stored order, including across gaps in shot IDs. */
   List< DBlock > selectLegRepeats( long sid, long headId )
   {
+    return selectLegRepeats(sid, headId, null);
+  }
+
+  /** When editing a named leg, consecutive matching blanks can become its repeats. */
+  List<DBlock> selectLegRepeats(long sid, long headId, DBlock editedHead)
+  {
     List< DBlock > repeats = new ArrayList<>();
     if ( myDB == null ) return repeats;
     try ( Cursor cursor = myDB.query( SHOT_TABLE, mShotFullFields, "surveyId=? AND id>?",
         new String[]{ Long.toString(sid), Long.toString(headId) }, null, null, "id" ) ) {
       int leg = cursor.getColumnIndexOrThrow( "leg" );
       int status = cursor.getColumnIndexOrThrow( "status" );
-      while ( cursor.moveToNext() && cursor.getInt( leg ) == LegType.EXTRA ) {
-        if ( cursor.getInt( status ) != TDStatus.NORMAL ) continue;
+      while (cursor.moveToNext()) {
+        boolean extra = cursor.getInt(leg) == LegType.EXTRA;
+        if (!extra && (editedHead == null || cursor.getInt(status) != TDStatus.NORMAL)) break;
+        if (cursor.getInt(status) != TDStatus.NORMAL) continue;
         DBlock repeat = new DBlock();
-        fullFillBlock( sid, repeat, cursor );
+        fullFillBlock(sid, repeat, cursor);
+        if (editedHead != null && (!repeat.mFrom.isEmpty() || !repeat.mTo.isEmpty()
+            || (!extra && (!repeat.isTypeBlank() || !repeat.isRelativeDistance(editedHead))))) break;
         repeats.add( repeat );
       }
     }
@@ -3338,8 +3210,6 @@ public class DataHelper extends DataSetObservable
   private static final String qNextStation  = "select tStation from shots where surveyId=? AND fStation=? ";
   private static final String qLastStation  = "select fStation, tStation from shots where surveyId=? order by id DESC ";
   private static final String qHasFixedStation = "select id from fixeds where surveyId=? and station=? and id!=? and status=0 ";
-  private static final String qjShots       =
-    "select s.flag, s.distance, s.fStation, s.tStation, s.clino, z.clino, s.extend from shots as s join shots as z on z.fStation=s.tStation where s.surveyId=? AND z.surveyId=? AND s.fStation!=\"\" AND s.tStation!=\"\" AND s.status=0 ";
   private static final String qFixeds = "select A.station, A.latitude, A.longitude, A.altitude, A.altimetric, A.cs_name, A.cs_latitude, A.cs_longitude, A.cs_altitude, A.convergence, A.accuracy, A.accuracy_v, A.m_to_units, A.m_to_vunits, A.status from fixeds as A join surveys as B where A.surveyId=B.id AND B.name=?";
   // private static final String qLength = "select count(), sum(A.distance) from shots as A, surveys as B where A.surveyId=B.id and B.name=? and A.fStation!=\"\" and A.tStation!=\"\"";
 
@@ -5436,6 +5306,11 @@ public class DataHelper extends DataSetObservable
   /** Ordered input for survey geometry. A hidden block head still owns its stored repeats. */
   List< DBlock > selectSurveyShots( long sid )
   {
+    return selectSurveyShots(sid, TDInstance.datamode);
+  }
+
+  private List<DBlock> selectSurveyShots(long sid, int datamode)
+  {
     List< DBlock > shots = new ArrayList<>();
     if ( myDB == null ) return shots;
     try ( Cursor cursor = myDB.query( SHOT_TABLE, mShotFullFields, "surveyId=?",
@@ -5448,7 +5323,8 @@ public class DataHelper extends DataSetObservable
         if ( cursor.getInt( leg ) != LegType.EXTRA ) hiddenBlock = !active;
         if ( !active || hiddenBlock ) continue;
         DBlock shot = new DBlock();
-        fullFillBlock( sid, shot, cursor );
+        fillBlock(sid, shot, cursor, datamode);
+        shot.setAddress(cursor.getString(19));
         shots.add( shot );
       }
     }
@@ -5568,41 +5444,6 @@ public class DataHelper extends DataSetObservable
     }
     if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
     return info;
-  }
-
-  /** @return the survey length - do not count duplicate, surface, commented, and repeated legs
-   * @param sid   survey ID
-   */
-  private float getSurveyLength( long sid )
-  {
-    float length = 0;
-    ArrayList< String > names = new ArrayList<>();
-    Cursor cursor = myDB.query( SHOT_TABLE, new String[] { "fStation", "tStation", "distance", "flag" },  // "leg"
-                    WHERE_SID_STATUS_LEG, new String[] { Long.toString(sid), Long.toString( 0 ) },
-                    null, null, null );
-    if (cursor.moveToFirst()) {
-      do {
-        if ( cursor.getLong(3) == 0 ) {
-          String name1 = cursor.getString(0) + "-" + cursor.getString(1);
-          String name2 = cursor.getString(1) + "-" + cursor.getString(0);
-          // TDLog.v( "Name <" + name1 + "> <" + name2 + ">" );
-          boolean found = false;
-          for ( String name : names ) {
-            if ( name.equals( name1 ) || name.equals( name2 ) ) {
-              found = true;
-              break;
-            }
-          }
-          if ( ! found ) {
-            // TDLog.v("not found");
-            names.add( name1 );
-            length += (float)(cursor.getDouble( 2 ));
-          }
-        }
-      } while (cursor.moveToNext());
-    }
-    if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
-    return length;
   }
 
   /** @return the list of surveys

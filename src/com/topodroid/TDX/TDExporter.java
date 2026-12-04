@@ -78,6 +78,7 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Locale;
 import java.util.HashMap;
+import java.util.Map;
 
 import android.util.Base64;
 
@@ -99,13 +100,7 @@ public class TDExporter
   private static void checkShotsClino( List< DBlock > list )
   {
     if ( TDInstance.datamode == SurveyInfo.DATAMODE_DIVING ) {
-      for ( DBlock blk : list ) {
-	if ( blk.mTo != null && blk.mTo.length() > 0 && blk.mFrom != null && blk.mFrom.length() > 0 ) {
-          // sets the blocks clino
-          TDNum num = new TDNum( list, blk.mFrom, 0.0f, null ); // no declination, null formatClosure
-	  break;
-	}
-      }
+      ShotSiblingCheck.prepareDivingShots(list);
     }
   }
 
@@ -2385,8 +2380,6 @@ public class TDExporter
   static private void writeCsvLeg( PrintWriter pw, AverageLeg leg, float ul, float ua, int leg_extend, char sep )
   {
     pw.format(Locale.US, "%c%.2f%c%.1f%c%.1f%c%d", sep, leg.length() * ul, sep, leg.bearing() * ua, sep, leg.clino() * ua, sep, leg_extend );
-    leg.reset();
-    // leg_extend is not to be reset
   }
 
   static private void writeCsvFlag( PrintWriter pw, boolean dup, boolean sur, boolean cmtd, String comment, char sep, String newline )
@@ -2521,100 +2514,23 @@ public class TDExporter
       // }
       pw.format(Locale.US, "# from%c to%c tape%c compass%c clino%c extend%c flags%c comment%s",sep, sep, sep, sep, sep, sep, sep, newline );
       
-      AverageLeg leg = new AverageLeg(0);
-      SurveyShotPairing pairing = new SurveyShotPairing();
-      DBlock ref_item = null;
-      boolean duplicate = false;
-      boolean surface   = false;
-      boolean splays = false;
-      int leg_extend = 1; // RIGHT
-      int extend;
-      for ( DBlock item : list ) {
-        String from = item.mFrom;
-        String to   = item.mTo;
-        if ( TDString.isNullOrEmpty( from ) ) {
-          if ( TDString.isNullOrEmpty( to ) ) { // no station: not exported
-            pairing.addRepeat( leg, ref_item, item );
-          } else { // only TO station
-            if ( leg.mCnt > 0 && ref_item != null ) {
-              writeCsvLeg( pw, leg, ul, ua, leg_extend, sep );
-              writeCsvFlag( pw, duplicate, surface, ref_item.isCommented(), ref_item.mComment, sep, newline );
-              duplicate = false; // reset flags
-              surface   = false;
-              ref_item = null; 
-            }
-            // if ( ref_item != null && ref_item.mComment != null && ref_item.mComment.length() > 0 ) {
-            //   pw.format("  ; %s\n", ref_item.mComment );
-            // }
-
-            if ( ! splays ) {
-              splays = true;
-            }
-            pw.format(Locale.US, "%s%c%s%c%.2f%c%.1f%c%.1f%c",
-                      DelimitedText.field( "-", sep ), sep,
-                      DelimitedText.field( to + "@" + info.name, sep ), sep,
-                      item.mLength * ul, sep, item.mBearing * ua, sep, item.mClino * ua, sep );
-            extend = item.getIntExtend();
-            if ( extend <= 1 ) pw.format("%d", extend );
-            writeCsvFlag( pw, false, false, item.isCommented(), item.mComment, sep, newline );
-
-            // if ( item.mComment != null && item.mComment.length() > 0 ) {
-            //   pw.format(",\"%s\"\n", item.mComment );
-            // }
-          }
-        } else { // with FROM station
-          if ( TDString.isNullOrEmpty( to ) ) { // splay shot
-            if ( leg.mCnt > 0 && ref_item != null ) { // write pervious leg shot
-              writeCsvLeg( pw, leg, ul, ua, leg_extend, sep );
-              writeCsvFlag( pw, duplicate, surface, ref_item.isCommented(), ref_item.mComment, sep, newline ); //HBc 
-              duplicate = false; // reset flags
-              surface   = false;
-              ref_item = null; 
-            }
-            // if ( ref_item != null && ref_item.mComment != null && ref_item.mComment.length() > 0 ) {
-            //   pw.format(",\"%s\"\n", ref_item.mComment );
-            // }
-
-            if ( ! splays ) {
-              splays = true;
-            }
-            pw.format(Locale.US, "%s%c%s%c%.2f%c%.1f%c%.1f%c",
-                      DelimitedText.field( from + "@" + info.name, sep ), sep,
-                      DelimitedText.field( "-", sep ), sep,
-                      item.mLength * ul, sep, item.mBearing * ua, sep, item.mClino * ua, sep );
-            extend = item.getIntExtend();
-            if ( extend <= 1 ) pw.format("%d", extend );
-            writeCsvFlag( pw, false, false, item.isCommented(), item.mComment, sep, newline );
-            // if ( item.mComment != null && item.mComment.length() > 0 ) {
-            //   pw.format(",\"%s\"\n", item.mComment );
-            // }
-          } else {
-            if ( pairing.addBacksight( leg, ref_item, item ) ) continue;
-            if ( leg.mCnt > 0 && ref_item != null ) {
-              writeCsvLeg( pw, leg, ul, ua, leg_extend, sep );
-              writeCsvFlag( pw, duplicate, surface, ref_item.isCommented(), ref_item.mComment, sep, newline );
-              duplicate = false; // reset flags
-              surface   = false;
-              // n = 0;
-            }
-            if ( splays ) {
-              splays = false;
-            }
-            ref_item = item;
-            if ( item.isDuplicate() ) duplicate = true;
-            if ( item.isSurface() )   surface = true;
-            leg_extend = item.getIntExtend();
-            pw.format("%s%c%s", DelimitedText.field( from + "@" + info.name, sep ), sep,
-                      DelimitedText.field( to + "@" + info.name, sep ) );
-            pairing.start( leg, item );
-          }
+      Map<DBlock, SurveyShotPairing.Leg> legs = SurveyShotPairing.resolve(list);
+      for (DBlock item : list) {
+        SurveyShotPairing.Leg leg = legs.get(item);
+        if (leg != null) {
+          DBlock head = leg.forward.head;
+          pw.format("%s%c%s", DelimitedText.field(head.mFrom + "@" + info.name, sep), sep,
+                    DelimitedText.field(head.mTo + "@" + info.name, sep));
+          writeCsvLeg(pw, leg.measurement, ul, ua, head.getIntExtend(), sep);
+          writeCsvFlag(pw, head.isDuplicate(), head.isSurface(), head.isCommented(), leg.comment(), sep, newline);
+        } else if (SurveyShotPairing.hasOneStation(item)) {
+          String from = TDString.isNullOrEmpty(item.mFrom) ? "-" : item.mFrom + "@" + info.name;
+          String to = TDString.isNullOrEmpty(item.mTo) ? "-" : item.mTo + "@" + info.name;
+          pw.format(Locale.US, "%s%c%s%c%.2f%c%.1f%c%.1f%c", DelimitedText.field(from, sep), sep,
+                    DelimitedText.field(to, sep), sep, item.mLength * ul, sep, item.mBearing * ua, sep, item.mClino * ua, sep);
+          if (item.getIntExtend() <= 1) pw.format("%d", item.getIntExtend());
+          writeCsvFlag(pw, false, false, item.isCommented(), item.mComment, sep, newline);
         }
-      }
-      if ( leg.mCnt > 0 && ref_item != null ) {
-        writeCsvLeg( pw, leg, ul, ua, leg_extend, sep );
-        writeCsvFlag( pw, duplicate, surface, ref_item.isCommented(), ref_item.mComment, sep, newline );
-        // duplicate = false; // reset flags
-        // surface   = false;
       }
 
       // HBx CSV ext
@@ -2878,48 +2794,39 @@ public class TDExporter
    * Notes.
    * Names must limited to 14 characters: this include the "prefix" and the station FROM and TO names.
    * Distances are in feet.
-   * The flags string is composed as "#|...#", Flags characters: L (duplicate) P (no plot) X (surface), S (splay).
-   * Splay shots are not exported, they may be used to find transversal dimensions, if LRUD are not provided  
+   * Paired observations add native AZM2 and INC2 columns after RIGHT.
+   * Optional splays use LS so their distances are excluded from the Compass traverse total.
    * Multisurvey file is possible.
    */
 
-  private static void printShotToDat( PrintWriter pw, AverageLeg leg, LRUD lrud, boolean duplicate, String comment )
+  private static void printShotToDat(PrintWriter pw, SurveyShotPairing.Leg leg, LRUD lrud, boolean backsights)
   {
-    if ( TDSetting.mSwapLR ) {
-      pw.format(Locale.US, "%.2f %.1f %.1f %.2f %.2f %.2f %.2f", 
-        leg.length()*TDUtil.M2FT, leg.bearing(), leg.clino(),
-        lrud.r*TDUtil.M2FT, lrud.u*TDUtil.M2FT, lrud.d*TDUtil.M2FT, lrud.l*TDUtil.M2FT );
-    } else {
-      pw.format(Locale.US, "%.2f %.1f %.1f %.2f %.2f %.2f %.2f", 
-        leg.length()*TDUtil.M2FT, leg.bearing(), leg.clino(),
-        lrud.l*TDUtil.M2FT, lrud.u*TDUtil.M2FT, lrud.d*TDUtil.M2FT, lrud.r*TDUtil.M2FT );
+    DBlock head = leg.forward.head;
+    pw.format(Locale.US, "%.2f %.1f %.1f %.2f %.2f %.2f %.2f",
+        leg.measurement.length() * TDUtil.M2FT, leg.forward.mean.bearing(), leg.forward.mean.clino(),
+        (TDSetting.mSwapLR ? lrud.r : lrud.l) * TDUtil.M2FT, lrud.u * TDUtil.M2FT, lrud.d * TDUtil.M2FT,
+        (TDSetting.mSwapLR ? lrud.l : lrud.r) * TDUtil.M2FT);
+    if (backsights) {
+      if (leg.back == null) pw.print(" -999 -999");
+      else pw.format(Locale.US, " %.1f %.1f", leg.back.mean.bearing(), leg.back.mean.clino());
     }
-    leg.reset();
-    if ( duplicate ) {
-      pw.format(" #|L#");
-    }
-    if ( comment != null && comment.length() > 0 ) {
-      pw.format(" %s", comment );
-    }
-    pw.format( "\r\n" );
+    String flags = (head.isDuplicate() || head.isSurface() ? "L" : "")
+                 + (head.isNoPlan() && head.isNoProfile() ? "P" : "");
+    if (!flags.isEmpty()) pw.format(" #|%s#", flags);
+    String comment = leg.comment();
+    if (comment != null && !comment.isEmpty()) pw.format(" %s", comment);
+    pw.print("\r\n");
   }
 
-  private static void printSplayToDat( PrintWriter pw, String prefix, String from, String to, DBlock blk, boolean reverse )
+  private static void printSplayToDat(PrintWriter pw, String prefix, String from, String to,
+                                      DBlock blk, boolean reverse, boolean backsights)
   {
-    if ( ! TDSetting.mCompassSplays ) return;
-    float b = blk.mBearing;
-    float c = blk.mClino;
-    if ( reverse ) {
-      b += 180;
-      if ( b >=360 ) b -= 360;
-      c = -c;
-    }
-    writeDatFromTo( pw, prefix, from, to );
-    pw.format(Locale.US, "%.2f %.1f %.1f -9.90 -9.90 -9.90 -9.90 #|S#", blk.mLength*TDUtil.M2FT, b, c );
-
-    // if ( duplicate ) {
-    //   pw.format(" #|L#");
-    // }
+    float b = reverse ? SurveyShotPairing.forwardBearing(blk.mBearing) : blk.mBearing;
+    float c = reverse ? -blk.mClino : blk.mClino;
+    writeDatFromTo(pw, prefix, from, to);
+    pw.format(Locale.US, "%.2f %.1f %.1f -9.90 -9.90 -9.90 -9.90", blk.mLength * TDUtil.M2FT, b, c);
+    if (backsights) pw.print(" -999 -999");
+    pw.print(" #|LS#");
     if ( blk.mComment != null && blk.mComment.length() > 0 ) {
       pw.format(" %s", blk.mComment );
     }
@@ -2945,7 +2852,7 @@ public class TDExporter
     return ret;
   }
 
-  /** export survey data in TROX (VisualTopo) format
+  /** export survey data in DAT (Compass) format
    * @param bw      buffered writer
    * @param sid     survey ID
    * @param data    database helper
@@ -2995,75 +2902,37 @@ public class TDExporter
         pw.format("...\r\n");
       }
       pw.format(Locale.US, "DECLINATION: %.4f  ", info.getDeclination() ); // DECLINATION Compass does not have undefined declination
-      pw.format("FORMAT: DMMDLUDRLADN  CORRECTIONS:  0.00 0.00 0.00\r\n" );
-      pw.format("\r\n" );
-      if ( info.isDivingMode() ) {
-        pw.format("FROM TO DEPTH BEARING LENGTH FLAGS COMMENTS\r\n" );
-      } else {
-        pw.format("FROM TO LENGTH BEARING INC LEFT UP DOWN RIGHT FLAGS COMMENTS\r\n" );
+      Map<DBlock, SurveyShotPairing.Leg> legs = SurveyShotPairing.resolve(list);
+      boolean backsights = false;
+      java.util.Set<String> dimensionStations = new java.util.HashSet<>();
+      for (SurveyShotPairing.Leg leg : legs.values()) {
+        if (leg.back != null) backsights = true;
+        dimensionStations.add(leg.forward.head.mFrom);
       }
-      pw.format( "\r\n" );
-
-      AverageLeg leg = new AverageLeg(0);
-      SurveyShotPairing pairing = new SurveyShotPairing();
-      DBlock ref_item = null;
-
-      int extra_cnt = 0;
-      boolean in_splay = false;
-      boolean duplicate = false;
-      LRUD lrud;
-
-      HashMap<String, Integer > splay_stations = TDSetting.mCompassSplays ?  new HashMap<String, Integer >() : null;
-
-      for ( DBlock item : list ) {
-        String from = item.mFrom;
-        String to   = item.mTo;
-        if ( TDString.isNullOrEmpty( from ) ) {
-          if ( TDString.isNullOrEmpty( to ) ) { // no station: not exported
-            pairing.addRepeat( leg, ref_item, item );
-          } else { // only TO station
-            if ( leg.mCnt > 0 && ref_item != null ) {
-              lrud = computeLRUD( ref_item, list, true );
-              writeDatFromTo( pw, prefix, ref_item.mFrom, ref_item.mTo );
-              printShotToDat( pw, leg, lrud, duplicate, ref_item.mComment );
-              duplicate = false;
-              ref_item = null; 
+      pw.format("FORMAT: %s  CORRECTIONS:  0.00 0.00 0.00\r\n\r\n", backsights ? "DMMDLUDRLADadBF" : "DMMDLUDRLADN");
+      pw.format("FROM TO LENGTH BEARING INC LEFT UP DOWN RIGHT%s FLAGS COMMENTS\r\n\r\n", backsights ? " AZM2 INC2" : "");
+      HashMap<String, Integer> splayStations = new HashMap<>();
+      for (DBlock item : list) {
+        SurveyShotPairing.Leg leg = legs.get(item);
+        if (leg != null) {
+          DBlock head = leg.forward.head;
+          writeDatFromTo(pw, prefix, head.mFrom, head.mTo);
+          printShotToDat(pw, leg, computeLRUD(head, list, true), backsights);
+          if (leg.back != null && dimensionStations.add(head.mTo)) {
+            // Compass reads LRUD from this self record. X keeps it out of shot and loop statistics.
+            LRUD end = computeLRUD(head, list, false);
+            if (end.l > 0 || end.r > 0 || end.u > 0 || end.d > 0) {
+              writeDatFromTo(pw, prefix, head.mTo, head.mTo);
+              pw.format(Locale.US, "0.00 0.0 0.0 %.2f %.2f %.2f %.2f -999 -999 #|X#\r\n",
+                  (TDSetting.mSwapLR ? end.r : end.l) * TDUtil.M2FT, end.u * TDUtil.M2FT, end.d * TDUtil.M2FT,
+                  (TDSetting.mSwapLR ? end.l : end.r) * TDUtil.M2FT);
             }
-	    if ( TDSetting.mCompassSplays && not_diving ) {
-	      int ii = nextSplayInt( splay_stations, to );
-	      printSplayToDat( pw, prefix, to, to + "ss" + ii, item, true ); // reverse
-	    }
           }
-        } else { // with FROM station
-          if ( TDString.isNullOrEmpty( to ) ) { // splay shot
-            if ( leg.mCnt > 0 && ref_item != null ) { // write previous leg shot
-              lrud = computeLRUD( ref_item, list, true );
-              writeDatFromTo( pw, prefix, ref_item.mFrom, ref_item.mTo );
-              printShotToDat( pw, leg, lrud, duplicate, ref_item.mComment );
-              duplicate = false;
-              ref_item = null; 
-            }
-	    if ( TDSetting.mCompassSplays && not_diving ) {
-	      int ii = nextSplayInt( splay_stations, from );
-	      printSplayToDat( pw, prefix, from, from + "ss" + ii, item, false ); // not reverse
-	    }
-          } else {
-            if ( pairing.addBacksight( leg, ref_item, item ) ) continue;
-            if ( leg.mCnt > 0 && ref_item != null ) {
-              lrud = computeLRUD( ref_item, list, true );
-              writeDatFromTo( pw, prefix, ref_item.mFrom, ref_item.mTo );
-              printShotToDat( pw, leg, lrud, duplicate, ref_item.mComment );
-            }
-            ref_item = item;
-            duplicate = item.isDuplicate() || item.isSurface();
-            pairing.start( leg, item );
-          }
+        } else if (SurveyShotPairing.hasOneStation(item) && TDSetting.mCompassSplays && not_diving) {
+          boolean reverse = TDString.isNullOrEmpty(item.mFrom);
+          String station = reverse ? item.mTo : item.mFrom;
+          printSplayToDat(pw, prefix, station, station + "ss" + nextSplayInt(splayStations, station), item, reverse, backsights);
         }
-      }
-      if ( leg.mCnt > 0 && ref_item != null ) {
-        lrud = computeLRUD( ref_item, list, true );
-        writeDatFromTo( pw, prefix, ref_item.mFrom, ref_item.mTo );
-        printShotToDat( pw, leg, lrud, duplicate, ref_item.mComment );
       }
       pw.format( "\f\r\n" );
 
@@ -4775,7 +4644,7 @@ public class TDExporter
       List< FixedInfo > fixed = data.selectAllFixed( sid, TDStatus.NORMAL );
       if ( fixed.size() > 0 ) {
         for ( FixedInfo fix : fixed ) {
-          first_from = fix.name;  // HBPly first name TODO több induló pont
+          first_from = fix.name;  // HBPly first name TODO tÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¶bb indulÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³ pont
           pw.format("Fix point: %s", fix.name );
           printPolygonEOL( pw );
           pw.format(Locale.US, "%.7f\t%.7f\t%.0f\t0\t0\t0\t0", fix.lng, fix.lat, fix.h_geo );
@@ -4936,7 +4805,7 @@ public class TDExporter
           }
         }
       } // for dBlock
-      if ( leg.mCnt > 0 && ref_item != null ) { // maradék leg kiírása
+      if ( leg.mCnt > 0 && ref_item != null ) { // maradÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â©k leg kiÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â­rÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡sa
         lrud = computeLRUD( ref_item, list, at_from );
         // FIXME_P pw.format("%s\t%s\t", ref_item.mFrom, ref_item.mTo );
         // FIXME_P printShotToPlg( pw, leg, lrud, ref_item.mComment );

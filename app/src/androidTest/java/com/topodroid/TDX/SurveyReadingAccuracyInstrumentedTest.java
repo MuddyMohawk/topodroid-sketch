@@ -103,8 +103,9 @@ public class SurveyReadingAccuracyInstrumentedTest
     List<String[]> rows = new ArrayList<>();
     String body = dat.substring(dat.indexOf("FROM TO "));
     for (String line : body.split("\r?\n")) {
-      if (line.trim().isEmpty() || line.startsWith("FROM TO ") || line.contains("#|S#")) continue;
-      rows.add(line.trim().split("\\s+"));
+      if (line.trim().isEmpty() || line.startsWith("FROM TO ") || line.contains("#|LS#")) continue;
+      String[] fields = line.trim().split("\\s+");
+      if (!fields[0].equals(fields[1]) || Double.parseDouble(fields[2]) != 0) rows.add(fields);
     }
     return rows;
   }
@@ -120,18 +121,39 @@ public class SurveyReadingAccuracyInstrumentedTest
       assertEquals(ref[1] + "@" + NAME, row[1]);
       assertArrayEquals(ref[0] + " to " + ref[1], Arrays.copyOfRange(ref, 2, 5), Arrays.copyOfRange(row, 2, 5));
     }
-    assertEquals(27, legs);
+    assertEquals(21, legs);
     assertEquals(144, splays);
+  }
+
+  // Retain production exports on the test device for independent processing in desktop Compass.
+  private static void retainDat(String name, String payload) throws Exception {
+    java.io.File dir = InstrumentationRegistry.getInstrumentation().getTargetContext().getExternalFilesDir(null);
+    try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name))) {
+      out.write(payload.getBytes("UTF-8"));
+    }
+  }
+
+  private static com.topodroid.c3in.ParserDat viewDat(String file) throws Exception {
+    return new com.topodroid.c3in.ParserDat(null,
+        new InputStreamReader(new java.io.ByteArrayInputStream(file.getBytes("UTF-8")), "UTF-8"), "check");
   }
 
   @Test public void compassDatMatchesEveryTraverseLegAndPassageDimension() throws Exception {
     seed(fixtureRows("shots"));
     List<String[]> expected = fixtureRows("traverse");
     for (boolean splays : new boolean[]{false, true}) {
-      List<String[]> rows = datTraverse(dat(splays));
-      assertEquals(27, rows.size());
+      String payload = dat(splays);
+      retainDat(splays ? "field-splays.dat" : "field.dat", payload);
+      com.topodroid.c3in.ParserDat viewer = viewDat(payload);
+      assertEquals(21, viewer.getShotNumber());
+      assertEquals(50.74569, viewer.getCaveLength(), .0051 * .3048 * 21);
+      List<String[]> rows = datTraverse(payload);
+      assertEquals(21, rows.size());
       for (int i = 0; i < rows.size(); ++i) {
-        assertArrayEquals("Traverse row " + i, expected.get(i), Arrays.copyOf(rows.get(i), 9));
+        String[] ref = expected.get(i), row = rows.get(i);
+        assertArrayEquals(Arrays.copyOf(ref, 3), Arrays.copyOf(row, 3));
+        assertArrayEquals(Arrays.copyOfRange(ref, 5, 9), Arrays.copyOfRange(row, 5, 9));
+        assertArrayEquals(new String[]{ref[9],ref[10],ref[11],ref[12]}, new String[]{row[3],row[4],row[9],row[10]});
       }
     }
   }
@@ -141,7 +163,7 @@ public class SurveyReadingAccuracyInstrumentedTest
     seed(shots);
     List<String[]> splays = new ArrayList<>();
     for (String[] r : shots) if (!r[1].isEmpty() && r[2].isEmpty() && r[7].equals("0")) splays.add(r);
-    assertEquals(27, QaCompassParser.parse(dat(false)).size());
+    assertEquals(21, QaCompassParser.parse(dat(false)).size());
     int count = 0, legs = 0;
     for (ParserShot shot : QaCompassParser.parse(dat(true))) {
       if (!shot.to.isEmpty()) { ++legs; continue; }
@@ -151,7 +173,7 @@ public class SurveyReadingAccuracyInstrumentedTest
       assertEquals(Double.parseDouble(ref[4]), shot.ber, .0501);
       assertEquals(Double.parseDouble(ref[5]), shot.cln, .0501);
     }
-    assertEquals(27, legs);
+    assertEquals(21, legs);
     assertEquals(144, count);
   }
 
@@ -161,12 +183,29 @@ public class SurveyReadingAccuracyInstrumentedTest
     TopoDroidApp.mData = data;
   }
 
-  @Test public void rawCsvAfterProcessedExportAndReopenPreservesAll324StoredRows() throws Exception {
+  @Test public void rawCsvAfterNativeArchiveRoundTripPreservesAll324StoredRows() throws Exception {
     List<String[]> shots = fixtureRows("shots");
     seed(shots);
     csv(false);
     dat(true);
+    TDInstance.sid = sid;
+    TDInstance.survey = NAME;
+    TDPath.setSurveyPaths(NAME);
+    TopoDroidApp app = (TopoDroidApp) InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext();
+    java.io.File archive = new java.io.File(QaFixtureRule.root(), "field.zip");
+    assertTrue(new Archiver().archiveSurvey(app, android.net.Uri.fromFile(archive)));
+    data.doDeleteSurvey(sid);
+    try (java.io.FileInputStream input = new java.io.FileInputStream(archive)) {
+      assertTrue(Archiver.getOkManifest(app, input) >= 0);
+    }
+    try (java.io.FileInputStream input = new java.io.FileInputStream(archive)) {
+      assertTrue(Archiver.unArchive(app, input) >= 0);
+    }
     reopen();
+    sid = data.getSurveyIdFromName(NAME);
+    assertTrue(sid > 0);
+    info = data.selectSurveyInfo(sid);
+    assertEquals(21, datTraverse(dat(false)).size());
     List<String[]> raw = csv(true);
     assertEquals(324, raw.size());
     for (int i = 0; i < raw.size(); ++i) {
@@ -183,10 +222,18 @@ public class SurveyReadingAccuracyInstrumentedTest
     TDSetting.mLoopClosure = TDSetting.LOOP_NONE;
     List<DBlock> blocks = data.selectSurveyShots(sid);
     TDNum num = new TDNum(blocks, "S01", 0, null);
-    // Independent mean vectors of the retained forward blocks, in meters (east, south, down).
-    assertStationVector(num, "S15", "S17", -.79247, 1.84542, .64366);
+    // Independent mean vectors of the reviewed observation groups, in meters (east, south, down).
+    assertStationVector(num, "S15", "S17", -.77432, 1.85047, .64874);
     assertStationVector(num, "S04", "S20", .51420, -1.50873, .08716);
-    assertStationVector(num, "S06", "S07", 1.17666, -2.08937, -.57687);
+    assertStationVector(num, "S06", "S07", 1.18666, -2.07651, -.59224);
+    // Twenty distinct passages plus the separate late observation at shot 322.
+    assertEquals(21, num.shotsNr());
+    assertEquals(50.74569, num.surveyLength(), .0001);
+    SurveyStat stats = data.getSurveyStat(sid, Collections.emptyList());
+    assertEquals(21, stats.countLeg);
+    assertEquals(20, stats.countStation);
+    assertEquals(2, stats.countLoop);
+    assertEquals(50.74569, stats.lengthSurvey, .0001);
     assertEquals(254, blocks.size());
     assertEquals(282, data.selectAllShots(sid, TDStatus.NORMAL).size());
   }
@@ -221,6 +268,133 @@ public class SurveyReadingAccuracyInstrumentedTest
   private static String[] row(int id, String from, String to, double length, double bearing, double clino, int leg) {
     return new String[]{String.valueOf(id),from,to,String.valueOf(length),String.valueOf(bearing),
         String.valueOf(clino),String.valueOf(leg),"0","1","0","1"};
+  }
+
+  @Test public void manualBackFirstAcrossSplayCountsOnceInEveryView() throws Exception {
+    String[] back = row(1,"B","A",10,272,-6,0);
+    back[9] = "32";
+    seed(Arrays.asList(back, row(2,"B","",2,180,0,0), row(3,"A","B",10,90,4,0)));
+    TDSetting.mUnitLength = 1;
+    for (boolean splays : new boolean[]{false,true}) {
+      String payload = dat(splays);
+      if (!splays) retainDat("terminal.dat", payload);
+      String terminal = Arrays.stream(payload.split("\\r?\\n")).filter(line -> line.startsWith("B B ")).findFirst().get();
+      assertTrue("Terminal dimensions must not create a Compass loop", terminal.endsWith(" -999 -999 #|X#"));
+      List<String[]> rows = datTraverse(payload);
+      assertEquals(1, rows.size());
+      String[] leg = rows.get(0);
+      assertArrayEquals(new String[]{"A","B","32.80","90.0","4.0"}, Arrays.copyOf(leg,5));
+      assertArrayEquals(new String[]{"272.0","-6.0"}, Arrays.copyOfRange(leg,9,11));
+    }
+    String[] leg = csv(false).get(0);
+    assertArrayEquals(new String[]{"A@" + NAME,"B@" + NAME,"10.00","91.0","5.0"}, Arrays.copyOf(leg,5));
+    TDNum sketch = new TDNum(data.selectSurveyShots(sid), "A", 0, null);
+    assertEquals(1, sketch.shotsNr());
+    assertEquals(9.997, sketch.surveyLength(), .001);
+    SurveyStat stats = data.getSurveyStat(sid, Collections.emptyList());
+    assertEquals(0, stats.countLoop);
+    assertEquals(sketch.surveyLength(), stats.lengthSurvey, .0001);
+  }
+
+  @Test public void excludedConnectionsRetainTheirStationsWithoutAddingPassageLoops() {
+    String[] surface = row(2,"X","Y",7,0,0,0), duplicate = row(3,"B","A",10,270,0,0);
+    surface[9] = "1";
+    duplicate[9] = "2";
+    seed(Arrays.asList(row(1,"A","B",10,90,0,0), surface, duplicate));
+    SurveyStat stats = data.getSurveyStat(sid, Collections.emptyList());
+    assertEquals(4, stats.countStation);
+    assertEquals(2, stats.countComponent);
+    assertEquals(0, stats.countLoop);
+    assertEquals(1, stats.countSurface);
+    assertEquals(1, stats.countDuplicate);
+    assertEquals(10, stats.lengthSurvey, .0001);
+  }
+
+  @Test public void editorCollectsMatchingBlanksOnlyUpToTheNextStoredHead() {
+    String[] hiddenHead = row(4,"C","D",10,90,0,0);
+    hiddenHead[7] = "1";
+    seed(Arrays.asList(row(1,"A","B",10,90,0,0), row(2,"","",10,90,0,1),
+        row(3,"","",10,90,0,0), hiddenHead, row(5,"","",10,90,0,1), row(6,"C","D",10,90,0,0)));
+    List<DBlock> editable = data.selectLegRepeats(sid, 1, data.selectShot(1,sid));
+    assertEquals(2, editable.size());
+    assertEquals(2, editable.get(0).mId);
+    assertEquals(3, editable.get(1).mId);
+  }
+
+  @Test public void reverseOnlyLegAndRealClosureSurviveInSketchAndExports() {
+    seed(Arrays.asList(row(1,"A","B",10,90,0,0), row(2,"B","A",10,270,0,3),
+        row(3,"B","C",10,0,0,3), row(4,"C","A",10,225,0,0)));
+    TDNum sketch = new TDNum(data.selectSurveyShots(sid), "A", 0, null);
+    assertEquals(3, sketch.shotsNr());
+    assertEquals(30, sketch.surveyLength(), .0001);
+    assertEquals(1, data.getSurveyStat(sid, Collections.emptyList()).countLoop);
+    assertEquals(3, csv(false).size());
+    assertEquals(3, datTraverse(dat(false)).size());
+  }
+
+  @Test public void unequalRepeatCountsRetainBothDirectionsAcrossNorth() throws Exception {
+    seed(Arrays.asList(row(1,"A","B",10,357,10,0), row(2,"","",10,357,10,1),
+        row(3,"","",10,357,10,1), row(5,"B","A",10,181,-2,3)));
+    String payload = dat(false);
+    retainDat("across-north.dat", payload);
+    List<String[]> file = datTraverse(payload);
+    assertEquals(1, file.size());
+    assertArrayEquals(new String[]{"357.0","10.0"}, Arrays.copyOfRange(file.get(0),3,5));
+    assertArrayEquals(new String[]{"181.0","-2.0"}, Arrays.copyOfRange(file.get(0),9,11));
+    assertArrayEquals(new String[]{"359.0","6.0"}, Arrays.copyOfRange(csv(false).get(0),3,5));
+    ParserShot parsed = QaCompassParser.parse(payload).get(0);
+    assertEquals(359, parsed.ber, .001);
+    assertEquals(6, parsed.cln, .001);
+  }
+
+  @Test public void oneEndedBackCheckStaysASplayAndNeverAddsLength() {
+    seed(Arrays.asList(row(1,"A","B",10,90,0,0), row(2,"B","",10,270,0,3)));
+    assertEquals(1, datTraverse(dat(true)).size());
+    assertTrue(dat(true).contains("#|LS#"));
+    assertEquals("-", csv(false).get(1)[1]);
+    TDNum sketch = new TDNum(data.selectSurveyShots(sid), "A", 0, null);
+    assertEquals(1, sketch.shotsNr());
+    assertEquals(10, sketch.surveyLength(), .0001);
+  }
+
+  @Test public void markingDeletingAndRestoringBacksightUpdatesEveryOutput() {
+    seed(Arrays.asList(row(1,"A","B",10,90,0,0), row(2,"B","A",12,270,0,0)));
+    assertTraverse(2, 22);
+    data.updateShotLegFlag(2, sid, 3, DBlock.FLAG_BACKSHOT);
+    assertTraverse(1, 11);
+    data.deleteShotSelection(sid, Collections.singletonList(data.selectShot(2,sid)), TDStatus.DELETED, true);
+    assertTraverse(1, 10);
+    data.undeleteShot(2, sid);
+    reopen();
+    assertTraverse(1, 11);
+  }
+
+  private void assertTraverse(int count, double metres) {
+    TDSetting.mUnitLength = 1;
+    TDNum sketch = new TDNum(data.selectSurveyShots(sid), "A", 0, null);
+    assertEquals(count, sketch.shotsNr());
+    assertEquals(metres, sketch.surveyLength(), .0001);
+    List<String[]> csvRows = csv(false), datRows = datTraverse(dat(false));
+    assertEquals(count, csvRows.size());
+    assertEquals(count, datRows.size());
+    double csvTotal = 0, datTotal = 0;
+    for (String[] r : csvRows) csvTotal += Double.parseDouble(r[2]);
+    for (String[] r : datRows) datTotal += Double.parseDouble(r[2]) * .3048;
+    assertEquals(metres, csvTotal, .005 * count);
+    assertEquals(metres, datTotal, .0051 * .3048 * count);
+  }
+
+  @Test public void directDatViewerCombinesBacksightsAndHonorsLengthFlags() throws Exception {
+    String file = "Test\nSURVEY NAME: Test\nDECLINATION: 2 FORMAT: DDDDLUDRLADadBF\n"
+        + "FROM TO LENGTH BEARING INC LEFT UP DOWN RIGHT AZM2 INC2 FLAGS COMMENTS\n"
+        + "A B 10 90 4 -9 -9 -9 -9 272 -6\nB A 10 270 0 -9 -9 -9 -9 -999 -999 #|L#\n"
+        + "B wall 8 0 0 -9 -9 -9 -9 -999 -999 #|S#\nB C 3 0 0 -9 -9 -9 -9 -999 -999 #|X#\n";
+    com.topodroid.c3in.ParserDat viewer = viewDat(file);
+    assertEquals(2, viewer.getShotNumber());
+    assertEquals(3.048, viewer.getCaveLength(), .0001);
+    assertEquals(93, Math.toDegrees(viewer.getShots().get(0).ber), .001);
+    assertEquals(5, Math.toDegrees(viewer.getShots().get(0).cln), .001);
+    assertTrue(viewer.getShots().get(1).isDuplicate());
   }
 
   @Test public void deletedLastBlockCannotDonateItsRepeatsToThePreviousLeg() {

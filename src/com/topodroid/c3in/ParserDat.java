@@ -16,7 +16,8 @@ import com.topodroid.util.TDString;
 
 import com.topodroid.TDX.TopoGL;
 import com.topodroid.TDX.TglParser;
-import com.topodroid.TDX.Cave3DCS;
+import com.topodroid.inport.ParserCompass;
+import com.topodroid.inport.ParserShot;
 import com.topodroid.TDX.Cave3DSurvey;
 import com.topodroid.TDX.Cave3DStation;
 import com.topodroid.TDX.Cave3DShot;
@@ -155,158 +156,26 @@ public class ParserDat extends TglParser
       return false;
     }
 
-    // TDLog.v( "DAT file <" + filename + "> station " + station );
-    Cave3DCS cs = null;
-    // int in_data = 0; // 0 none, 1 normal, 2 dimension
-
-    // int[] survey_pos = new int[50]; // FIXME max 50 levels
-    // int ks = 0;
-    // boolean in_survey = false;
-
-    double declination = 0.0;
-    double units_len = 0.3048; // foot to meter
-    // double units_ber = 1;
-    // double units_cln = 1;
-    int idx;
-
-    double length, bearing, clino, left, up, down, right, back_bearing, back_clino;
-
+    // MAK references use the DAT filename as their survey namespace.
+    String suffix = "@" + survey;
     try {
-      int cnt_shot = 0;
-      BufferedReader br = new BufferedReader( isr );
-      linenr = 0;
-      for ( String line = nextLine( br ); line != null; line = nextLine( br ) ) {
-	if ( line.startsWith( "DECLINATION:" ) ) {
-          String[] vals = splitLine( line );
-          idx = TDString.nextIndex( vals, -1 );
-          idx = TDString.nextIndex( vals, idx );
-	  try {
-            declination = Double.parseDouble( vals[idx] );
-	    // TDLog.v( "DAT declination " + declination );
-	  } catch ( NumberFormatException e ) {
-	    TDLog.e("Non-number declination");
+      for (ParserShot row : ParserCompass.readForViewer(isr, survey, mSplayUse > SPLAY_USE_SKIP)) {
+        long flags = (row.duplicate ? Cave3DShot.FLAG_DUPLICATE : 0)
+                   | (row.noPlot ? Cave3DShot.FLAG_COMMENTED : 0);
+        if (row.to.isEmpty()) {
+          if (mSplayUse > SPLAY_USE_SKIP && !row.noPlot) {
+            Cave3DShot splay = new Cave3DShot(row.from + suffix, row.from + "-s" + temp_splays.size() + suffix, row.len, row.ber, row.cln, flags, 0, mColor);
+            temp_splays.add(splay);
+            splays.add(splay);
           }
-	} else if ( line.contains("FROM") && line.contains("TO" ) ) {
-	  for ( line = nextLine( br ); line != null; line = nextLine( br ) ) {
-	    if ( line.length() == 0 ) continue;
-	    if ( line.charAt(0) == 0x0c ) {
-              // TDLog.v( "DAT form-feed");
-              break; // form-feed
-	    }
-            String[] vals = splitLine( line );
-	    if ( vals.length >= 5 ) { // FROM TO LEN BEAR INC L U D R FLAGS COMMENT
-              idx = TDString.nextIndex( vals, -1 );
-              String f0   = vals[idx]; // remember FROM station
-	      String from = vals[idx] + survey;
-	      if ( station == null ) station = f0;
-              idx = TDString.nextIndex( vals, idx );
-              String to   = vals[idx] + survey;
-	      try {
-                idx = TDString.nextIndex( vals, idx );
-                length = Double.parseDouble( vals[idx] ) * units_len;
-                idx = TDString.nextIndex( vals, idx );
-                bearing = Double.parseDouble( vals[idx] );
-                idx = TDString.nextIndex( vals, idx );
-                clino = Double.parseDouble( vals[idx] );
-                left  = -999;
-                up    = -999;
-                down  = -999;
-                right = -999;
-                if ( vals.length >= 9 ) {
-                  idx = TDString.nextIndex( vals, idx );
-		  left = Double.parseDouble( vals[idx] ) * units_len; // LEFT
-                  idx = TDString.nextIndex( vals, idx );
-		  up = Double.parseDouble( vals[idx] ) * units_len; // UP
-                  idx = TDString.nextIndex( vals, idx );
-		  down = Double.parseDouble( vals[idx] ) * units_len; // DOWN
-                  idx = TDString.nextIndex( vals, idx );
-		  right = Double.parseDouble( vals[idx] ) * units_len; // RIGHT
-                  if ( vals.length >= 11 ) {
-                    idx = TDString.nextIndex( vals, idx );
-                    if (vals[idx].startsWith("#")) {
-                      // mFlag = vals[idx];
-                      // if ( k < kmax ) mComment = TDUtil.concat( vals, k );
-                    } else if ( bearing < -900 || clino < -900 ) {
-                      back_bearing = Double.parseDouble(vals[idx]) + 180;
-                      if ( back_bearing >= 360 ) back_bearing -= 360;
-                      if ( bearing < -900 ) {
-                        bearing = back_bearing;
-                      } else if ( back_bearing >= 0 && back_bearing <= 360 ) {
-                        if ( Math.abs( bearing - back_bearing ) > 180 ) {
-                          bearing = ( bearing + back_bearing + 360 ) / 2;
-                          if ( bearing >= 360 ) bearing -= 360;
-                        } else {
-                          bearing = ( bearing + back_bearing ) / 2;
-                        }
-                      }
-                      idx = TDString.nextIndex( vals, idx );
-                      back_clino = Double.parseDouble(vals[idx]);
-                      if ( clino < -900 ) {
-                        clino = - back_clino;
-                      } else if ( back_clino >= -90 && back_clino <= 90 ) {
-                        clino = ( clino - back_clino ) / 2;
-                      }
-                 
-                      // if ( vals.length >= 12 ) {
-                      //   idx = TDString.nextIndex( vals, idx );
-                      //   if (vals[idx].startsWith("#")) {
-                      //     // mFlag = vals[idx];
-                      //     // if ( k < kmax ) mComment = TDUtil.concat( vals, k );
-                      //   }
-                      // }
-                    }
-                  }
-                }
-                if ( bearing >= 360 ) bearing -= 360;
-                else if ( bearing < 0 ) bearing += 360;
-
-                bearing += declination;
-                Cave3DShot shot = new Cave3DShot( from, to, length, bearing, clino, 0, 0, mColor );
-                temp_shots.add( shot );
-                shots.add( shot );
-                ++ cnt_shot;
-
-                if ( mSplayUse > SPLAY_USE_SKIP ) {
-                  Cave3DShot splay;
-                  double b_left = bearing - 90; if ( b_left < 0 ) b_left += 360;
-                  double b_right = bearing + 90; if ( b_right >= 360  ) b_right -= 360;
-		  if ( left > 0 ) {
-                    splay = new Cave3DShot( from, f0+"-L"+survey, left,  b_left,     0, 0, 0, mColor );
-                    temp_splays.add( splay );
-                    splays.add( splay );
-                  }
-		  if ( up > 0 ) {
-                    splay = new Cave3DShot( from, f0+"-U"+survey, up,    bearing,  90, 0, 0, mColor );
-                    temp_splays.add( splay );
-                    splays.add( splay );
-                  }
-		  if ( down > 0 ) {
-                    splay = new Cave3DShot( from, f0+"-D"+survey, down,  bearing, -90, 0, 0, mColor );
-                    temp_splays.add( splay );
-                    splays.add( splay );
-                  }
-		  if ( right > 0 ) {
-                    splay = new Cave3DShot( from, f0+"-R"+survey, right, b_right,    0, 0, 0, mColor );
-                    temp_splays.add( splay );
-                    splays.add( splay );
-                  }
-                }
-
-	      } catch ( NumberFormatException e ) {
-	        TDLog.e("Non-number data value");
-              }
-	    }
-	  }
-	// } else {
-           // "SURVEY NAME" not used
-           // "SURVEY DATE" not used
-           // "SURVEY TEAM" not used
+        } else {
+          if (station == null) station = row.from;
+          Cave3DShot shot = new Cave3DShot(row.from + suffix, row.to + suffix, row.len, row.ber, row.cln, flags, 0, mColor);
+          temp_shots.add(shot);
+          shots.add(shot);
         }
       }
-      if ( station != null ) {
-        // TDLog.v( "DAT add fix station " +  station + survey );
-	fixes.add( new Cave3DFix( station+survey, x, y, z, cs, 1, 1, 0.0 ) ); // no WGS84 - FIXME M_TO_UNITS - zero convergence
-      }
+      if (station != null) fixes.add(new Cave3DFix(station + suffix, x, y, z, null, 1, 1, 0.0));
     } catch ( IOException e ) {
       TDLog.e( "DAT I/O error " + e.getMessage() );
       throw new ParserException( getName() + survey, linenr );
@@ -430,7 +299,7 @@ public class ParserDat extends TglParser
           if ( sf != null && st != null ) {
             // TDLog.v( "unused shot " + sh.from + " " + sh.to + " : " + sf.name + " " + st.name );
             sh.setUsed( ); // LOOP
-            if ( sh.isSurvey() ) {
+            if (!sh.isDuplicate() && !sh.isSurface()) {
               mCaveLength += sh.length();
             } else if ( sh.isSurface() ) {
               mSurfaceLength += sh.length();
@@ -448,7 +317,7 @@ public class ParserDat extends TglParser
             sh.to_station = s;
             // TDLog.v( "add station " + sh.to_station.name + " N " + sh.to_station.n + " E " + sh.to_station.e + " Z " + sh.to_station.z );
             sh.setUsed( );
-            if ( sh.isSurvey() ) {
+            if (!sh.isDuplicate() && !sh.isSurface()) {
               mCaveLength += sh.length();
             } else if ( sh.isSurface() ) {
               mSurfaceLength += sh.length();
@@ -461,7 +330,7 @@ public class ParserDat extends TglParser
             sh.from_station = s;
             // TDLog.v( "add station " + sh.from_station.name + " N " + sh.from_station.n + " E " + sh.from_station.e + " Z " + sh.from_station.z );
             sh.setUsed( );
-            if ( sh.isSurvey() ) {
+            if (!sh.isDuplicate() && !sh.isSurface()) {
               mCaveLength += sh.length();
             } else if ( sh.isSurface() ) {
               mSurfaceLength += sh.length();

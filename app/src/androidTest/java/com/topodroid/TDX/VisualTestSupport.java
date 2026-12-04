@@ -3833,6 +3833,12 @@ selection.mHotItem.getHandleRole() );
     ensureParentDir(file);
     try {
       while(SystemClock.uptimeMillis()<deadline) {
+        // A system toast can cover the toolbar for several otherwise identical frames.
+        if (runShellCommand("dumpsys window windows").contains("ty=TOAST")) {
+          stable = 0;
+          SystemClock.sleep(100);
+          continue;
+        }
         if(!captureActualScreen(file)) {stable=0;reportStep("stable-frame capture unavailable");SystemClock.sleep(100);continue;}
         Bitmap frame=BitmapFactory.decodeFile(file.getAbsolutePath());
         assertNotNull("Undecodable screen capture",frame);

@@ -1,7 +1,6 @@
 package com.topodroid.TDX;
 
 import android.net.Uri;
-import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.topodroid.types.PlotType;
 import org.junit.Test;
@@ -23,10 +22,6 @@ public class SectionArchiveInstrumentedTest
   @org.junit.Rule public final com.topodroid.TDX.QaFixtureRule qaFixture = new com.topodroid.TDX.QaFixtureRule();
   @Test public void nativeZipRoundTripsBothImportPathsAndToleratesMissingOrInvalidMetadata() throws Exception
   {
-    boolean exitPolicy = TopoDroidApp.sayDialogR();
-    try ( ActivityScenario<MainWindow> scenario = ActivityScenario.launch( MainWindow.class ) ) {
-      scenario.onActivity( activity -> TopoDroidApp.setSayDialogR( false ) );
-    }
     TopoDroidApp app = (TopoDroidApp)InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext();
     DataHelper data = TopoDroidApp.mData;
     long oldSid = TDInstance.sid;
@@ -111,7 +106,6 @@ public class SectionArchiveInstrumentedTest
       data.doDeleteSurvey( sid );
       file.delete();
       TDInstance.sid = oldSid; TDInstance.survey = oldSurvey; TDPath.setSurveyPaths( oldSurvey );
-      TopoDroidApp.setSayDialogR( exitPolicy );
     }
   }
 }

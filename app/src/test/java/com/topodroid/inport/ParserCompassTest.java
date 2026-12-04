@@ -237,7 +237,7 @@ public class ParserCompassTest
   @Test public void terminalStationRecords_preserveLrudWithoutInventingLegs() throws Exception
   {
     String data = survey( "last", "DECLINATION: 0 FORMAT: DDDDLUDRLADB CORRECTIONS: 0 0 -1",
-        "A B 10 90 0" + LRUD + " 270 0\nB B 0 -999 -999 1 2 3 4 -999 -999" );
+        "A B 10 90 0" + LRUD + " 270 0\nB B 0 -999 -999 1 2 3 4 -999 -999 #|X#" );
     ArrayList<ParserShot> result = parse( data, true, true, false, true ).getShots();
     assertEquals( 5, result.size() );
     assertShot( result.get(0), "A", "B", 2.7432f, 90, 0 );

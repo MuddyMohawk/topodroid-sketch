@@ -7664,7 +7664,7 @@ public class DrawingWindow extends ItemDrawer
       // mPlot2.hide = hide;
       mApp_mData.updatePlotHide( mPid, mSid, hide );
       plot.hide = hide;
-      h = 1; //Â hide
+      h = 1; //ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â hide
     } else if ( drop && is_hidden ) {
       // mApp_mData.updatePlotHide( mPid1, mSid, new_hide ); 20250321
       // mApp_mData.updatePlotHide( mPid2, mSid, new_hide );
@@ -9811,13 +9811,8 @@ public class DrawingWindow extends ItemDrawer
       doRestart();
       updateSectionSelectionButton();
     } else {
-      List< DBlock > list = mApp_mData.selectSurveyShots( mSid );
-      mMultiBad = new ArrayList< StringPair >();
-      TDNum num = new TDNum( list, mPlot1.start, mDecl, mFormatClosure );
-      mNum.setBarrierAndHidden( mPlot1.view, mPlot1.hide );
-      if ( TDSetting.mLoopClosure == TDSetting.LOOP_SELECTIVE ) setMenuImageRed( num.nrInaccurateLoops > 0 );
-      recomputeReferences( num, TopoDroidApp.mScaleFactor );
-      mNum = num;
+      mMultiBad = new ArrayList<>();
+      recomputeReferences(true);
     }
   }
 
@@ -9829,84 +9824,34 @@ public class DrawingWindow extends ItemDrawer
   {
     if ( PlotType.isAnySection( mType ) ) { doRestart(); return; }
     if ( mType != (int)PlotType.PLOT_PLAN && ! PlotType.isProfile( mType ) ) return;
-    if ( mNum == null ) {
-      List< DBlock > list = mApp_mData.selectSurveyShots( mSid );
-      mMultiBad = new ArrayList< StringPair >();
-      TDNum num = new TDNum( list, mPlot1.start, mDecl, mFormatClosure );
-      mNum.setBarrierAndHidden( mPlot1.view, mPlot1.hide );
-      if ( TDSetting.mLoopClosure == TDSetting.LOOP_SELECTIVE ) setMenuImageRed( num.nrInaccurateLoops > 0 );
-      recomputeReferences( num, TopoDroidApp.mScaleFactor );
-      mNum = num;
-    } else {
-      DBlock blk = mApp_mData.selectShot( blk_id, mSid );
-      DBlock leg = got_leg ? mApp_mData.selectLastLegShot( mSid ) : null;
-      boolean ret = mNum.appendData( blk, leg, mFormatClosure );
-      // TDLog.v("DATA " + "drawing window calls append data " + blk.mId + " ret " + ret );
-      if ( ret ) {
-        if ( got_leg ) { // drop last splay - insert last leg
-          mMultiBad.clear(); // nr_multi_bad = 0;
-          nr_magnetic_bad = 0;
-          mNum.dropLastSplay();
-          mDrawingSurface.dropLastSplayPath( mPlot1.type );
-          mDrawingSurface.dropLastSplayPath( mPlot2.type );
-          // 
-          NumShot sh = mNum.getLastShot();
-          NumStation st1 = sh.from;
-          NumStation st2 = sh.to;
-          NumStation st0 = StationPolicy.isSurveyBackward() ? st1 : st2;
-          if ( st1.show() && st2.show() ) {
-            // DBlock blk1 = sh.getFirstBlock(); // same as leg
-            // TDLog.v("DATA " + "LEG blk " + blk.mId + " blk1 " + blk1.mId + " leg " + leg.mId );
-            appendFixedLine( PlotType.PLOT_PLAN, leg, st1.e, st1.s, st2.e, st2.s, sh.getReducedExtend(), false, true );
-            mDrawingSurface.appendDrawingStationName( mPlot1.type, st0, DrawingUtil.toSceneX(st0.e, st0.s), DrawingUtil.toSceneY(st0.e, st0.s), true );
+    DBlock blk = mApp_mData.selectShot(blk_id, mSid);
+    if (mNum == null || got_leg || blk == null || !SurveyShotPairing.hasOneStation(blk)) {
+      updateDisplay();
+      return;
+    }
+    if (mNum.appendSplay(blk)) {
+      NumSplay sp = mNum.getLastSplay();
+      if ( Math.abs( sp.getBlock().mClino ) < TDSetting.mSplayVertThrs ) { // include only splays with clino below mSplayVertThrs
+        NumStation st = sp.from;
+        if ( st.show() ) {
+          DBlock blk2 = sp.getBlock();
+          if ( ! blk2.isNoPlan() ) appendFixedLine( mPlot1.type, blk2, st.e, st.s, sp.e, sp.s, sp.getCosine(), true, true );
+          if ( ! blk2.isNoProfile() ) {
             if ( PlotType.isExtended( mPlot2.type ) ) {
-              if ( st1.hasExtend() && st2.hasExtend() ) {
-                appendFixedLine( mPlot2.type, leg, st1.h, st1.v, st2.h, st2.v, sh.getReducedExtend(), false, true );
+              if ( st.hasExtend() ) {
+                appendFixedLine( mPlot2.type, blk2, st.h, st.v, sp.h, sp.v, sp.getCosine(), true, true );
               }
-              mDrawingSurface.appendDrawingStationName( mPlot2.type, st0, DrawingUtil.toSceneX(st0.h, st0.v), DrawingUtil.toSceneY(st0.h, st0.v), true );
             } else if ( PlotType.isProfile( mPlot2.type ) ) {
               ProjectionBasis projected = ProjectionBasis.projectedProfile( mPlot2.azimuth, mPlot2.clino );
               if ( projected == null ) return;
               double cosp = projected.pageXEast();
               double sinp = -projected.pageXNorth();
-              double h1 = st1.e * cosp + st1.s * sinp;
-              double h2 = st2.e * cosp + st2.s * sinp;
-              double h0 = StationPolicy.isSurveyBackward() ? h1 : h2;
-              appendFixedLine( mPlot2.type, leg, h1, st1.v, h2, st2.v, sh.getReducedExtend(), false, true );
-              mDrawingSurface.appendDrawingStationName( mPlot2.type, st0, DrawingUtil.toSceneX(h0, st0.v), DrawingUtil.toSceneY(h0, st0.v), true );
-            } 
-          }
-          if ( mMultiBad.size() > 0 ) { // nr_multi_bad > 0
-            setMenuImageRed( true );
-            // TDToast.makeWarn( R.string.survey_bad_siblings );
-          // } else if ( nr_magnetic_bad > 0 ) {
-          //   TDToast.makeWarn( R.string.survey_bad_magnetic );
-          }
-        } else { // insert last splay
-          NumSplay sp = mNum.getLastSplay();
-          if ( Math.abs( sp.getBlock().mClino ) < TDSetting.mSplayVertThrs ) { // include only splays with clino below mSplayVertThrs
-            NumStation st = sp.from;
-            if ( st.show() ) {
-              DBlock blk2 = sp.getBlock();
-              if ( ! blk2.isNoPlan() ) appendFixedLine( mPlot1.type, blk2, st.e, st.s, sp.e, sp.s, sp.getCosine(), true, true );
-              if ( ! blk2.isNoProfile() ) {
-                if ( PlotType.isExtended( mPlot2.type ) ) {
-                  if ( st.hasExtend() ) {
-                    appendFixedLine( mPlot2.type, blk2, st.h, st.v, sp.h, sp.v, sp.getCosine(), true, true );
-                  }
-                } else if ( PlotType.isProfile( mPlot2.type ) ) {
-                  ProjectionBasis projected = ProjectionBasis.projectedProfile( mPlot2.azimuth, mPlot2.clino );
-                  if ( projected == null ) return;
-                  double cosp = projected.pageXEast();
-                  double sinp = -projected.pageXNorth();
-                  double h1 = st.e * cosp + st.s * sinp;
-                  double h2 = sp.e * cosp + sp.s * sinp;
-                  // Dashing is relative to the projection/view direction, not
-                  // to the oblique page-x covector used for point placement.
-                  float cosine = TDMath.cosd( blk2.mBearing - mPlot2.azimuth );
-                  appendFixedLine( mPlot2.type, blk2, h1, st.v, h2, sp.v, cosine, true, true );
-                }
-              }
+              double h1 = st.e * cosp + st.s * sinp;
+              double h2 = sp.e * cosp + sp.s * sinp;
+              // Dashing is relative to the projection/view direction, not
+              // to the oblique page-x covector used for point placement.
+              float cosine = TDMath.cosd( blk2.mBearing - mPlot2.azimuth );
+              appendFixedLine( mPlot2.type, blk2, h1, st.v, h2, sp.v, cosine, true, true );
             }
           }
         }
@@ -10009,8 +9954,10 @@ public class DrawingWindow extends ItemDrawer
   {
     if ( PlotType.isAnySection( mType ) ) { doRestart(); return; }
     // TDLog.v("DATA " + "drawing window: notified update display id " + blk_id ); 
-    if ( StationPolicy.isSurveyBackward1() ) { // splays+backward can update display only on receiving a leg
-      if ( got_leg ) updateDisplay( );
+    if ( StationPolicy.isSurveyBackward1() ) {
+      // Splays await station assignment. Named legs and their repeats can already change the traverse.
+      DBlock shot = got_leg ? null : mApp_mData.selectShot(blk_id, mSid);
+      if (got_leg || (shot != null && !SurveyShotPairing.hasOneStation(shot))) updateDisplay();
     } else if ( TDLevel.overExpert ) { // tester-level uses incremental update
       incrementalUpdateDisplay( blk_id, got_leg );
     } else {
