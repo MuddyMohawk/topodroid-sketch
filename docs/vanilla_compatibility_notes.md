@@ -35,6 +35,7 @@
 - TopoDroid Sketch now matches current Vanilla persisted leg-type IDs (`NORMAL = 0` for plain splays, `XSPLAY = 2`, and `BACK = 3`); earlier Sketch databases and archives using interim IDs `2`, `3`, and `11` are not migrated and can be misclassified when reopened or imported.
 - Vanilla briefly used the same interim numbering after the upstream change on April 6, 2026, then reverted it on May 14, 2026 without migration; surveys created by affected Vanilla builds can likewise retain incompatible leg-type values.
 - Repeated readings on a paired backsight, or active repeats left by a deleted shot, could change traverse lengths and angles in processed CSV and Compass DAT. Regenerate affected exports from the original survey using 0.44.15 on the stable branch or 0.45.51 on the experimental branch, or a later build containing the fix.
+- Compass DAT and processed CSV can emit two countable traverse rows for one leg when the backsight is entered in the manual backsight fields or separated from the foresight by a splay. Processed CSV omits the backshot flag and leg type that Complete CSV preserves.
 - Earlier Compass DAT exports using the optional minimum splay-leg angle could omit perpendicular wall measurements and understate passage dimensions. Re-export with the corrected three-dimensional angle calculation.
 - Compass `.dat` import now uses the Android provider's display name, so valid files exposed through opaque URI IDs retain their `.dat` suffix.
 - Released 0.44.x ZIP imports assigned every imported fixed point the placeholder ID -1. Schema v10 conversion and native ZIP import give each such point a fresh ID after reserving all genuine IDs. Native ZIPs retain the positional `fixeds` records.
@@ -48,7 +49,11 @@
 
 ## Unsupported import/export formats
 
+- The Survex, Therion, cSurvey, Walls, WinKarst and VisualTopo exporters can write a named backsight as a second leg. The backshot flag alone gives the receiving application no duplicate-length indication in these records.
+
 - Compass `.dat` import now combines backsights, applies per-survey corrections and declination, imports `#|S#` records as splays, preserves `L`/`P`/`X` exclusions and To-station LRUD, and omits invalid measurement placeholders. Earlier imports are not repaired and require comparison with the source before reimport. Compass's `C` flag (disable loop adjustment) still has no equivalent in Sketch.
+
+- Opening a Compass DAT directly in the 3D viewer can add length-excluded legs and splays to cave length. Its separate reader also ignores the back angles when both forward angles are present.
 
 - Cavewhere's Compass `.dat` exporter writes native metric distances and LRUD instead of standard decimal feet. Select the explicit **Cavewhere DAT units** import option for affected exports. Standard Compass interpretation remains the default, and the choice resets for each import. Existing saved surveys are not rescaled.
 
