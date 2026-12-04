@@ -18,6 +18,8 @@ import com.topodroid.prefs.TDSetting;
 
 import com.topodroid.TDX.TDInstance;
 import com.topodroid.TDX.DBlock;
+import com.topodroid.TDX.SurveyShotPairing;
+import com.topodroid.TDX.AverageLeg;
 import com.topodroid.TDX.ShotSiblingCheck;
 import com.topodroid.TDX.StationPolicy;
 import com.topodroid.TDX.SurveyInfo;
@@ -688,174 +690,16 @@ public class TDNum
   }
 
   // ==========================================================================
-  // latest data circular buffer
-  private static class DBlockBuffer
+  /** A new splay cannot change the existing traverse. Leg and repeat edits require a full reduction. */
+  public boolean appendSplay(DBlock shot)
   {
-    int N;
-    int pos;
-    DBlock[] mBlk;
-  
-    DBlockBuffer( int n ) 
-    {
-      N = n;
-      pos = -1;
-      mBlk = new DBlock[ N ];
-      for ( n=0; n<N; ++n ) mBlk[n] = null;
-    }
-  
-    void put( DBlock blk ) { pos = (pos+1)%N; mBlk[pos] = blk; }
-   
-    DBlock get( ) 
-    { 
-      DBlock ret = mBlk[pos];
-      mBlk[pos] = null;
-      pos = (pos+N-1)%N;
-      return ret;
-    }
-  }
-
-  private DBlockBuffer mBuffer = new DBlockBuffer( 4 );
-
-  private TriSplay     mLastSplay;
-  private TriShot      mLastLeg;      // last leg
-
-  /** insert a new shot into the survey
-   * @param blk       new shot
-   * @param leg       ???
-   * @param loop_fmt  loop closure report format
-   * @return true if the shot has been appended
-   * @note the new shot is assumed not to close any loop
-   */
-  public boolean appendData( DBlock blk, DBlock leg, String loop_fmt )
-  {
-    if ( blk == null ) return false;
-    mBuffer.put( blk );
-
-    if ( leg != null && mLastSplay != null ) {
-      // TDLog.v( "num got_leg ");
-      removeSplay( mLastSplay );
-      appendLeg( mLastSplay.block, leg, loop_fmt );
-      mLastSplay = null;
-    } else {
-      if ( blk.isSplay() ) {
-        // if ( mLastLeg != null ) {
-        //   // TDLog.v( "num insert leg ");
-        //   insertLeg( mLastLeg, loop_fmt );
-        // }
-        mLastLeg = null;  // clear last-leg
-        TriSplay splay = null;
-        if ( blk.mFrom != null && blk.mFrom.length() > 0 ) { // normal splay
-          splay = new TriSplay( blk, blk.mFrom, blk.getIntExtend(), +1 );
-          mLastSplay = splay;
-        } else if ( blk.mTo != null && blk.mTo.length() > 0 ) { // reversed splay
-          splay = new TriSplay( blk, blk.mTo, blk.getIntExtend(), -1 );
-          mLastSplay = splay;
-        }
-        // TDLog.v( "num append SPLAY " + blk.mId + " splays " + mSplays.size() );
-        return insertSplay( splay ); // add splay to network (null is checked by the routine)
-      } else if ( blk.isSecLeg() ) {
-        // TDLog.v( "num append SEC-LEG " + blk.mId );
-        // if (mLastLeg == null) return false;
-        // mLastLeg.addBlock( blk );
-        return false;
-      } else if ( blk.isTypeBlank() ) {
-        // TDLog.v( "num append BLANK " + blk.mId );
-        // if (mLastLeg == null || ! blk.isRelativeDistance( mLastLeg.getFirstBlock() ) ) return false;
-        // mLastLeg.addBlock( blk );
-        return false;
-      } else {
-        TDLog.e("num: append LEG " + blk.mId + " should not happen ");
-        // return appendLeg( blk );
-        return false;
-      }
-    }
-    return true;
-  }
-
-  /** append a leg to the survey network (?)
-   * @param blk       new shot
-   * @param leg       ???
-   * @param loop_fmt  loop closure report format
-   */
-  private boolean appendLeg( DBlock blk, DBlock leg, String loop_fmt ) 
-  {
-    if ( leg.isMainLeg() ) {
-      // TDLog.v( "num append with leg " + leg.mId + " <" + leg.mFrom + "-" + leg.mTo + ">" );
-      mLastLeg = new TriShot( leg, leg.mFrom, leg.mTo, leg.getIntExtend(), leg.getStretch(), +1 );
-      mLastLeg.duplicate = ( leg.isDuplicate() );
-      mLastLeg.surface   = ( leg.isSurface() );
-      mLastLeg.commented = ( leg.isCommented() ); // FIXME_COMMENTED
-      // mLastLeg.backshot  = 0;
-      if ( leg.getIntExtend() > 1 ) surveyExtend = false;
-      addToInLegError( mLastLeg );
-      computeInLegError();
-    } else if ( leg.isBackLeg() ) {
-      // TDLog.v( "num append with backleg " + leg.mId + " <" + leg.mFrom + "-" + leg.mTo + ">" );
-      mLastLeg = new TriShot( leg, leg.mFrom, leg.mTo, leg.getIntExtend(), leg.getStretch(), +1 );
-      mLastLeg.duplicate = true;
-      mLastLeg.surface   = ( leg.isSurface() );
-      mLastLeg.commented = false;
-      // mLastLeg.backshot  = 0;
-      if ( leg.getIntExtend() > 1 ) surveyExtend = false;
-      addToInLegError( mLastLeg );
-      computeInLegError();
-    } else {
-      TDLog.e("num: append should not happen " + leg.mId + " <" + leg.mFrom + "-" + leg.mTo + ">" );
-      return false; // should not happen
-    }
-    DBlock blk1 = mBuffer.get();
-    for ( ; blk1 != null && blk1 != blk; blk1 = mBuffer.get() ) {
-      mLastLeg.addBlock( blk1 );
-    }
-    insertLeg( mLastLeg, loop_fmt );
-    return true;
+    if (shot == null || !SurveyShotPairing.hasOneStation(shot)) return false;
+    if (!shot.mFrom.isEmpty()) return insertSplay(new TriSplay(shot, shot.mFrom, shot.getIntExtend(), 1));
+    if (!shot.mTo.isEmpty()) return insertSplay(new TriSplay(shot, shot.mTo, shot.getIntExtend(), -1));
+    return false;
   }
 
   void addClosure( NumClosure closure ) { mClosures.add( closure ); }
-
-  /** insert a leg shot
-   * @param ts       leg shot
-   * @param shot_fmt shot report format
-   */
-  private void insertLeg( TriShot ts, String shot_fmt )
-  {
-    float anomaly = StationPolicy.doMagAnomaly() ? compensateMagneticAnomaly( ts ) : 0;
-    // try to see if any temp-shot station is on the list of stations
-    NumStation sf = getStation( ts.from );
-    NumStation st = getStation( ts.to );
-    int  i_ext = DBlock.getIntExtend( ts.extend ); // integer extend
-    float f_ext = DBlock.getReducedExtend( ts.extend, ts.stretch ); // float extend - used for station coords
-    float a_ext = f_ext; // station azimuth extends
-    if ( sf != null ) {
-      sf.addAzimuth( ts.b(), a_ext );
-      if ( st != null ) { // loop-closure -: need the loop length to compute the fractional closure error
-        // do close loop also on duplicate shots
-        if ( shot_fmt != null ) {
-          ArrayList< NumShot > shots = getShortestPathShots( sf, st );
-          ArrayList< NumShortpath > paths = new ArrayList<>();
-          mStations.initShortestPath( paths, 1000000.0f );
-          (new ClosureTask( this, shot_fmt, shots, paths, sf, st, ts.d(), ts.b(), ts.c() )).execute();
-        }
-        if ( /* TDSetting.mAutoStations || */ TDSetting.mLoopClosure == TDSetting.LOOP_NONE ) { // do not close loop
-          addOpenLoopShot( sf, ts, i_ext, a_ext, f_ext, anomaly ); // keep loop open: new station( id=ts.to, from=sf, ... )
-        } else { // TDLog.v( "close loop at " + sf.name + " " + st.name );
-          NumShot sh = makeShotFromTmp( sf, st, ts, 0, sf.mAnomaly, mDecl ); 
-          addShotToStations( sh, sf, st );
-        }
-        // float length = ts.d();
-        // if ( i_ext == 0 ) length = TDMath.sqrt( length*length - ts.h()*ts.h() );
-        addToStats( ts.duplicate, ts.surface, ts.d(), ((i_ext == 0)? Math.abs(ts.v()) : ts.d()), ts.h() );
-      }
-      else // st null || st isBarrier
-      { // forward shot: from --> to
-        addForwardShot( sf, ts, i_ext, a_ext, f_ext, anomaly );
-      }
-    }
-    else if ( st != null ) 
-    { // sf == null: reversed shot only difference is '-' sign in new NumStation, and the new station is sf
-      addReversedShot( st, ts, i_ext, a_ext, f_ext, anomaly );
-    }
-  }
 
   /** make a NumShot from a temporary shot
    * @param sf    from station
@@ -894,44 +738,35 @@ public class TDNum
    * @param shots    (temporary) legs
    * @param splays   (temporary) splays
    * @param complete initialize all shots, not only midline
-   * @note mLastLeg remains after the shots have been initialized
    */
-  private void initShots( List< DBlock > data, List< TriShot > shots, List< TriSplay > splays, boolean complete )
+  private void initShots(List<DBlock> data, List<TriShot> shots, List<TriSplay> splays, boolean complete)
   {
-    mLastLeg = null;
-    for ( DBlock blk : data ) {
-      // TDLog.v( "NUM blk type " + blk.mType );
-      if ( blk.isSplay() && complete ) {
-        mLastLeg = null;  // clear last-leg
-        if ( blk.mFrom != null && blk.mFrom.length() > 0 ) { // normal splay
-          splays.add( new TriSplay( blk, blk.mFrom, blk.getIntExtend(), +1 ) );
-        } else if ( blk.mTo != null && blk.mTo.length() > 0 ) { // reversed splay
-          splays.add( new TriSplay( blk, blk.mTo, blk.getIntExtend(), -1 ) );
+    boolean magnetic = StationPolicy.doMagAnomaly();
+    ShotSiblingCheck.markSketchWarnings(data, mDecl, TDSetting.mSiblingThrD, magnetic);
+    for (SurveyShotPairing.Leg leg : SurveyShotPairing.resolve(data).values()) {
+      TriShot front = new TriShot(leg.forward);
+      if (front.extend > 1) surveyExtend = false;
+      shots.add(front);
+      if (leg.back != null) {
+        TriShot back = new TriShot(leg.back);
+        addToInLegError(back);
+        if (magnetic) {
+          // Keep directional bearings for the local magnetic correction, and count the combined tape once.
+          front.mAvgLeg = new AverageLeg(0);
+          front.mAvgLeg.set(leg.measurement.length(), leg.forward.mean.bearing(), leg.forward.mean.clino());
+          front.backBearing = leg.back.mean.bearing();
+        } else {
+          front.mAvgLeg = leg.measurement;
+          if (ShotSiblingCheck.relativeDifference(leg.forward.head, leg.back.head, true, mDecl) > TDSetting.mSiblingThrD)
+            leg.forward.head.setMultiBad(true);
         }
-      } else if ( blk.isMainLeg() ) {
-        mLastLeg = new TriShot( blk, blk.mFrom, blk.mTo, blk.getIntExtend(), blk.getStretch(), +1 );
-        mLastLeg.duplicate = ( blk.isDuplicate() );
-        mLastLeg.surface   = ( blk.isSurface() );
-        mLastLeg.commented = ( blk.isCommented() ); // FIXME_COMMENTED
-        // mLastLeg.backshot  = 0;
-        if ( blk.getIntExtend() > 1 ) surveyExtend = false;
-        shots.add( mLastLeg );
-      } else if ( blk.isBackLeg() ) {
-        mLastLeg = new TriShot( blk, blk.mFrom, blk.mTo, blk.getIntExtend(), blk.getStretch(), +1 );
-        mLastLeg.duplicate = true;
-        mLastLeg.surface   = ( blk.isSurface() );
-        mLastLeg.commented = false;
-        // mLastLeg.backshot  = 0;
-        if ( blk.getIntExtend() > 1 ) surveyExtend = false;
-        shots.add( mLastLeg );
-      } else if ( blk.isSecLeg() ) {
-        if (mLastLeg != null) mLastLeg.addBlock( blk );
-      } else if ( blk.isTypeBlank() ) {
-        if (mLastLeg != null ) {
-          if ( blk.isRelativeDistance( mLastLeg.getFirstBlock() ) ) {
-            mLastLeg.addBlock( blk );
-          }
-        }
+      }
+    }
+    if (complete) {
+      for (DBlock blk : data) {
+        if (!SurveyShotPairing.hasOneStation(blk)) continue;
+        if (!blk.mFrom.isEmpty()) splays.add(new TriSplay(blk, blk.mFrom, blk.getIntExtend(), 1));
+        else if (!blk.mTo.isEmpty()) splays.add(new TriSplay(blk, blk.mTo, blk.getIntExtend(), -1));
       }
     }
   }
@@ -945,32 +780,12 @@ public class TDNum
    */
   private boolean computeNum( List< DBlock > data, String start, String path_fmt, boolean midline_only )
   {
-    if ( TDInstance.datamode == SurveyInfo.DATAMODE_DIVING ) { // preprocess: convert diving-mode data to normal form
-      HashMap< String, Float > depths = ShotSiblingCheck.stationDepths( data );
-      // boolean depth_error = false;
-      // String error = TDString.EMPTY;
-      for ( DBlock blk : data ) { // set dblock clino
-	if ( blk.mFrom != null && blk.mFrom.length() > 0 && depths.containsKey( blk.mFrom ) 
-	  && blk.mTo != null && blk.mTo.length() > 0 && depths.containsKey( blk.mTo ) ) {
-          float fdepth = depths.get( blk.mFrom ).floatValue(); // FIXME may null pointer
-          float tdepth = depths.get( blk.mTo ).floatValue(); // FIXME may null pointer
-	  if ( ! blk.makeClino( fdepth, tdepth ) ) {
-	    // depth_error = true;
-	    TDLog.e("Failed make clino: " +  blk.mFrom + "-" + blk.mTo + " (" + fdepth + " " + tdepth + ") " );
-	  // } else {
-            // TDLog.v("NUM make clino " + blk.mFrom + "-" + blk.mTo + " = " + blk.mClino );
-          }
-        }
-      }
-      // if ( depth_error ) {
-      //   TDToast.make( R.string.depth_error );
-      // }
-    }
+    if (TDInstance.datamode == SurveyInfo.DATAMODE_DIVING) ShotSiblingCheck.prepareDivingShots(data);
 
     resetBBox();
     resetStats();
     mStartStation = null;
-    int nrSiblings = 0;
+
 
     // long millis_start = System.currentTimeMillis();
     
@@ -997,73 +812,7 @@ public class TDNum
 
     // for ( TriShot tsh : tmp_shots ) tsh.dump();
 
-    // ---------------------------------- SIBLINGS and BACKSIGHT -------------------------------
-    for ( TriShot tsh : tmp_shots ) { // clear backshot, sibling, and multibad
-      tsh.backshot = 0;    
-      tsh.sibling  = null; // link to sibling shots
-      tsh.getFirstBlock().setMultiBad( false );
-    }
-
-    for ( int i = 0; i < tmp_shots.size(); ++i ) {
-      TriShot ts0 = tmp_shots.get( i );
-      addToInLegError( ts0 );
-      if ( ts0.backshot != 0 ) continue; // skip siblings
-
-      DBlock blk0 = ts0.getFirstBlock();
-      // (1) check if ts0 has siblings
-      String from = ts0.from;
-      String to   = ts0.to;
-      // if ( from == null || to == null ) continue; // FIXME
-      TriShot ts1 = ts0; // last sibling (head = the shot itself)
-      for ( int j=i+1; j < tmp_shots.size(); ++j ) {
-        TriShot ts2 = tmp_shots.get( j );
-        if ( from.equals( ts2.from ) && to.equals( ts2.to ) ) { 
-          // TDLog.v( "chain a positive sibling " + from + " " + to );
-          ts1.sibling = ts2;
-          ts1 = ts2;
-          ts2.backshot = 1;
-	  ++ nrSiblings;
-        } else if ( from.equals( ts2.to ) && to.equals( ts2.from ) ) { 
-          // TDLog.v( "chain a negative sibling " + from + " " + to );
-          ts1.sibling = ts2;
-          ts1 = ts2;
-          ts2.backshot = -1;
-	  ++ nrSiblings;
-        }
-      }
-
-      if ( ts0.sibling != null ) { 
-        // TDLog.v( "check sibling shots agreement " + ts0.from + " " + ts0.to );
-        float dmax = 0.0f;
-        ts1 = ts0.sibling;
-        while ( ts1 != null ) {
-          DBlock blk1 = ts1.getFirstBlock();
-          float d = ShotSiblingCheck.relativeDifference( blk0, blk1, ts1.backshot == -1, mDecl );
-          if ( d > dmax ) dmax = d;
-          ts1 = ts1.sibling;
-        }
-        if ( ( ! StationPolicy.doMagAnomaly() ) && ( dmax > TDSetting.mSiblingThrD /* TDSetting.mCloseDistance */ ) ) {
-          // TDLog.v("Bad Block " + blk0.mFrom + " " + blk0.mTo + " dist " + dmax + " CloseDist " + TDSetting.mCloseDistance + " Sibling " + TDSetting.mSiblingThrD );
-          blk0.setMultiBad( true );
-        }
-        
-        if ( ! StationPolicy.doMagAnomaly() ) { // (3) remove siblings
-          ts1 = ts0.sibling;
-          while ( ts1 != null ) { // TDLog.v( "NUM removing sibling " + ts1.from + "-" + ts1.to + " : " + nrSiblings );
-            -- nrSiblings;
-            TriShot ts2 = ts1.sibling;
-            tmp_shots.remove( ts1 );
-            ts1 = ts2;
-          }
-          ts0.sibling = null;
-        // } else {
-        //   for ( ts1 = ts0.sibling; ts1 != null; ts1 = ts1.sibling ) {
-        //     assert ( ts1.backshot != 0 );
-        //     // TDLog.v( from + "-" + to  + " zero backshot sibling " + ts1.from + "-" + ts1.to );
-        //   }
-        }
-      }
-    }
+    for (TriShot shot : tmp_shots) addToInLegError(shot);
 
     // TDLog.v( "compute leg error ...");
     if ( ! midline_only ) computeInLegError();
@@ -1084,14 +833,14 @@ public class TDNum
       while ( repeat ) {
         repeat = false;
         for ( TriShot ts : tmp_shots ) {
-          if ( ts.used || ts.backshot != 0 ) continue;                  // skip used and siblings
+          if (ts.used) continue;
           if ( pass == 0 && DBlock.getIntExtend(ts.extend) > 1 ) continue; // first pass skip non-extended
 
           // float anomaly = 0;
           // if ( StationPolicy.doMagAnomaly() ) {
           //   anomaly = compensateMagneticAnomaly( ts, anomaly );
           // } 
-          float anomaly = StationPolicy.doMagAnomaly() ? compensateMagneticAnomaly( ts ) : 0;
+          float anomaly = compensateMagneticAnomaly(ts);
 
           // try to see if any temp-shot station is on the list of stations
           NumStation sf = getStation( ts.from );
@@ -1105,7 +854,7 @@ public class TDNum
             sf.addAzimuth( ts.b(), a_ext );
             if ( st != null ) { // loop-closure -: need the loop length to compute the fractional closure error
               // do close loop also on duplicate shots
-	      if ( path_fmt != null ) {
+	      if ( !midline_only && path_fmt != null ) {
                 ArrayList< NumShot > shots = getShortestPathShots( sf, st );
                 ArrayList< NumShortpath > paths = new ArrayList<>();
                 mStations.initShortestPath( paths, 1000000.0f );
@@ -1143,7 +892,7 @@ public class TDNum
     }
 
     if ( midline_only ) {
-      return (mShots.size() + nrSiblings == tmp_shots.size() );
+      return (mShots.size() == tmp_shots.size() );
     }
     // ---------------------------------- LOOP CLOSURE -------------------------------
     if ( TDSetting.mLoopClosure == TDSetting.LOOP_CYCLES
@@ -1217,12 +966,12 @@ public class TDNum
       if ( ! ts.used ) {
         // TDLog.v( "unattached shot " + ts.from + " " + ts.to + " id " + ts.blocks.get(0).mId );
         mUnattachedShots.add( ts.blocks.get(0) );
-        mUnattachedLength += ts.blocks.get(0).mLength;
+        mUnattachedLength += ts.d();
       }
     }
     // TDLog.Log( TDLog.LOG_NUM, "unattached shot length " + mUnattachedLength );
     
-    return (mShots.size() + nrSiblings == tmp_shots.size() );
+    return (mShots.size() == tmp_shots.size() );
   }
 
 
@@ -1327,20 +1076,6 @@ public class TDNum
     return false;
   }
 
-  // this is called to remove the last splay added
-  private void removeSplay( TriSplay ts )
-  {
-    int sz = mSplays.size() - 1;
-    for ( int k = sz; k >= 0; --k ) {
-      NumSplay sp = mSplays.get( k );
-      if ( sp.getBlock() == ts.block ) {
-        // TDLog.v( "removing splay " + sz + " for " + ts.block.mId );
-        mSplays.remove( k );
-        break;
-      }
-    }
-  }
-
   /** add a shot to a station (possibly forwarded to the station's node)
    *  a station usually has two shots, s1 and s2, at most
    *  if it has more than two shots, the additional shots are kept on a node
@@ -1383,55 +1118,9 @@ public class TDNum
 
   private float compensateMagneticAnomaly( TriShot ts )
   {
-    float anomaly = 0;
-    // if ( ts.backshot == 0 ) 
-    {
-      int   n_fwd = 1;      // nr of forward
-      float b_fwd = ts.b(); // forward bearing
-      int   n_bck = 0;      // nr of backward
-      float b_bck = 0;      // backward bearing
-      for ( TriShot ts1 = ts.sibling; ts1 != null; ts1 = ts1.sibling ) {
-        if ( ts1.backshot == 1 ) {
-          if ( ts1.b() > ts.b() + 180 ) {
-            b_fwd += ts1.b() - 360;
-          } else if ( ts.b() > ts1.b() + 180 ) {
-            b_fwd += ts1.b() + 360;
-          } else {
-            b_fwd += ts1.b();
-          }
-          ++ n_fwd;
-        } else {
-          if ( n_bck > 0 ) {
-            if ( ts1.b() > ts.b() + 180 ) {
-              b_bck += ts1.b() - 360;
-            } else if ( ts.b() > ts1.b() + 180 ) {
-              b_bck += ts1.b() + 360;
-            } else {
-              b_bck += ts1.b();
-            }
-          } else {
-            b_bck += ts1.b();
-          }
-          ++ n_bck;
-        }
-      }
-      if ( n_bck > 0 ) {  // station_anomaly must be subtracted to measured bearing to get corrected bearing
-        anomaly = b_bck/n_bck - b_fwd/n_fwd - 180;  // station_anomaly = <backward> - <forward> - 180
-        if ( anomaly < -180 ) anomaly += 360;
-      }
-      // TDLog.v( "anomaly " + anomaly);
-
-      // A_north       B_north
-      // |              \
-      // +---------------+
-      // A              B  \
-      //                     \ C
-      // A->B = alpha
-      // B->A = alpha + PI + anomaly     B->A_true = B->A - anomaly
-      // anomaly = B->A - PI - A->B
-      //                                 B->C_true = B->C - anomaly
-    }
-    return anomaly;
+    if (Float.isNaN(ts.backBearing)) return 0;
+    // B->A = A->B + 180 + local anomaly. Subtract it from bearings observed at B.
+    return TDMath.around(ts.backBearing - 180 - ts.b(), 0);
   }
 
   // =============================================================================

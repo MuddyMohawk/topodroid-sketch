@@ -17,6 +17,7 @@ import com.topodroid.TDX.TDInstance;
 import com.topodroid.TDX.AverageLeg;
 import com.topodroid.TDX.DBlock;
 import com.topodroid.TDX.SurveyInfo;
+import com.topodroid.TDX.SurveyShotPairing;
 
 import java.util.ArrayList;
 // import java.util.List;
@@ -35,8 +36,7 @@ class TriShot
   boolean duplicate;
   boolean surface;
   boolean commented;
-  int     backshot; // 0 forward, +1 sibling forward, -1 sibling backshot
-  TriShot sibling;  // sibling shot with same stations
+  float backBearing = Float.NaN; // directional reading for local magnetic anomaly
   ArrayList< DBlock > blocks;
   AverageLeg mAvgLeg;
   TriCluster cluster;
@@ -51,32 +51,19 @@ class TriShot
   //   );
   // }
 
-  /** cstr
-   * @param blk   DBlock
-   * @param f     FROM station
-   * @param t     TO station
-   * @param e     extend
-   * @param s     stretch
-   * @param r     ???
-   */
-  TriShot( DBlock blk, String f, String t, int e, float s, int r )
-  { 
-    used = false;
-    from = f;
-    to   = t;
-    extend  = e;
-    stretch = s;
-    reversed = r;
-    duplicate = false;
-    surface   = false;
-    commented = false;
-    backshot  = 0;
-    sibling = null;
-    blocks = new ArrayList<>();
-    blocks.add( blk );
-    mAvgLeg = new AverageLeg( 0.0f ); // temporary shot do not consider declination
-    mAvgLeg.set( blk );
-    cluster = null;
+  TriShot(SurveyShotPairing.Observation observation)
+  {
+    DBlock head = observation.head;
+    from = head.mFrom;
+    to = head.mTo;
+    extend = head.getIntExtend();
+    stretch = head.getStretch();
+    reversed = 1;
+    blocks = new ArrayList<>(observation.readings);
+    mAvgLeg = observation.mean;
+    duplicate = head.isDuplicate();
+    surface = head.isSurface();
+    commented = head.isCommented();
   }
 
   /** @return the shot length
@@ -98,15 +85,6 @@ class TriShot
   /** @return the (float) shot extend, ie, integer part plus fractional part
    */
   float getFloatExtend() { return extend + stretch; }
-
-  /** add a data to this shot
-   * @param blk data to add
-   */
-  void addBlock( DBlock blk )
-  {
-    blocks.add( blk );
-    mAvgLeg.add( blk );
-  }
 
   /** @return the fisrt data in this shot
    */

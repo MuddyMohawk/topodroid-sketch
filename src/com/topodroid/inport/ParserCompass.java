@@ -27,7 +27,7 @@ import java.io.InputStreamReader;
 import java.util.HashMap;
 import java.util.Locale;
 
-class ParserCompass extends ImportParser
+public class ParserCompass extends ImportParser
 {
   private final boolean mLrud;
   private final boolean mLegFirst;
@@ -55,14 +55,31 @@ class ParserCompass extends ImportParser
   ParserCompass( InputStreamReader isr, String filename, boolean applyDeclination,
                  boolean lrud, boolean legFirst, boolean cavewhereUnits ) throws ParserException
   {
+    this(isr, filename, applyDeclination, lrud, legFirst, cavewhereUnits, false);
+  }
+
+  private ParserCompass(InputStreamReader isr, String filename, boolean applyDeclination,
+      boolean lrud, boolean legFirst, boolean cavewhereUnits, boolean viewer) throws ParserException
+  {
     super( applyDeclination );
     mLrud = lrud;
     mLegFirst = legFirst;
     mCavewhereUnits = cavewhereUnits;
     mDate = null;
     mDeclination = 0;
-    readFile( isr, filename );
+    readFile( isr, filename, viewer );
     checkValid();
+  }
+
+  /** Apply the same survey corrections, backsights and flags when opening a DAT directly in 3D. */
+  public static java.util.List<ParserShot> readForViewer(InputStreamReader source, String name, boolean splays)
+      throws IOException
+  {
+    try {
+      return new ParserCompass(source, name, true, splays, true, false, true).getShots();
+    } catch (ParserException e) {
+      throw new IOException("Invalid Compass survey header", e);
+    }
   }
 
   private static float number( String value )
@@ -161,11 +178,11 @@ class ParserCompass extends ImportParser
     if ( comment >= 0 ) mTitle = line.substring( comment + 8 ).trim();
   }
 
-  private void readFile( InputStreamReader isr, String filename ) throws ParserException
+  private void readFile( InputStreamReader isr, String filename, boolean viewer ) throws ParserException
   {
     BufferedReader reader = TDio.getBufferedReader( isr, filename );
     if ( reader == null ) throw new ParserException();
-    Survey survey = null;
+    Survey survey = viewer ? new Survey() : null;
     boolean data = false;
     String line;
     try {
@@ -173,7 +190,7 @@ class ParserCompass extends ImportParser
         ++mLineCnt;
         int separator = line.lastIndexOf( '\f' );
         if ( separator >= 0 ) {
-          survey = null;
+          survey = viewer ? new Survey() : null;
           data = false;
           line = line.substring( separator + 1 );
         }
@@ -198,7 +215,13 @@ class ParserCompass extends ImportParser
           data = true;
         } else if ( data ) {
           try {
-            readShot( survey, splitLine( line ) );
+            String[] fields = splitLine(line);
+            if (viewer && fields.length >= 5 && fields.length < 9) {
+              // Older viewer files may omit the four passage dimensions.
+              fields = java.util.Arrays.copyOf(fields, 9);
+              for (int i = 5; i < 9; ++i) fields[i] = "-999";
+            }
+            readShot(survey, fields);
           } catch ( NumberFormatException e ) {
             TDLog.e( "Compass row " + mLineCnt + ": " + e.getMessage() );
           }
@@ -231,12 +254,13 @@ class ParserCompass extends ImportParser
     if ( column < fields.length && fields[column].startsWith( "#|" ) && fields[column].endsWith( "#" ) ) {
       flags = fields[column++].toUpperCase( Locale.ROOT );
     }
-    if ( flags.indexOf( 'X' ) >= 0 ) return;
     String comment = column < fields.length ? TDUtil.concat( fields, column ) : "";
     boolean duplicate = flags.indexOf( 'L' ) >= 0;
     boolean noPlot = flags.indexOf( 'P' ) >= 0;
     boolean splay = flags.indexOf( 'S' ) >= 0;
     boolean stationOnly = !splay && from.equals( to ) && rawLength == 0;
+    // Compass retains the dimensions of an excluded zero-length station record.
+    if (flags.indexOf('X') >= 0 && !stationOnly) return;
     float length = stationOnly ? 0 : (rawLength + survey.tapeCorrection) * survey.lengthUnit;
     if ( length < 0 || Float.isInfinite( length ) ) throw new NumberFormatException( "invalid corrected length" );
     float clino = mean( forwardClino, backwardClino, false );

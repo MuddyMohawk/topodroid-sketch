@@ -26,8 +26,8 @@ public class Cave3DShot
 
   static final long FLAG_SURVEY     = DBlock.FLAG_SURVEY;    // 0; // flags
   static final long FLAG_SURFACE    = DBlock.FLAG_SURFACE;   // 1;
-  static final long FLAG_DUPLICATE  = DBlock.FLAG_DUPLICATE; // 2;
-  static final long FLAG_COMMENTED  = DBlock.FLAG_COMMENTED; // 4; // lox-flag NOT_VISIBLE
+  public static final long FLAG_DUPLICATE  = DBlock.FLAG_DUPLICATE; // 2;
+  public static final long FLAG_COMMENTED  = DBlock.FLAG_COMMENTED; // 4; // lox-flag NOT_VISIBLE
   // static final long FLAG_NO_PLAN    =  8;
   // static final long FLAG_NO_PROFILE = 16;
   static final long FLAG_BACKSHOT   = DBlock.FLAG_BACKSHOT;  // 32;

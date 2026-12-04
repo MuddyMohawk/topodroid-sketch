@@ -25,7 +25,7 @@ import java.util.concurrent.*;
 
 /** One real field session; assertions concern data and exported pixels, not UI cosmetics. */
 final class QaFieldSession {
-  private static final String COMMENT = "Decimal, \"checked\" café";
+  private static final String COMMENT = "Decimal, \"checked\" cafÃ©";
   private final VisualTestSupport support;
   private final UiDevice device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
   QaFieldSession(VisualTestSupport support) { this.support=support; }
@@ -155,6 +155,22 @@ final class QaFieldSession {
   Snapshot snapshot() {
     Snapshot snapshot=new Snapshot();
     main(() -> {
+      DrawingStationName second = manager().getStation("2");
+      assertNotNull("Station 2 in the live sketch", second);
+      com.topodroid.num.NumStation st = second.getNumStation();
+      // Manual shots 1->2 and 2->1 measure one 12.35 ft leg, with mean angles 95.225 and -3.475 degrees.
+      double length = 12.35 * .3048, az = Math.toRadians(95.225), inc = Math.toRadians(-3.475);
+      assertArrayEquals(new double[]{length*Math.cos(inc)*Math.sin(az), -length*Math.cos(inc)*Math.cos(az), -length*Math.sin(inc)},
+          new double[]{st.e, st.s, st.v}, .0001);
+      java.io.StringWriter dat = new java.io.StringWriter();
+      DataHelper db = TopoDroidApp.mData;
+      assertEquals(1, TDExporter.exportSurveyAsDat(new java.io.BufferedWriter(dat), TDInstance.sid, db,
+          db.selectSurveyInfo(TDInstance.sid), TDInstance.survey, ""));
+      List<com.topodroid.inport.ParserShot> traverse = com.topodroid.inport.QaCompassParser.parse(dat.toString());
+      assertEquals(2, traverse.size());
+      assertEquals("1", traverse.get(0).from);
+      assertEquals("2", traverse.get(0).to);
+      assertEquals(length, traverse.get(0).len, .002);
       DrawingStationName station=manager().getStation("1");assertNotNull("Station anchor",station);
       for(DrawingPath path:paths()) {
         ObjectState object=new ObjectState();SketchBrushStyle style;

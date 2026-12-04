@@ -59,6 +59,33 @@ public final class ShotSiblingCheck
     return depths;
   }
 
+  /** Set sketch warnings on the reference observation without removing independent reshoots. */
+  public static void markSketchWarnings(List<DBlock> shots, float declination, float threshold, boolean magnetic)
+  {
+    Map<StationPair, DBlock> references = new HashMap<>();
+    for (DBlock shot : shots) {
+      if (!shot.isLeg() || !hasStations(shot)) continue;
+      shot.setMultiBad(false);
+      if (magnetic) continue;
+      StationPair pair = new StationPair(shot.mFrom, shot.mTo);
+      DBlock first = references.get(pair);
+      if (first == null) references.put(pair, shot);
+      else if (relativeDifference(first, shot, !first.mFrom.equals(shot.mFrom), declination) > threshold)
+        first.setMultiBad(true);
+    }
+  }
+
+  /** Populate the computed inclinations on transient database reads before reducing diving legs. */
+  public static void prepareDivingShots(List<DBlock> shots)
+  {
+    Map<String, Float> depths = stationDepths(shots);
+    for (DBlock shot : shots) {
+      if (!hasStations(shot)) continue;
+      Float from = depths.get(shot.mFrom), to = depths.get(shot.mTo);
+      if (from != null && to != null) shot.makeClino(from, to);
+    }
+  }
+
   /** Check first leg blocks, just as TDNum does; secondary measurements are not references. */
   static Map< Long, ExpectedBacksight > badBacksights( List< DBlock > blocks, float declination,
                                                      float threshold, boolean magneticAnomaly, boolean diving )

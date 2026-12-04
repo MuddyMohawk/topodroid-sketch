@@ -2465,20 +2465,8 @@ public class ShotWindow extends Activity
 
     long fl = flag | blk.cavwayBits();
     if ( blk.isTampered() ) fl |= DBlock.FLAG_TAMPERED; 
-    int ret = mApp_mData.updateShotNameAndData( blk.mId, TDInstance.sid, from, to, extend, fl, leg, comment );
-
-    if ( ret == -1 ) {
-      TDToast.makeBad( R.string.no_db );
-    // } else if ( ret == -2 ) {
-    //   TDToast.make( R.string.makes_cycle );
-    } else {
-      // update same shots of the given block
-      List< DBlock > blk_list = mApp_mData.selectShotsAfterId( TDInstance.sid, blk.mId, TDStatus.NORMAL );
-      for ( DBlock blk1 : blk_list ) {
-        if ( ! blk1.isRelativeDistance( blk ) ) break;
-        mApp_mData.updateShotLeg( blk1.mId, TDInstance.sid, LegType.EXTRA );
-      }
-    }
+    int ret = mApp_mData.updateShotNameAndData(blk.mId, TDInstance.sid, from, to, extend, fl, leg, comment, blk);
+    if (ret == -1) TDToast.makeBad(R.string.no_db);
 
     if ( leg == LegType.EXTRA ) {
       blk.setTypeSecLeg();
