@@ -1,6 +1,6 @@
 # Compatibility
 
-- The native ZIP stream importer accepts an archive cut off just after `survey.sql`, registering the survey without its drawings or attachments. Verify the ZIP central directory and entry contents before registering the project.
+- Sketch requires a readable ZIP central directory that agrees with the streamed entries, including their sizes and CRCs. An interrupted copy ending after `survey.sql` is rejected before the survey name is registered.
 - Creating a new survey in an existing folder without `project.sqlite` can bring an unrelated note and media into its native ZIP. Limit loose-file discovery to confirmed legacy conversions.
 - Native ZIPs contain committed attachments. After a capture save fails, reopen the survey to retry the retained file before exporting it.
 - On native ZIP import, original measurements can precede their shots. Match them after reading the survey and report how many were skipped because their shot was absent.

@@ -36,13 +36,13 @@ import java.io.BufferedInputStream;
 import java.io.OutputStream;
 import java.io.FileOutputStream;
 import java.io.BufferedOutputStream;
-import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Set;
 // import java.util.zip.DataFormatException;
 import java.util.zip.ZipOutputStream;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 // import java.util.zip.Inflater;
 import java.util.zip.ZipFile;
 
@@ -667,11 +667,13 @@ public class Archiver
       }
       manifest = checkManifestFile(bytes.toString(),parsed);
       if (manifest < 0 && (!force || parsed.survey == null)) return manifest;
+    } catch (ZipException e) {
+      importDetail.set(app.getString(R.string.archive_incomplete));
+      TDLog.e(e.getMessage());
+      return ERR_IO;
     } catch (IOException e) { TDLog.e(e.getMessage()); return ERR_IO; }
-    try (InputStream in = TDFile.getFileInputStream(filename)) {
-      int result = unArchive(app,in);
-      return result == ERR_OK && manifest > ERR_OK ? manifest : result;
-    } catch (IOException e) { TDLog.e(e.getMessage()); return ERR_IO; }
+    int result = importArchive(app,new File(filename),null);
+    return result == ERR_OK && manifest > ERR_OK ? manifest : result;
   }
 
   private static String readSectionChoices( InputStream input ) throws IOException
@@ -751,14 +753,24 @@ public class Archiver
     return ok_manifest;
   }
 
-  /** un-archive from an input stream
-   * @param app        TopoDroid application
-   * @param fis        input stream
-   *
-   * When this method is called the manifest has been checked and is OK
-   * This method sets the survey path by the passed survey-name at start, and resets it to null at the end
-   */
-  static public synchronized int unArchive( TopoDroidApp app, InputStream fis )
+  public static int unArchive(TopoDroidApp app, InputStream fis)
+  {
+    return importArchive(app,null,fis);
+  }
+
+  // ZipInputStream treats EOF between entries as success. A document stream needs a
+  // seekable private copy so ZipFile can check its central directory and end record.
+  private static ZipFile openArchive(File archive,InputStream source) throws IOException
+  {
+    if (source != null) {
+      try (OutputStream out = new BufferedOutputStream(new FileOutputStream(archive))) {
+        copyEntry(source,out);
+      }
+    }
+    return new ZipFile(archive);
+  }
+
+  private static synchronized int importArchive(TopoDroidApp app,File file,InputStream source)
   {
     importDetail.remove();
     int ok_manifest = 0;
@@ -786,7 +798,10 @@ public class Archiver
       File[] leftovers = staging.listFiles();
       if (leftovers == null) throw new IOException("Cannot open ZIP staging directory");
       for (File old : leftovers) if (!old.delete()) throw new IOException("Cannot clear previous ZIP staging files");
-      try (ZipInputStream zin = new ZipInputStream( fis )) {
+      File archive = file == null ? File.createTempFile("archive-input-", ".zip", staging) : file;
+      try (InputStream input = source;
+           ZipFile directory = openArchive(archive,input);
+           ZipInputStream zin = new ZipInputStream(new BufferedInputStream(new FileInputStream(archive)))) {
         Set< String > entry_names = new HashSet<>();
         // int nr_entry = 0;
         while ( ( ze = zin.getNextEntry() ) != null ) {  // NOTE getNextEntry() throws ZipException if zip file entry name contains '..' or starts with '/'
@@ -845,9 +860,21 @@ public class Archiver
                 break;
               }
             }
-            zin.closeEntry();
           }
+          // Finish even ignored entries. This checks the data CRC and fills in
+          // sizes stored after compressed data before comparing with the directory.
+          zin.closeEntry();
+          ZipEntry expected = directory.getEntry(ze.getName());
+          if (expected == null || !expected.getName().equals(ze.getName())
+              || expected.getMethod() != ze.getMethod() || expected.getCrc() != ze.getCrc()
+              || expected.getSize() != ze.getSize() || expected.getCompressedSize() != ze.getCompressedSize())
+            throw new ZipException("Inconsistent ZIP entry " + ze.getName());
         }
+        if (ok_manifest >= ERR_OK && entry_names.size() != directory.size())
+          throw new ZipException("Incomplete ZIP entry list");
+      } finally {
+        // Recover space for installing the extracted media. Never remove a caller's file.
+        if (file == null && !archive.delete()) TDLog.e("Cannot remove staged ZIP");
       }
       if (ok_manifest >= ERR_OK && parsed.survey == null) ok_manifest = ERR_MF_MISS;
       if (ok_manifest >= ERR_OK && sqlFile != null) {
@@ -887,6 +914,10 @@ public class Archiver
         });
         sql_success = loaded_survey_id > 0;
       }
+    } catch (ZipException e) {
+      importDetail.set(app.getString(R.string.archive_incomplete));
+      TDLog.e("ZIP import: " + e.getMessage());
+      ok_manifest = ERR_IO;
     } catch ( FileNotFoundException e ) {
       TDLog.e( "ZIP 8 file not found " + e.getMessage() );
       ok_manifest = ERR_FILE;

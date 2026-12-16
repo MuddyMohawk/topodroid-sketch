@@ -72,6 +72,56 @@ public class MergeRuleTest {
   @Test public void higherDeleteWinsAndRetainsEdit() { concurrentDelete(true); }
   @Test public void higherEditWinsAndRetainsDelete() { concurrentDelete(false); }
 
+  @Test public void twoHistoriesOfTheSameWinnerJoinWithoutAThirdConflict() {
+    ModelReplica[] peers = setup(3);
+    ModelReplica a = peers[0], b = peers[1], c = peers[2];
+    a.write(ROW, "A", false);
+    b.write(ROW, "B", false);
+    c.write(ROW, "C", false);
+    Version<Content> originalA = a.rows.get(ROW), originalB = b.rows.get(ROW), winner = c.rows.get(ROW);
+    a.receive(c.packet());
+    b.receive(c.packet());
+    Map<UUID,Version<Content>> ca = a.packet(), cb = b.packet();
+    assertEquals(VersionVector.Order.CONCURRENT, ca.get(ROW).vector.compare(cb.get(ROW).vector));
+    MergeRule.Result<Content> joined = MergeRule.apply(ROW, ca.get(ROW), cb.get(ROW));
+    assertEquals(MergeRule.Action.JOIN, joined.action);
+    assertNull(joined.conflictId);
+    assertNull(joined.loser);
+    assertTrue(a.receive(cb));
+    assertTrue(b.receive(ca));
+    assertEquals(a.rows, b.rows);
+    assertEquals(winner.edit(), a.rows.get(ROW).edit());
+    assertEquals(ca.get(ROW).vector.merge(cb.get(ROW).vector), a.rows.get(ROW).vector);
+    assertEquals(3, a.rows.size()); // The row and exactly the two real losing edits.
+    for (Version<Content> lost : Arrays.asList(originalA, originalB)) {
+      UUID conflict = MergeRule.apply(ROW, lost, winner).conflictId;
+      assertEquals(lost.edit(), a.rows.get(conflict).payload.loser);
+    }
+    assertFalse(a.receive(cb));
+    assertFalse(b.receive(ca));
+  }
+
+  @Test public void equalPayloadsFromDistinctAuthorsAreStillCompetingEdits() {
+    ModelReplica[] peers = setup(2);
+    for (ModelReplica peer : peers) peer.write(ROW, "same value", false);
+    Version<Content> first = peers[0].rows.get(ROW), second = peers[1].rows.get(ROW);
+    MergeRule.Result<Content> result = MergeRule.apply(ROW, first, second);
+    assertEquals(MergeRule.Action.RESOLVE, result.action);
+    assertEquals(second.edit(), result.row.edit());
+    assertEquals(first.edit(), result.loser);
+    assertNotNull(result.conflictId);
+  }
+
+  @Test public void oneAuthorAndClockCannotDescribeDifferentEditsOfTheSameRow() {
+    UUID author = new UUID(0, 3);
+    VersionVector common = new VersionVector().with(3, 2);
+    Version<String> left = new Version<>("C", 2, author, common.with(1, 2), false);
+    Version<String> changed = new Version<>("other", 2, author, common.with(2, 2), false);
+    Version<String> deleted = new Version<>("C", 2, author, left.vector, true);
+    assertThrows(IllegalArgumentException.class, () -> MergeRule.apply(ROW, left, changed));
+    assertThrows(IllegalArgumentException.class, () -> MergeRule.apply(ROW, left, deleted));
+  }
+
   @Test public void observedDeleteThenRestore() {
     ModelReplica[] peers = setup(2);
     peers[0].write(ROW, "initial", true);

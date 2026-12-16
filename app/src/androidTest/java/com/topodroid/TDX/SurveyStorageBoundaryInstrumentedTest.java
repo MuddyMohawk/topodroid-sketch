@@ -29,6 +29,51 @@ public class SurveyStorageBoundaryInstrumentedTest {
     }
   }
 
+  @Test public void incompleteZipCannotPublishEvenWhenEveryEntryReadSoFarIsValid() throws Exception {
+    ProjectDumpFixtures f = new ProjectDumpFixtures();
+    // Repack the real fixture to get exact entry boundaries without relying on compression sizes.
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    int afterSql = -1, beforeDirectory;
+    try (ZipInputStream in = new ZipInputStream(ProjectDumpFixtures.asset("fixtures/Kitchen.zip"));
+         ZipOutputStream out = new ZipOutputStream(bytes)) {
+      ZipEntry entry;
+      while ((entry = in.getNextEntry()) != null) {
+        out.putNextEntry(new ZipEntry(entry.getName()));
+        ProjectDumpFixtures.copy(in,out);
+        out.closeEntry();
+        if ("survey.sql".equals(entry.getName())) afterSql = bytes.size();
+      }
+      beforeDirectory = bytes.size();
+    }
+    byte[] archive = bytes.toByteArray();
+    assertTrue(afterSql > 0 && afterSql < beforeDirectory);
+    assertTrue(Archiver.getOkManifest(f.app,new ByteArrayInputStream(archive,0,afterSql)) >= 0);
+    File staging = f.app.getDir("archive_import",Context.MODE_PRIVATE);
+    for (int cut : new int[]{afterSql, beforeDirectory, archive.length - 1}) {
+      assertTrue("Accepted truncated ZIP at byte " + cut,
+          Archiver.unArchive(f.app,new ByteArrayInputStream(archive,0,cut)) < 0);
+      assertFalse(TopoDroidApp.mData.hasSurveyName("Kitchen"));
+      assertEquals(0,staging.list().length);
+    }
+    // The local entries and their data descriptors are intact, but the directory CRC disagrees.
+    byte[] damaged = archive.clone();
+    damaged[beforeDirectory + ZipEntry.CENCRC] ^= 1;
+    assertTrue(Archiver.unArchive(f.app,new ByteArrayInputStream(damaged)) < 0);
+    assertEquals(f.app.getString(R.string.archive_incomplete),Archiver.takeImportDetail());
+    File damagedFile = new File(QaFixtureRule.root(),"damaged.zip");
+    ProjectDumpFixtures.write(damagedFile,damaged);
+    assertTrue(new Archiver().unArchive(f.app,damagedFile.getPath(),false) < 0);
+    assertArrayEquals(damaged,read(new FileInputStream(damagedFile)));
+    assertFalse(TopoDroidApp.mData.hasSurveyName("Kitchen"));
+    assertEquals(0,staging.list().length);
+    assertTrue(Archiver.unArchive(f.app,new ByteArrayInputStream(archive)) >= 0);
+    try (ProjectRegistry.Connection p = TopoDroidApp.mData.db(f.activate("Kitchen"))) {
+      assertTrue(number(p.database,"SELECT count(*) FROM sketch_item_live") > 0);
+      assertTrue(number(p.database,"SELECT count(*) FROM asset_live") > 0);
+    }
+    assertEquals(0,staging.list().length);
+  }
+
   @Test public void zipIncludesUnsignaledEditsInAnOpenDrawing() throws Exception {
     ProjectDumpFixtures fixtures = new ProjectDumpFixtures();
     long sid = fixtures.importAsset("Kitchen");

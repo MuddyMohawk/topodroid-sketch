@@ -11,7 +11,7 @@ import java.util.UUID;
 /** Pure row resolution. Vectors are translated to a common replica map before merging. */
 public final class MergeRule {
   private MergeRule() { }
-  public enum Action { SKIP, OVERWRITE, RESOLVE }
+  public enum Action { SKIP, OVERWRITE, RESOLVE, JOIN }
 
   /** The authored edit is stable even as other deliveries extend the live version vector. */
   public static final class Edit<P> {
@@ -79,6 +79,9 @@ public final class MergeRule {
 
   public static <P> Result<P> apply(UUID rowId, Version<P> local, Version<P> remote) {
     if (local == null) return new Result<>(Action.OVERWRITE, remote, null, null);
+    boolean sameEdit = local.lamport == remote.lamport && local.writer.equals(remote.writer);
+    if (sameEdit && (local.deleted != remote.deleted || !Objects.deepEquals(local.payload, remote.payload)))
+      throw new IllegalArgumentException("Inconsistent versions of the same authored edit for row " + rowId);
     switch (remote.vector.compare(local.vector)) {
       case EQUAL:
       case BEFORE:
@@ -86,6 +89,12 @@ public final class MergeRule {
       case AFTER:
         return new Result<>(Action.OVERWRITE, remote, null, null);
       case CONCURRENT:
+        // The same edit can win on two peers against different losers. Only their histories differ.
+        if (sameEdit) {
+          Version<P> joined = new Version<>(local.payload, local.lamport, local.writer,
+              local.vector.merge(remote.vector), local.deleted);
+          return new Result<>(Action.JOIN, joined, null, null);
+        }
         int clockOrder = Long.compare(local.lamport, remote.lamport);
         boolean localWins = clockOrder > 0 || (clockOrder == 0 && Uuids.compare(local.writer, remote.writer) >= 0);
         Version<P> winner = localWins ? local : remote;
