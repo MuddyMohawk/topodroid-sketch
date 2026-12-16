@@ -1,5 +1,7 @@
 # Compatibility
 
+- The native ZIP stream importer accepts an archive cut off just after `survey.sql`, registering the survey without its drawings or attachments. Verify the ZIP central directory and entry contents before registering the project.
+- Creating a new survey in an existing folder without `project.sqlite` can bring an unrelated note and media into its native ZIP. Limit loose-file discovery to confirmed legacy conversions.
 - Native ZIPs contain committed attachments. After a capture save fails, reopen the survey to retry the retained file before exporting it.
 - On native ZIP import, original measurements can precede their shots. Match them after reading the survey and report how many were skipped because their shot was absent.
 - TDR user-station markers (`U`) now retain their stored drawing level when opened. Earlier Sketch builds could replace the original level with the default when re-saving. Recovering that layer requires a copy that still contains the original value.
