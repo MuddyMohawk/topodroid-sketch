@@ -98,6 +98,7 @@ final class WriteTransaction implements Tx {
 
   @Override public void update(String table, long id, ContentValues values) { change(table, id, values, null); }
   @Override public void remove(String table, long id) { change(table, id, new ContentValues(), 1); }
+  @Override public void remove(String table, long id, ContentValues changes) { change(table,id,changes,1); }
   @Override public void restore(String table, long id) { change(table, id, new ContentValues(), 0); }
 
   private void change(String table, long id, ContentValues supplied, Integer deletion) {

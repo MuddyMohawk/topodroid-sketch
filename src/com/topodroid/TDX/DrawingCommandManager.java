@@ -2493,6 +2493,8 @@ public class DrawingCommandManager
   static final ThreadLocal< Boolean > sExportUnscaledLabels =
     ThreadLocal.withInitial( () -> Boolean.FALSE );
 
+  static void setBackgroundExportScale(float scale) { sExportTextScale.set(scale); }
+
   private static final ThreadLocal< Float > sExportTextScale =
     ThreadLocal.withInitial( () -> 1.0f );
 

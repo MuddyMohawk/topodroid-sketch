@@ -20,6 +20,8 @@ public final class SketchSaveQueue {
 
   SketchSaveQueue() { worker.setRemoveOnCancelPolicy(true); }
 
+  synchronized boolean hasSessions() { return !sessions.isEmpty(); }
+
   public final class Session {
     private final Save save;
     private long generation, committed;

@@ -17,11 +17,14 @@ public final class SketchTestRunner extends AndroidJUnitRunner {
     return emulator || (physical && (PHYSICAL_CLASS.equals(selector) ||
       (PHYSICAL_CLASS+"#sketchVanillaZipRoundTrip_onPhysicalTablet").equals(selector) ||
       "com.topodroid.TDX.SqliteEngineInstrumentedTest#sharedStorageEngineCapabilities".equals(selector) ||
+      "com.topodroid.TDX.BackupEngineInstrumentedTest#measureRemovableBackup".equals(selector) ||
+      "com.topodroid.TDX.BackupEngineInstrumentedTest#measureFieldExports".equals(selector) ||
       "com.topodroid.TDX.ProjectDumpInstrumentedTest#measureFixtureSketchLoadAndSave".equals(selector) ||
       "com.topodroid.TDX.RenderPerfInstrumentedTest#renderDemoFixture_reportsFrameTimes".equals(selector)));
   }
 
   @Override public void onCreate(Bundle args) {
+    com.topodroid.TDX.BackupLifecycle.instrumented=true;
     arguments = new Bundle(args);
     if("record".equals(args.getString("visual_baseline_mode")) && !"true".equals(args.getString("qa_authoring"))) {
       Bundle result=new Bundle();result.putString("shortMsg","Baseline recording requires the explicit refresh authoring path");

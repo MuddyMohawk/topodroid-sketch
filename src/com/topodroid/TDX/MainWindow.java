@@ -697,6 +697,7 @@ public class MainWindow extends Activity
 
     menu_adapter.add( res.getString( menus[0] ) ); // CLOSE
     menu_adapter.add( res.getString( menus[1] ) ); // CWD
+    if (BackupLifecycle.enabled()) menu_adapter.add("BACKUPS");
     if ( mWithPalette ) menu_adapter.add( res.getString( menus[2] ) ); // PALETTE
     // if ( mWithLogs )    menu_adapter.add( res.getString( menus[2] ) ); // NO_LOGS
     // if ( mWithBackupsClear ) menu_adapter.add( res.getString( menus[3] ) ); // CLEAR_BACKUPS
@@ -738,6 +739,8 @@ public class MainWindow extends Activity
       } else if ( p++ == pos ) { // DISTOX_CWD
         intent = new Intent( TDInstance.context, com.topodroid.TDX.CWDActivity.class ); // this
         startActivityForResult( intent, TDRequest.REQUEST_CWD );
+      } else if (BackupLifecycle.enabled() && p++==pos) {
+        startActivity(new Intent(this,BackupActivity.class).putExtra("catalog",true));
       } else if ( mWithPalette && p++ == pos ) { // RESTORE DRAWING TOOLS
         TopoDroidAlertDialog.makeAlert( this, getResources(), R.string.restore_drawing_tools_confirm,
           new DialogInterface.OnClickListener() {

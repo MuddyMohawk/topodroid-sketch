@@ -220,6 +220,12 @@
           android:exported="false"
         />
 
+        <activity android:name=".BackupActivity"
+          android:theme="@style/Theme.ToolsetEditor"
+          android:configChanges="orientation|screenSize"
+          android:windowSoftInputMode="adjustResize"
+          android:exported="false" />
+
         <activity android:name=".ShotWindow"
 	  android:theme="@style/Theme.NoFullScreen"
           android:configChanges="orientation|screenSize"

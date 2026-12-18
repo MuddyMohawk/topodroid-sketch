@@ -300,34 +300,24 @@ public final class SurveyAssets {
       }
     }
     AssetStore assets = new AssetStore(store);
+    java.util.UUID assetId = java.util.UUID.fromString(job.getString("assetUuid"));
     if ("audio".equals(job.getString("kind"))) {
       data.updateAudio(sid,id,item,date,type);
-      long asset = assets.put(file,AssetStore.AUDIO,"wav");
+      long asset = assets.putCapture(file,AssetStore.AUDIO,"wav",assetId);
       new Link("audio","asset_id",id,0,file.getName(),AssetStore.AUDIO,false).set(tx,asset);
       return asset;
     }
     if ("section".equals(job.getString("kind"))) {
-      long row = -1;
-      try (Cursor c = tx.db().rawQuery("SELECT f.id FROM photo_live f JOIN plot_live p ON p.id=f.plot_id"
-          + " WHERE p.id=? AND f.reftype=? AND f.format=? AND f.asset_id IS p.section_jpg_asset_id ORDER BY f.id LIMIT 1",
-          new String[]{Long.toString(item),Integer.toString(type),Integer.toString(format)})) {
-        if (c.moveToFirst()) row = c.getLong(0);
-      }
+      long row = job.getLong("retakeId");
       row = data.insertOrUpdatePhoto(sid,row,item,title,date,comment,camera,code,type,format);
       if (row < 0) throw new IOException("Could not record section photo");
-      long asset = assets.put(file,AssetStore.PHOTO,"jpg");
+      long asset = assets.putCapture(file,AssetStore.PHOTO,"jpg",assetId);
       new Link("plot","section_jpg_asset_id",item,0,file.getName(),AssetStore.PHOTO,true).set(tx,asset);
       new Link("photo","asset_id",row,0,file.getName(),AssetStore.PHOTO,false).set(tx,asset);
       return asset;
     }
     boolean station = type == MediaInfo.TYPE_STATION && format == PhotoInfo.FORMAT_JPEG;
-    long row = -1;
-    if (station) {
-      try (Cursor current = tx.db().rawQuery("SELECT f.id FROM stations_live s JOIN photo_live f ON f.id=s.photoId"
-          + " WHERE s."+DataHelper.DETAILS_FOR_LABEL+" AND f.reftype=?",new String[]{title,Integer.toString(type)})) {
-        if (current.moveToFirst()) row = current.getLong(0);
-      }
-    }
+    long row = station ? job.getLong("retakeId") : -1;
     if (row >= 0) {
       ContentValues replacement = data.makePhotoContentValues(-1,item,com.topodroid.util.TDStatus.NORMAL,
           "",date,comment,camera,code,type,format);
@@ -346,7 +336,7 @@ public final class SurveyAssets {
       tx.update("photo",row,owner);
     }
     String ext = format == PhotoInfo.FORMAT_PNG ? "png" : "jpg";
-    long asset = assets.put(file,AssetStore.PHOTO,ext);
+    long asset = assets.putCapture(file,AssetStore.PHOTO,ext,assetId);
     new Link("photo","asset_id",row,0,row+"."+ext,AssetStore.PHOTO,false).set(tx,asset);
     return asset;
   }

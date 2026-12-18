@@ -37,6 +37,9 @@ if($tabletDiagnostics) {
   $benchmarks=@('com.topodroid.TDX.ProjectDumpInstrumentedTest#measureFixtureSketchLoadAndSave',
                 'com.topodroid.TDX.RenderPerfInstrumentedTest#renderDemoFixture_reportsFrameTimes')
   if(!$Selector.Count){$Selector=$benchmarks}
+  # This diagnostic requires an inserted card and must be requested explicitly.
+  $benchmarks += 'com.topodroid.TDX.BackupEngineInstrumentedTest#measureRemovableBackup'
+  $benchmarks += 'com.topodroid.TDX.BackupEngineInstrumentedTest#measureFieldExports'
   foreach($id in $Selector){if($id -cnotin $benchmarks){throw "Unsupported tablet diagnostic: $id"}}
 }
 Assert-QaRequestedScope -Suite $Suite -Features $Feature -Selector $Selector

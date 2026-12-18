@@ -62,6 +62,13 @@ public class QaSafetyInstrumentedTest {
       String engine = "com.topodroid.TDX.SqliteEngineInstrumentedTest";
       assertFalse(SketchTestRunner.permitsTarget(false,engine,true));
       assertTrue(SketchTestRunner.permitsTarget(false,engine+"#sharedStorageEngineCapabilities",true));
+    String backup = "com.topodroid.TDX.BackupEngineInstrumentedTest";
+    assertFalse(SketchTestRunner.permitsTarget(false,backup,true));
+    assertFalse(SketchTestRunner.permitsTarget(false,backup+"#fullBackupIncludesPendingStrokeAndReopensWithoutOriginal",true));
+    assertFalse(SketchTestRunner.permitsTarget(false,backup+"#measureRemovableBackup",false));
+    assertTrue(SketchTestRunner.permitsTarget(false,backup+"#measureRemovableBackup",true));
+    assertFalse(SketchTestRunner.permitsTarget(false,backup+"#measureFieldExports",false));
+    assertTrue(SketchTestRunner.permitsTarget(false,backup+"#measureFieldExports",true));
     assertTrue(SketchTestRunner.permitsTarget(true,"",false));
   }
   @Test public void physicalCwdRecord_survivesUntilExactOriginalPreferenceIsRestored() throws Exception {

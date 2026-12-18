@@ -4,6 +4,8 @@ import android.database.Cursor;
 import com.topodroid.TDX.qa.TestTier;
 import com.topodroid.qa.TestFeatures;
 import com.topodroid.store.AssetStore;
+import com.topodroid.store.BackupEngine;
+import com.topodroid.store.FileBackupTarget;
 import com.topodroid.store.ProjectStore;
 import com.topodroid.store.StoreException;
 import io.requery.android.database.sqlite.SQLiteDatabase;
@@ -214,6 +216,7 @@ public class ProjectAssetsInstrumentedTest {
       try { SurveyAssets.saveSection(sid,plot,captures[3],new MediaManager(data)); fail(); }
       catch (StoreException expected) { assertTrue(expected.getMessage().contains("injected capture failure")); }
       for (File capture : captures) assertTrue(capture.isFile());
+      assertTrue(new SurveyBackup(data,sid).pendingCapture());
     }
     data.closeDatabase();
     fixtures.open();
@@ -230,6 +233,7 @@ public class ProjectAssetsInstrumentedTest {
       }
       long revision = p.store.revision();
       assertEquals(0,PendingCapture.retry(TopoDroidApp.mData,sid));
+      assertFalse(new SurveyBackup(TopoDroidApp.mData,sid).pendingCapture());
       assertEquals(revision,p.store.revision());
     }
   }
@@ -307,6 +311,22 @@ public class ProjectAssetsInstrumentedTest {
       assertEquals(current,SurveyAssets.archiveEntries(p.store).get("xx0.jpg"));
       assertArrayEquals(BYTES,bytes(new java.io.FileInputStream(old)));
       assertArrayEquals(BYTES,bytes(new java.io.FileInputStream(legacy)));
+      // This photo doubles as a section image, even with optional media turned off.
+      File destination = new File(QaFixtureRule.root(),"section-backup");
+      assertTrue(destination.mkdir());
+      BackupEngine engine = new BackupEngine(fixtures.app.getCacheDir(),new SurveyBackup(data,sid),BuildConfig.VERSION_NAME);
+      FileBackupTarget target = new FileBackupTarget(destination);
+      BackupEngine.Version backup = engine.create(p.store,target,false,false,true);
+      assertEquals(BackupEngine.Level.VERIFIED,backup.level);
+      String path = "assets/"+current.getName();
+      assertEquals(replacement.length,target.size(backup.folder+"/"+path));
+      File saved = new File(destination,backup.folder+"/"+path);
+      assertTrue(QaFixtureRule.owns(saved) && saved.delete());
+      try { engine.verify(target,backup.folder,backup.manifest.generation); fail(); }
+      catch (BackupEngine.FileProblems problems) {
+        assertTrue(problems.essential.contains(path));
+        assertTrue(problems.optionalMedia.isEmpty());
+      }
     }
   }
 
@@ -477,6 +497,14 @@ public class ProjectAssetsInstrumentedTest {
       TopoDroidApp.mData.prepareSketches(sid,"Kitchen",null);
       assertNull(SurveyAssets.takeMissingNotice(p.store));
       assertFalse(SurveyAssets.archiveEntries(p.store).containsKey(name));
+      BackupEngine engine = new BackupEngine(
+          fixtures.app.getCacheDir(),new SurveyBackup(TopoDroidApp.mData,sid),BuildConfig.VERSION_NAME);
+      File destination = new File(QaFixtureRule.root(),"unlinked");
+      assertTrue(destination.mkdir());
+      BackupEngine.Version version = engine.create(p.store,new FileBackupTarget(destination),true,true,true);
+      assertEquals(BackupEngine.Level.INCOMPLETE,version.level);
+      assertTrue(version.manifest.unlinkedCount()>0);
+      assertFalse(version.manifest.full());
     }
   }
 

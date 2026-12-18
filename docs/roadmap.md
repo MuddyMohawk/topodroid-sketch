@@ -76,6 +76,7 @@ The next major planned feature is an overhaul of the symbols to match NSS conven
 - Making the toolbars smaller causes point symbols to become illegible. Even smaller, and other rendering problems come up
 
 ## Future possible features / brainstorming
+- alternate data screen views that look more like paper
 - export overhaul. Why are we exporting .png and .zip and such all from seperate screens. 
 - If using multiple devices, assign roles to each device and throw a warning if you mix them up?
 - settings save/profiles so that people don't have to redo their toolsbars after each reinstall?

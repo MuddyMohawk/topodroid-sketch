@@ -47,7 +47,13 @@ final class PngFastWriter
     int height = bitmap.getHeight();
     if ( width <= 0 || height <= 0 ) return false;
 
-    boolean alpha = bitmap.hasAlpha();
+    return writeRows(width,height,bitmap.hasAlpha(),output,
+        (pixels,top,rows) -> bitmap.getPixels(pixels,0,width,0,top,width,rows));
+  }
+
+  interface Rows { void read(int[] pixels,int top,int rows) throws IOException; }
+
+  static boolean writeRows(int width,int height,boolean alpha,OutputStream output,Rows source) throws IOException {
     int channels = alpha ? 4 : 3;
     long row_size = 1L + (long)width * channels;
     if ( row_size > Integer.MAX_VALUE ) return false;
@@ -68,7 +74,7 @@ final class PngFastWriter
 
       for ( int top = 0; top < height; top += rows_per_batch ) {
         int rows = Math.min( rows_per_batch, height - top );
-        bitmap.getPixels( pixels, 0, width, 0, top, width, rows );
+        source.read(pixels,top,rows);
         for ( int y = 0; y < rows; ++y ) {
           packRow( pixels, y * width, width, alpha, row );
           applySubFilter( row, channels );

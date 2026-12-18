@@ -1110,6 +1110,8 @@ public class ShotWindow extends Activity
     // } else if ( TDLevel.overBasic && p++ == pos ) { // CURRENT STATION
     //   (new CurrentStationDialog( this, this, mApp, mApp.getCurrentOrLastStation() )).show();
 
+    } else if (BackupLifecycle.enabled() && p++==pos) {
+      BackupActivity.open(this);
     } else if ( TDLevel.overBasic && p++ == pos ) { // RECOVER
       List< DBlock > shots1 = mApp_mData.selectAllShots( TDInstance.sid, TDStatus.DELETED );
       List< DBlock > shots2 = mApp_mData.selectAllShots( TDInstance.sid, TDStatus.OVERSHOOT );
@@ -3024,6 +3026,7 @@ public class ShotWindow extends Activity
 
     menu_adapter.add( res.getString( menus[k++] ) );                // menu_survey
     menu_adapter.add( res.getString( menus[k++] ) );                // menu_close
+    if (BackupLifecycle.enabled()) menu_adapter.add("BACKUPS");
     if ( TDLevel.overBasic  ) {                                     // menu_recover
       if ( TDLevel.overAdvanced ) {
         menu_adapter.add( res.getString( menus[10] ) ); // k + 8

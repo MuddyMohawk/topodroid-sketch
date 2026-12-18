@@ -1248,6 +1248,7 @@ public class TopoDroidApp extends Application
     thisApp = this;
     StylusOnlyInputController.initialize( this );
     TDInstance.setContext( getApplicationContext() );
+    if (BuildConfig.DEBUG) registerActivityLifecycleCallbacks(new BackupLifecycle());
     Region.create( getApplicationContext(), R.array.regions );
 
     // MODE_WORLD_WRITEABLE and MODE_WORLD_READABLE are no longer supported

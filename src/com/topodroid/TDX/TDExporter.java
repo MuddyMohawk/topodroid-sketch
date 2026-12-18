@@ -2408,8 +2408,11 @@ public class TDExporter
    */ 
   static int exportSurveyAsRawCsv( BufferedWriter bw, long sid, DataHelper data, SurveyInfo info, String survey_name )
   {
+    return writeRawCsv(bw,info,data.selectAllShotsRawData(sid));
+  }
+
+  static int writeRawCsv(BufferedWriter bw, SurveyInfo info, List<RawDBlock> list) {
     char sep = TDSetting.mCsvSeparator;
-    List< RawDBlock > list = data.selectAllShotsRawData( sid );
     String newline = TDSetting.mSurvexEol;
     try {
       // BufferedWriter bw = TDFile.getMSwriter( "csv", survey_name + ".csv", "text/csv" );
@@ -2469,11 +2472,14 @@ public class TDExporter
    */ 
   static int exportSurveyAsCsv( BufferedWriter bw, long sid, DataHelper data, SurveyInfo info, String survey_name )
   {
+    return writeSurveyCsv(bw,info,data.selectAllExportShots(sid,TDStatus.NORMAL),data.getStations(sid),data.selectAllFixed(sid,TDStatus.NORMAL));
+  }
+
+  static int writeSurveyCsv(BufferedWriter bw,SurveyInfo info,List<DBlock> list,List<StationInfo> stations,List<FixedInfo> fixed) {
     char sep = TDSetting.mCsvSeparator;
     String newline = TDSetting.mSurvexEol;
     // TDLog.v( "export as CSV: " + file.getName() );
-    List< DBlock > list = data.selectAllExportShots( sid, TDStatus.NORMAL );
-    checkShotsClino( list );
+    if (info.isDivingMode()) ShotSiblingCheck.prepareDivingShots(list);
     // List< FixedInfo > fixed = data.selectAllFixed( sid, TDStatus.NORMAL );
     float ul = TDSetting.mUnitLength;
     float ua = TDSetting.mUnitAngle;
@@ -2513,7 +2519,6 @@ public class TDExporter
       }
 
       // HBx CSV ext
-      List< StationInfo > stations = data.getStations( sid );
       if ( stations.size() > 0 ) {
         pw.format(Locale.US, "%s", newline);
         pw.format(Locale.US, "# station%c comment%c flag%c%s", sep, sep, sep, newline );
@@ -2530,7 +2535,6 @@ public class TDExporter
         }
       }
 
-      List< FixedInfo > fixed = data.selectAllFixed( sid, TDStatus.NORMAL );
       if ( fixed.size() > 0 ) {
         pw.format(Locale.US, "%s", newline);
         pw.format(Locale.US, "# station%c lon%c lat%c h_geo%c accuracy%c V_accuracy%c comment%c CRS%s", sep, sep, sep, sep, sep, sep, sep, newline );
@@ -2778,13 +2782,13 @@ public class TDExporter
    * Multisurvey file is possible.
    */
 
-  private static void printShotToDat(PrintWriter pw, SurveyShotPairing.Leg leg, LRUD lrud, boolean backsights)
+  private static void printShotToDat(PrintWriter pw, SurveyShotPairing.Leg leg, LRUD lrud, boolean backsights,boolean swap)
   {
     DBlock head = leg.forward.head;
     pw.format(Locale.US, "%.2f %.1f %.1f %.2f %.2f %.2f %.2f",
         leg.measurement.length() * TDUtil.M2FT, leg.forward.mean.bearing(), leg.forward.mean.clino(),
-        (TDSetting.mSwapLR ? lrud.r : lrud.l) * TDUtil.M2FT, lrud.u * TDUtil.M2FT, lrud.d * TDUtil.M2FT,
-        (TDSetting.mSwapLR ? lrud.l : lrud.r) * TDUtil.M2FT);
+        (swap ? lrud.r : lrud.l) * TDUtil.M2FT, lrud.u * TDUtil.M2FT, lrud.d * TDUtil.M2FT,
+        (swap ? lrud.l : lrud.r) * TDUtil.M2FT);
     if (backsights) {
       if (leg.back == null) pw.print(" -999 -999");
       else pw.format(Locale.US, " %.1f %.1f", leg.back.mean.bearing(), leg.back.mean.clino());
@@ -2840,11 +2844,12 @@ public class TDExporter
    */ 
   static int exportSurveyAsDat( BufferedWriter bw, long sid, DataHelper data, SurveyInfo info, String survey_name, String prefix )
   {
-    // TDLog.v( "export as compass: " + survey_name + " swap LR " + TDSetting.mSwapLR );
-    boolean not_diving = ! info.isDivingMode();
+    return writeCompass(bw,info,data.selectAllExportShots(sid,TDStatus.NORMAL),prefix,TDSetting.mSwapLR,TDSetting.mCompassSplays);
+  }
 
-    List< DBlock > list = data.selectAllExportShots( sid, TDStatus.NORMAL );
-    checkShotsClino( list );
+  static int writeCompass(BufferedWriter bw,SurveyInfo info,List<DBlock> list,String prefix,boolean swap,boolean splays) {
+    boolean not_diving = ! info.isDivingMode();
+    if (!not_diving) ShotSiblingCheck.prepareDivingShots(list);
     try {
       // TDLog.Log( TDLog.LOG_IO, "export Compass " + survey_name + ".dat");
       // BufferedWriter bw = TDFile.getMSwriter( "dat", survey_name + ".dat", "text/dat" );
@@ -2896,18 +2901,18 @@ public class TDExporter
         if (leg != null) {
           DBlock head = leg.forward.head;
           writeDatFromTo(pw, prefix, head.mFrom, head.mTo);
-          printShotToDat(pw, leg, computeLRUD(head, list, true), backsights);
+          printShotToDat(pw, leg, computeLRUD(head, list, true), backsights,swap);
           if (leg.back != null && dimensionStations.add(head.mTo)) {
             // Compass reads LRUD from this self record. X keeps it out of shot and loop statistics.
             LRUD end = computeLRUD(head, list, false);
             if (end.l > 0 || end.r > 0 || end.u > 0 || end.d > 0) {
               writeDatFromTo(pw, prefix, head.mTo, head.mTo);
               pw.format(Locale.US, "0.00 0.0 0.0 %.2f %.2f %.2f %.2f -999 -999 #|X#\r\n",
-                  (TDSetting.mSwapLR ? end.r : end.l) * TDUtil.M2FT, end.u * TDUtil.M2FT, end.d * TDUtil.M2FT,
-                  (TDSetting.mSwapLR ? end.l : end.r) * TDUtil.M2FT);
+                  (swap ? end.r : end.l) * TDUtil.M2FT, end.u * TDUtil.M2FT, end.d * TDUtil.M2FT,
+                  (swap ? end.l : end.r) * TDUtil.M2FT);
             }
           }
-        } else if (SurveyShotPairing.hasOneStation(item) && TDSetting.mCompassSplays && not_diving) {
+        } else if (SurveyShotPairing.hasOneStation(item) && splays && not_diving) {
           boolean reverse = TDString.isNullOrEmpty(item.mFrom);
           String station = reverse ? item.mTo : item.mFrom;
           printSplayToDat(pw, prefix, station, station + "ss" + nextSplayInt(splayStations, station), item, reverse, backsights);

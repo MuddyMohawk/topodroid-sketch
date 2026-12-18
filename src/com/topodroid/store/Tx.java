@@ -11,6 +11,8 @@ public interface Tx {
   long insertAsset(java.util.UUID identity, ContentValues values);
   void update(String table, long id, ContentValues values);
   void remove(String table, long id);
+  /** Clear obsolete links and stamp a tombstone without making an older deleted row live. */
+  void remove(String table, long id, ContentValues changes);
   void restore(String table, long id);
   /** For reads and writes to tables outside the sync registry. */
   SQLiteDatabase db();

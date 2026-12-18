@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import com.topodroid.store.OrderKey;
 import com.topodroid.store.ProjectRegistry;
-import com.topodroid.store.StationSchema;
 import com.topodroid.store.TdrCodec;
 import com.topodroid.store.Tx;
 import com.topodroid.util.TDVersion;
@@ -29,7 +28,12 @@ final class PendingCapture {
 
   private static File directory() { return TDInstance.context.getDir("captures",Context.MODE_PRIVATE); }
 
-  static File scratch(String ext) { return new File(directory(),UUID.randomUUID()+"."+ext); }
+  static synchronized File scratch(String ext) {
+    try (ProjectRegistry.Connection p=TopoDroidApp.mData.db(TDInstance.sid)) {
+      if (p.store==null) throw StoreException.unavailable();
+      return new File(directory(),CaptureOwner.replica(p.database)+"_"+UUID.randomUUID()+"."+ext);
+    } catch (IOException e) { throw new StoreException(e.getMessage()); }
+  }
 
   private static SharedPreferences journal(DataHelper data,long sid) {
     String localKey = data == null ? null : data.localProjectKey(sid);
@@ -37,10 +41,24 @@ final class PendingCapture {
     return TDInstance.context.getSharedPreferences("captures-"+localKey,Context.MODE_PRIVATE);
   }
 
+  static synchronized boolean hasPending(DataHelper data, long sid) {
+    return hasPending(journal(data,sid));
+  }
+
+  static synchronized boolean hasPending(String localKey) {
+    return hasPending(TDInstance.context.getSharedPreferences("captures-"+localKey,Context.MODE_PRIVATE));
+  }
+
+  private static boolean hasPending(SharedPreferences prefs) {
+    // The sequence counter survives the last completed job. Only strings are capture records.
+    for (Object value : prefs.getAll().values()) if (value instanceof String) return true;
+    return false;
+  }
+
   private static File stage(File source,String extension) throws IOException {
     if (!source.isFile() || source.length()==0) throw new IOException("Capture is missing or empty");
     if (directory().equals(source.getParentFile())) return source;
-    File file = scratch(extension);
+    File file = new File(directory(),UUID.randomUUID()+"."+extension);
     try (FileInputStream in = new FileInputStream(source); FileOutputStream out = new FileOutputStream(file)) {
       byte[] buf = new byte[65536];
       int n;
@@ -73,20 +91,18 @@ final class PendingCapture {
         String group = kind + "/" + (kind.equals("section") ? item : id);
         if (role == MediaInfo.TYPE_STATION && title != null && format == PhotoInfo.FORMAT_JPEG) group = "station/"+title;
         long order = prefs.getLong("sequence",0)+1;
-        job.put("group",group).put("order",order);
+        job.put("group",group).put("order",order).put("assetUuid",UUID.randomUUID().toString());
+        // Preserve even an unidentifiable capture for manual recovery. Never add
+        // evidence later by looking up a potentially reused number on reopen.
+        Exception unresolved = null;
+        try (ProjectRegistry.Connection p=data.db(sid)) {
+          if (p.store==null) throw StoreException.unavailable();
+          CaptureOwner.bind(p.database,job);
+        } catch (Exception e) { unresolved=e; }
         if (!prefs.edit().putLong("sequence",order).putString(key,job.toString()).commit())
           throw new IOException("Could not record the pending capture for "+file);
+        if (unresolved!=null) throw unresolved;
       } else job = new JSONObject(existing);
-      if (role == MediaInfo.TYPE_STATION && title != null && !job.has("station")) {
-        // The initial journal write also protects a capture when the project itself cannot be opened.
-        try (ProjectRegistry.Connection p = data.db(sid);
-             Cursor c = p.database.rawQuery(StationSchema.FIRST_BY_LABEL,new String[]{title})) {
-          if (c.moveToFirst()) {
-            job.put("station",c.getLong(0));
-            if (!prefs.edit().putString(key,job.toString()).commit()) throw new IOException("Could not record the capture station");
-          }
-        }
-      }
       // A second retake must never pass an earlier failed retake and then be overwritten on reopen.
       for (JSONObject earlier : jobs(prefs)) {
         if (earlier.getLong("order") >= job.getLong("order")) break;
@@ -101,7 +117,7 @@ final class PendingCapture {
 
   private static boolean sameSlot(JSONObject a,JSONObject b) throws JSONException {
     if (a.getString("group").startsWith("station/") && b.getString("group").startsWith("station/")
-        && a.has("station") && b.has("station")) return a.getLong("station")==b.getLong("station");
+        && a.has("ownerUuid") && b.has("ownerUuid")) return a.getString("ownerUuid").equals(b.getString("ownerUuid"));
     return a.getString("group").equals(b.getString("group"));
   }
 
@@ -123,10 +139,12 @@ final class PendingCapture {
       long asset = p.store.write(tx -> {
         try (Cursor c = tx.db().rawQuery("SELECT value FROM meta WHERE key=?",new String[]{receipt})) {
           if (c.moveToFirst()) {
+            CaptureOwner.resolve(tx.db(),job,true);
             if (reopening) restorePoint(tx,job);
             return c.getLong(0);
           }
         }
+        CaptureOwner.resolve(tx.db(),job,false);
         if (!file.isFile() || file.length()==0) throw new IOException("Missing capture bytes");
         try (java.io.RandomAccessFile capture = new java.io.RandomAccessFile(file,"rw")) { capture.getFD().sync(); }
         long result = SurveyAssets.installCapture(data,p.store,tx,sid,job,file);

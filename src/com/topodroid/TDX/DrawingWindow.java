@@ -9884,6 +9884,7 @@ public class DrawingWindow extends ItemDrawer
       menu_adapter.add( res.getString( menus[MENU_SAVE] ) );  // TH2EDIT SAVE
     } else {
       menu_adapter.add( res.getString( menus[1] ) );  // EXPORT
+      if (BackupLifecycle.enabled()) menu_adapter.add("BACKUPS");
     }
     if ( ! mTh2Edit ) { // TH2EDIT
       if ( PlotType.isAnySection( type ) ) {
@@ -10000,6 +10001,8 @@ public class DrawingWindow extends ItemDrawer
     int p = 0;
     if ( p++ == pos ) { // CLOSE
     } else if ( p++ == pos ) { // EXPORT - SAVE
+    } else if (!mTh2Edit && BackupLifecycle.enabled() && p++==pos) {
+      return false;
     } else if ( ( ! mTh2Edit ) && p++ == pos ) { // TH2EDIT INFO - AREA
     } else if ( TDLevel.overNormal && p++ == pos ) { // RECOVER RELOAD - OPEN
     } else if ( TDLevel.overNormal && p++ == pos ) { // ZOOM-FIT / ORIENTATION
@@ -10054,6 +10057,8 @@ public class DrawingWindow extends ItemDrawer
         // TDLog.v("export " + plotname1 + " " + plotname2 );
         new ExportDialogPlot( mActivity, this, TDConst.mPlotExportTypes, R.string.title_plot_save, plotname1, plotname2 ).show();
       }
+    } else if (!mTh2Edit && BackupLifecycle.enabled() && p++==pos) {
+      BackupActivity.open(this);
     } else if ( ( ! mTh2Edit ) && p++ == pos ) { // TH2EDIT INFO - AREA
       if ( PlotType.isAnySection( mType ) ) {
         float area = mDrawingSurface.computeSectionArea() / (DrawingUtil.SCALE_FIX * DrawingUtil.SCALE_FIX);

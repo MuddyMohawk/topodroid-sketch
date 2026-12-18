@@ -32,11 +32,31 @@ public final class AssetStore {
   }
 
   public long put(File source, int kind, String ext, String legacyName) throws IOException {
+    return putFile(source,kind,ext,legacyName,UUID.randomUUID(),false);
+  }
+
+  /** A failed transaction can leave the immutable file behind. Retry that one job
+   * with its original UUID. Independent captures never share an identity. */
+  public long putCapture(File source,int kind,String ext,UUID identity) throws IOException {
+    return putFile(source,kind,ext,null,identity,true);
+  }
+
+  private long putFile(File source,int kind,String ext,String legacyName,UUID identity,boolean capture) throws IOException {
+    if (capture && EXTENSION.matcher(ext).matches()) {
+      File prior = new File(directory,Uuids.hex(identity)+"."+ext);
+      if (prior.exists()) {
+        if (!prior.isFile() || !prior.equals(prior.getCanonicalFile()) || prior.length()!=source.length())
+          throw new IOException("Invalid pending capture file");
+        byte[] digest = hash(source);
+        if (!Arrays.equals(digest,hash(prior))) throw new IOException("Pending capture checksum mismatch");
+        return project.write(tx -> tx.insertAsset(identity,asset(kind,ext,null,prior.length(),digest)));
+      }
+    }
     long available = directory.getParentFile().getUsableSpace();
     if (available - 1024L * 1024 < source.length())
       throw new IOException("Insufficient free space to copy " + source.getName() + ". Free space and reopen the survey.");
     try (InputStream in = new FileInputStream(source)) {
-      return put(in, kind, ext, legacyName);
+      return put(in,kind,ext,legacyName,identity,null);
     }
   }
 
@@ -66,14 +86,9 @@ public final class AssetStore {
         }
         out.getFD().sync();
       }
-      ContentValues row = new ContentValues();
-      row.put("kind", kind);
-      row.put("ext", extension);
-      row.put("size", size);
       byte[] digest = hash.digest();
       if (expected != null && !Arrays.equals(expected,digest)) throw new IOException("Source asset checksum changed");
-      row.put("sha256", digest);
-      row.put("legacy_name", legacyName);
+      ContentValues row = asset(kind,extension,legacyName,size,digest);
       return project.write(tx -> {
         if (published.exists()) {
           // A transfer retry may reclaim a fully written orphan for the same source UUID.
@@ -87,6 +102,16 @@ public final class AssetStore {
     } finally {
       if (staged.exists() && !staged.delete()) com.topodroid.util.TDLog.e("Could not remove staged asset " + staged);
     }
+  }
+
+  private static ContentValues asset(int kind,String ext,String legacyName,long size,byte[] digest) {
+    ContentValues row = new ContentValues();
+    row.put("kind",kind);
+    row.put("ext",ext);
+    row.put("size",size);
+    row.put("sha256",digest);
+    row.put("legacy_name",legacyName);
+    return row;
   }
 
   /** Null denotes a known asset whose bytes are pending. */

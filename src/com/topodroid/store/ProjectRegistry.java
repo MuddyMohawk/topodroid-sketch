@@ -20,12 +20,15 @@ import java.util.TreeSet;
 public final class ProjectRegistry implements Closeable {
   final File root;
   final String appVersion;
+  final RestoreEngine.Local local;
   private final SQLiteDatabase catalog;
+  private boolean restorePending;
   private final Map<Long,ProjectStore> open = new LinkedHashMap<>(4,0.75f,true);
   private final Map<Long,Integer> users = new HashMap<>();
   private final Set<Long> pendingCheckpoints = new HashSet<>();
   private final Set<Long> closeWhenIdle = new HashSet<>();
   private long selected = -1;
+  private long selectionChanges;
   private final Map<Long,File> creating = new HashMap<>();
   private final Set<Long> createdDirectories = new HashSet<>();
   final Map<String,String> legacySources = new LinkedHashMap<>(); // project UUID hex -> original identity
@@ -34,14 +37,21 @@ public final class ProjectRegistry implements Closeable {
   private final Set<String> failedLegacyNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
   public ProjectRegistry(File root, String appVersion) {
+    this(root,appVersion,null);
+  }
+
+  public ProjectRegistry(File root, String appVersion, RestoreEngine.Local local) {
     this.root = root;
     this.appVersion = appVersion;
+    this.local = local;
     if (!root.isDirectory() && !root.mkdirs()) throw new IllegalStateException("Cannot create work folder " + root);
     catalog = SQLiteDatabase.openDatabase(new File(root,"catalog.sqlite").getPath(), null,
         SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.CREATE_IF_NECESSARY, ProjectStore.PRESERVE_FILE);
     try {
       catalog.execSQL("CREATE TABLE IF NOT EXISTS project (sid INTEGER PRIMARY KEY, folder TEXT NOT NULL UNIQUE, uuid BLOB NOT NULL UNIQUE) STRICT");
       catalog.execSQL("CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT) STRICT");
+      String warning=RestoreSwap.recover(this);
+      if (warning!=null) problems.add(warning);
       scan();
     } catch (RuntimeException e) { close(); throw e; }
   }
@@ -112,9 +122,35 @@ public final class ProjectRegistry implements Closeable {
   public synchronized String localProjectKey(long sid) {
     try (Cursor c = catalog.rawQuery("SELECT hex(uuid) FROM project WHERE sid=?",new String[]{Long.toString(sid)})) {
       if (!c.moveToFirst()) return null;
-      String location = root.getAbsolutePath()+"/"+c.getString(0);
-      return java.util.UUID.nameUUIDFromBytes(location.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+      return localProjectKey(c.getString(0));
     }
+  }
+
+  String localProjectKey(String uuidHex) {
+    String location = root.getAbsolutePath()+"/"+uuidHex.toUpperCase(java.util.Locale.US);
+    return java.util.UUID.nameUUIDFromBytes(location.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+  }
+
+  // An abandoned installation must be recovered before the old catalog can be used again.
+  void restorePending(boolean pending) { restorePending=pending; }
+
+  private void requireReady() {
+    if (restorePending) throw new StoreException("Reopen this work folder to finish restoring the survey");
+  }
+
+  synchronized void closeForRestore(long sid) throws IOException {
+    requireReady();
+    ProjectStore store=open.get(sid);
+    if (users.containsKey(sid) || creating.containsKey(sid) ||
+        (store!=null && store.sketchSaves().hasSessions()))
+      throw new IOException("Close the open survey or drawing before restoring");
+    closeProject(sid);
+  }
+
+  synchronized long selectionChanges() { return selectionChanges; }
+
+  synchronized String legacySource(String project) {
+    return legacySources.get(project.toUpperCase(java.util.Locale.US));
   }
 
   public synchronized String folder(long sid) {
@@ -148,6 +184,7 @@ public final class ProjectRegistry implements Closeable {
       if (!file(root,name).isFile()) catalog.delete("project","folder=?",new String[]{name});
     }
     for (File dir : dirs) {
+      if (RestoreSwap.stagingName(dir.getName())) continue;
       if (!new File(dir,ProjectStore.FILE_NAME).isFile()) continue;
       try { register(dir.getName()); }
       catch (RuntimeException e) {
@@ -158,6 +195,42 @@ public final class ProjectRegistry implements Closeable {
   }
 
   synchronized long register(String name) { return register(name,-1); }
+
+  /** Never adopt an existing folder, including an empty one or a case variant. */
+  synchronized boolean freeCopyName(String name) throws IOException {
+    requireReady();
+    if (!catalog.isOpen()) throw new IOException("Work folder is closed");
+    if (reserved(name) || id(name)>0) return false;
+    String[] children = root.list();
+    if (children==null) throw new IOException("Cannot list survey folders");
+    for (String child : children) if (name.equalsIgnoreCase(child)) return false;
+    return true;
+  }
+
+  /** A copy becomes discoverable only after all its assets are in place. */
+  synchronized long installCopy(File staged,String name) throws IOException {
+    File database = file(root,name);
+    File destination = database.getParentFile();
+    if (!freeCopyName(name) || !destination.mkdir())
+      throw new IOException("Survey name is already in use or unavailable: "+name);
+    File assets = new File(staged,"assets"), installed = new File(destination,"assets");
+    boolean moved = false;
+    try {
+      if (installed.exists() || !assets.renameTo(installed)) throw new IOException("Cannot install restored media");
+      moved = true;
+      if (database.exists() || !new File(staged,ProjectStore.FILE_NAME).renameTo(database))
+        throw new IOException("Cannot install restored survey");
+    } catch (IOException e) {
+      if (moved && !installed.renameTo(assets))
+        e.addSuppressed(new IOException("Media left in "+installed));
+      if (!destination.delete()) e.addSuppressed(new IOException("Reserved folder left at "+destination));
+      throw e;
+    }
+    // The folder is authoritative now. If interrupted, scan() replays registration
+    // and its pending catalog record on the next open. Never delete a published copy.
+    try { return register(name); }
+    catch (RuntimeException e) { throw new IOException("Copy installed. Reopen to retry registration of "+name,e); }
+  }
 
   private synchronized long register(String name,long preferredId) {
     try (ProjectStore store = ProjectStore.open(file(root,name))) {
@@ -221,6 +294,7 @@ public final class ProjectRegistry implements Closeable {
   }
 
   public synchronized SQLiteDatabase db(long sid) {
+    requireReady();
     ProjectStore store = open.get(sid);
     if (store == null) {
       String name = folder(sid);
@@ -269,6 +343,7 @@ public final class ProjectRegistry implements Closeable {
 
   public synchronized void select(long sid) {
     long previous = selected;
+    if (previous!=sid) ++selectionChanges;
     selected = sid;
     closeWhenIdle.remove(sid);
     if (previous != sid && previous > 0) {
@@ -303,6 +378,7 @@ public final class ProjectRegistry implements Closeable {
 
   /** Stamp the header, survey data and attachment links together before publishing a new project. */
   public synchronized long beginNew(String name, int dataMode, ContentValues info, InitialRows populate) {
+    requireReady();
     File file = file(root,name);
     File dir = file.getParentFile();
     if (creating.containsValue(file) || id(name) > 0 || file.exists())
@@ -386,6 +462,7 @@ public final class ProjectRegistry implements Closeable {
   }
 
   public synchronized boolean rename(long sid, String name) {
+    requireReady();
     String old = folder(sid);
     if (old == null || id(name) > 0) return false;
     File from = file(root,old).getParentFile(), to = file(root,name).getParentFile();
@@ -400,6 +477,7 @@ public final class ProjectRegistry implements Closeable {
   }
 
   public synchronized void delete(long sid) {
+    requireReady();
     String name = folder(sid);
     if (name == null) return;
     closeProject(sid);

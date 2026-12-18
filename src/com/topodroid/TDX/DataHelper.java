@@ -24,6 +24,8 @@ import com.topodroid.store.PlotStationLinks;
 import com.topodroid.store.StoreException;
 import com.topodroid.store.Tx;
 import com.topodroid.store.ProjectRegistry;
+import com.topodroid.store.BackupEngine;
+import com.topodroid.store.RestoreEngine;
 import com.topodroid.util.TDMath;
 import com.topodroid.util.TDLog;
 // import com.topodroid.util.TDsaf;
@@ -95,6 +97,14 @@ public class DataHelper extends DataSetObservable
   private static final String SHOT_LEG_THROUGH_POSITION = "(ord,uuid) <= " + ShotOrder.BOUNDARY + " AND fStation > \"\" AND tStation > \"\"";
 
   private ProjectRegistry registry;
+
+  SurveyBackup restoreLocal() { return new SurveyBackup(this,-1); }
+
+  RestoreEngine restoreEngine() {
+    if (registry==null) throw StoreException.unavailable();
+    SurveyBackup source = restoreLocal();
+    return new RestoreEngine(registry,source.engine(-1),source);
+  }
   private List<String> conversionProblems = java.util.Collections.emptyList();
   ProjectRegistry.Connection db(long sid) {
     return registry == null || sid <= 0 ? ProjectRegistry.Connection.EMPTY : registry.borrow(sid);
@@ -257,7 +267,7 @@ public class DataHelper extends DataSetObservable
     if (registry != null) return false;
     java.io.File root = ProjectRegistry.workFolder();
     boolean created = !new java.io.File(root,"catalog.sqlite").exists();
-    ProjectRegistry next = new ProjectRegistry(root,TDVersion.VERSION);
+    ProjectRegistry next = new ProjectRegistry(root,TDVersion.VERSION,restoreLocal());
     try {
       conversionProblems = LegacyConversion.run(next,context.getDir("legacy_conversion",Context.MODE_PRIVATE),progress);
       registry = next;
@@ -271,7 +281,7 @@ public class DataHelper extends DataSetObservable
    * @param cursor  values cursor
    * used only by selectAllShotsRawData
    */
-  private void fillBlockRawData( long sid, RawDBlock blk, Cursor cursor )
+  private static void fillBlockRawData( long sid, RawDBlock blk, Cursor cursor )
   {
     blk.mId           = cursor.getLong(0);
     blk.mSurveyId     = sid;
@@ -308,7 +318,7 @@ public class DataHelper extends DataSetObservable
     fullFillBlock(sid, blk, cursor, TDInstance.datamode);
   }
 
-  private void fullFillBlock(long sid, DBlock blk, Cursor cursor, int datamode)
+  private static void fullFillBlock(long sid, DBlock blk, Cursor cursor, int datamode)
   {
     long leg = cursor.getLong(11);
     blk.setId( cursor.getLong(0), sid );
@@ -3175,14 +3185,18 @@ public class DataHelper extends DataSetObservable
   }
 
   List<FixedInfo> selectAllFixed(long sid,int status) {
-    List<FixedInfo> points = new ArrayList<>();
     try (ProjectRegistry.Connection project = db(sid)) {
-      if (project.database!=null) {
-        try (Cursor rows = project.database.query(FIXED_TABLE+"_live",mFixedFields,"status=?",new String[]{Integer.toString(status)},null,null,"id")) {
+      return readFixedPoints(project.database,status);
+    }
+  }
+
+  static List<FixedInfo> readFixedPoints(SQLiteDatabase database,int status) {
+    List<FixedInfo> points = new ArrayList<>();
+      if (database!=null) {
+        try (Cursor rows = database.query(FIXED_TABLE+"_live",mFixedFields,"status=?",new String[]{Integer.toString(status)},null,null,"id")) {
           while (rows.moveToNext()) points.add(readFixed(rows));
         }
       }
-    }
     return points;
   }
 
@@ -3385,7 +3399,15 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  private PlotInfo makePlotInfo( long sid, Cursor cursor )
+  static List<PlotInfo> backupPlots(SQLiteDatabase db) {
+    List<PlotInfo> result=new ArrayList<>();
+    try (Cursor rows=db.query(LIVE_PLOTS,mPlotFields,"status=0",null,null,null,"ord,uuid")) {
+      while (rows.moveToNext()) result.add(makePlotInfo(1,rows));
+    }
+    return result;
+  }
+
+  private static PlotInfo makePlotInfo( long sid, Cursor cursor )
   {
     PlotInfo plot = new  PlotInfo ();
     plot.setId(cursor.getLong(0),sid);
@@ -4426,7 +4448,11 @@ public class DataHelper extends DataSetObservable
   List< RawDBlock > selectAllShotsRawData( long sid )
   {
     try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
+      return readRawShots(connection.database,sid);
+    }
+  }
+
+  static List<RawDBlock> readRawShots(SQLiteDatabase database,long sid) {
       // TDLog.v( "B3 select shots all");
       List< RawDBlock > list = new ArrayList<>();
       if ( database == null ) return list;
@@ -4441,7 +4467,6 @@ public class DataHelper extends DataSetObservable
       // TDLog.Log( TDLog.LOG_DB, "select All Shots list size " + list.size() );
       if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
       return list;
-    }
   }
 
   /** select all shots of a survey starting at a given shot
@@ -4519,7 +4544,7 @@ public class DataHelper extends DataSetObservable
     }
   }
 
-  private List<DBlock> readSurveyShots(SQLiteDatabase database, long sid, int datamode)
+  static List<DBlock> readSurveyShots(SQLiteDatabase database, long sid, int datamode)
   {
     List< DBlock > shots = new ArrayList<>();
     try ( Cursor cursor = database.query( SHOT_TABLE+"_live", mShotFullFields, null,
@@ -4637,9 +4662,13 @@ public class DataHelper extends DataSetObservable
   {
     try (ProjectRegistry.Connection connection = db(sid)) {
       SQLiteDatabase database = connection.database;
-      SurveyInfo info = null;
       if ( database == null ) return null;
-      boolean immutable = checkSurveyInfoImmutable( sid ); // possibly make survey immutable
+      return readSurveyInfo(database,sid,checkSurveyInfoImmutable(sid));
+    }
+  }
+
+  static SurveyInfo readSurveyInfo(SQLiteDatabase database,long sid,boolean immutable) {
+      SurveyInfo info = null;
       Cursor cursor = database.query( SURVEY_TABLE+"_live",
                                  new String[] { "name", "day", "team", "declination", "comment", "init_station", "xsections", "datamode", "extend" }, // columns
                                  "id=1", null,
@@ -4660,7 +4689,6 @@ public class DataHelper extends DataSetObservable
       }
       if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
       return info;
-    }
   }
 
   /** @return the list of surveys
@@ -6689,7 +6717,11 @@ public class DataHelper extends DataSetObservable
   ArrayList< StationInfo > getStations( long sid )
   {
     try (ProjectRegistry.Connection connection = db(sid)) {
-      SQLiteDatabase database = connection.database;
+      return readStations(connection.database);
+    }
+  }
+
+  static ArrayList<StationInfo> readStations(SQLiteDatabase database) {
       ArrayList< StationInfo > ret = new ArrayList<>();
       if ( database == null ) return ret;
       Cursor cursor = database.query( STATION_TABLE+"_live", mStationFields,
@@ -6702,7 +6734,6 @@ public class DataHelper extends DataSetObservable
       }
       if ( /* cursor != null && */ !cursor.isClosed()) cursor.close();
       return ret;
-    }
   }
 
   /** delete a station
