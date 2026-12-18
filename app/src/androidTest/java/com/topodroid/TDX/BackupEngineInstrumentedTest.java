@@ -33,7 +33,7 @@ public class BackupEngineInstrumentedTest {
     root = new File(QaFixtureRule.root(),"native backups");
     assertTrue(QaFixtureRule.owns(root) && root.mkdir());
     target = new FileBackupTarget(root);
-    engine = new BackupEngine(folders.app.getCacheDir(),new SurveyBackup(data,sid),BuildConfig.VERSION_NAME);
+    engine = new BackupEngine(SurveyBackup.staging(folders.app),new SurveyBackup(data,sid),BuildConfig.VERSION_NAME);
     return folders;
   }
 
@@ -94,6 +94,7 @@ public class BackupEngineInstrumentedTest {
     final File target=owned;
     try {
       StringBuilder report=new StringBuilder();
+      File evidence=folders.app.getExternalFilesDir("test-artifacts");
       for (String name : new String[]{"Kitchen","Demo"}) {
         if (!name.equals("Kitchen")) sid=folders.importAsset(name);
         BackupJobs jobs=new BackupJobs(folders.app,data,sid,loc ->
@@ -104,6 +105,14 @@ public class BackupEngineInstrumentedTest {
           for (BackupPlan.Trigger t : plan.triggers) if (card!=null) t.set("card",card);
           jobs.save(plan);
           long baseline=dispatchProbe();
+          if (name.equals("Demo")) {
+            try (ProjectRegistry.Connection p=data.db(sid)) {
+              DrawingCommandManager manager=new DrawingCommandManager(DrawingSurface.DRAWING_PLAN,"Demo-Demop");
+              manager.openSketch(p.store,data.getPlotInfo(sid,"Demop").id,"Demo");
+              try { timeCaptures(manager,"idle",report); }
+              finally { manager.closeSketch(); }
+            }
+          }
           jobs.run(BackupJobs.TICK,600000);
           // Time a real measurement commit and main-loop response while the large
           // fixture is rendering. The first backup must still contain the old count.
@@ -114,6 +123,7 @@ public class BackupEngineInstrumentedTest {
           data.updateShotName(shot,sid,"QA1","QA2");
           report.append(name+" shotMs="+(System.nanoTime()-edit)/1000000+" idleUiMaxMs="+baseline+
               " exportUiMaxMs="+dispatchProbe()+"\n");
+          if (name.equals("Demo")) timeStroke(report);
           WeekendBackupInstrumentedTest.waitForFiles(jobs);
           assertNull(jobs.state.getAll().toString(),jobs.warning());
           for (String loc : jobs.locations()) {
@@ -123,6 +133,11 @@ public class BackupEngineInstrumentedTest {
             assertTrue(new File(latest,name+".csv").isFile());
             assertEquals(count,jobs.engine.list(where,latest.getParentFile().getName()).get(0).manifest.summary.shots);
             assertTrue(new File(latest,"Sketches").list().length>0);
+            if (BackupPlan.TABLET.equals(loc)) {
+              for (File png : new File(latest,"Sketches").listFiles()) {
+                if (png.getName().endsWith(".png")) checkPng(png,evidence,name);
+              }
+            }
             report.append(name+" "+loc+" nativeMs="+jobs.state.getLong("duration/"+loc,-1)
                 +" exportsMs="+jobs.state.getLong("exportDuration/"+loc,-1)+"\n");
           }
@@ -141,12 +156,73 @@ public class BackupEngineInstrumentedTest {
             assertEquals(2,versions.size());
             assertEquals(count+1,versions.get(0).manifest.summary.shots);
           }
+          assertTrue(QaFixtureRule.owns(new File(jobs.work,name)));
+          ProjectRegistry registry=data.backupRegistry();
+          SurveyTrash.Entry item=SurveyTrash.move(registry,sid,name,jobs.key);
+          assertTrue(registry.id(name)<=0);
+          sid=SurveyTrash.restore(registry,item);
+          assertEquals(sid,folders.activate(name));
+          assertEquals(count+1,data.selectSurveyShots(sid).size());
+          report.append(name+" Trash round trip passed\n");
         } finally { jobs.state.edit().clear().commit(); }
       }
-      File evidence=folders.app.getExternalFilesDir("test-artifacts");
       ProjectDumpFixtures.write(new File(evidence,"field-backup-timings.txt"),
           report.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      BackupTrace.awaitWrites();
+      File trace=new File(ProjectRegistry.workFolder(),BackupTrace.FILE);
+      assertTrue(QaFixtureRule.owns(trace));
+      try (InputStream in=new FileInputStream(trace); OutputStream out=new FileOutputStream(new File(evidence,"backup-events.tsv"))) {
+        ProjectDumpFixtures.copy(in,out);
+      }
     } finally { if (owned!=null) cleanDiagnostic(owned,owned); }
+  }
+
+  private static void timeCaptures(DrawingCommandManager manager,String mode,StringBuilder report) throws Exception {
+    report.append("Demo ").append(mode).append(" captureMs=");
+    for (int i=0;i<5;i++) {
+      long start=System.nanoTime();
+      int size=manager.captureSketch().size();
+      long elapsed=System.nanoTime()-start;
+      assertTrue(size>=417);
+      report.append(String.format(Locale.US," %.2f",elapsed/1e6));
+    }
+    report.append("\n");
+  }
+
+  private void timeStroke(StringBuilder report) throws Exception {
+    try (ProjectRegistry.Connection p=data.db(sid)) {
+      DrawingCommandManager manager=new DrawingCommandManager(DrawingSurface.DRAWING_PLAN,"Demo-Demop");
+      manager.openSketch(p.store,data.getPlotInfo(sid,"Demop").id,"Demo");
+      try {
+        DrawingLinePath line=new DrawingLinePath(BrushManager.getLineWallIndex(),manager.scrapIndex());
+        line.addStartPoint(100,120);
+        line.addPoint(103,121);
+        long revision=p.store.revision(),start=BackupTrace.now();
+        manager.addCommand(line);
+        manager.sketchChanged();
+        while (p.store.revision()==revision && BackupTrace.now()-start<5000) Thread.sleep(10);
+        assertTrue("Stroke saved during export",p.store.revision()>revision);
+        report.append("Demo strokeThroughCommitMs="+(BackupTrace.now()-start)+"\n");
+        timeCaptures(manager,"export",report);
+      } finally { manager.closeSketch(); }
+    }
+  }
+
+  private static void checkPng(File file,File evidence,String fixture) throws Exception {
+    android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
+    options.inJustDecodeBounds=true;
+    android.graphics.BitmapFactory.decodeFile(file.getPath(),options);
+    assertTrue(options.outWidth>0 && options.outHeight>0);
+    if (!evidence.isDirectory()) assertTrue(evidence.mkdirs());
+    options.inSampleSize=1;
+    while (Math.max(options.outWidth,options.outHeight)/options.inSampleSize>1024)
+      options.inSampleSize*=2;
+    options.inJustDecodeBounds=false;
+    android.graphics.Bitmap sample=android.graphics.BitmapFactory.decodeFile(file.getPath(),options);
+    assertNotNull(file.getName(),sample);
+    try (OutputStream out=new FileOutputStream(new File(evidence,fixture+"-"+file.getName()))) {
+      assertTrue(sample.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));
+    } finally { sample.recycle(); }
   }
 
   private static long dispatchProbe() throws Exception {
@@ -208,7 +284,7 @@ public class BackupEngineInstrumentedTest {
 
   private String measure(ProjectDumpFixtures folders,FileBackupTarget card,String name,boolean extraPhoto)
       throws Exception {
-    engine = new BackupEngine(folders.app.getCacheDir(),new SurveyBackup(data,sid),BuildConfig.VERSION_NAME);
+    engine = new BackupEngine(SurveyBackup.staging(folders.app),new SurveyBackup(data,sid),BuildConfig.VERSION_NAME);
     RestoreEngine restores=data.restoreEngine();
     RestoreEngine.Review review;
     String timings,expected;
@@ -439,7 +515,7 @@ public class BackupEngineInstrumentedTest {
       @Override public boolean pendingCapture() { return survey.pendingCapture(); }
       @Override public File definition(String kind,String name) { return symbol; }
     };
-    engine = new BackupEngine(folders.app.getCacheDir(),source,BuildConfig.VERSION_NAME);
+    engine = new BackupEngine(SurveyBackup.staging(folders.app),source,BuildConfig.VERSION_NAME);
     try (ProjectRegistry.Connection p = data.db(sid)) {
       long before = p.store.revision();
       Destination concurrent = new Destination(target) {

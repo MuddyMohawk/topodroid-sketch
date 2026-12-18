@@ -1193,23 +1193,24 @@ public class Scrap
    */
   void getBitmapBounds( RectF bounds ) { getBitmapBounds( bounds, false ); }
 
+  static void includeBitmapBounds(RectF bounds, RectF b, ICanvasCommand cmd, boolean landscape) {
+    if (cmd instanceof DrawingReferencePath && !((DrawingReferencePath)cmd).isReferenceVisible()) return;
+    if (cmd instanceof DrawingSemanticPointPath && TitleLegendPointBehavior.isTitleLegend((DrawingPointPath)cmd)) {
+      RectF exact=((DrawingSemanticPointPath)cmd).exactSpecialBounds(landscape);
+      if (exact!=null) b.set(exact); else cmd.computeBounds(b,true);
+    } else {
+      cmd.computeBounds(b,true);
+    }
+    union(bounds,b);
+  }
+
   void getBitmapBounds( RectF bounds, boolean landscape )
   {
     RectF b = new RectF();
     if( mCurrentStack != null ){
       synchronized( TDPath.mCommandsLock ) {
         for ( ICanvasCommand cmd : mCurrentStack ) {
-          if ( cmd instanceof DrawingReferencePath && ! ((DrawingReferencePath)cmd).isReferenceVisible() ) continue;
-          if ( cmd instanceof DrawingSemanticPointPath
-              && TitleLegendPointBehavior.isTitleLegend( (DrawingPointPath)cmd ) ) {
-            RectF exact = ((DrawingSemanticPointPath)cmd).exactSpecialBounds( landscape );
-            if ( exact != null ) b.set( exact ); else cmd.computeBounds( b, true );
-          } else {
-            cmd.computeBounds( b, true );
-          }
-          // TDLog.v("command bounds X " + b.left + " " + b.right + " Y " + b.top + " " + b.bottom );
-          // bounds.union( b );
-          union( bounds, b );
+          includeBitmapBounds( bounds, b, cmd, landscape );
         }
       }
     }

@@ -126,7 +126,7 @@ public final class ProjectRegistry implements Closeable {
     }
   }
 
-  String localProjectKey(String uuidHex) {
+  public String localProjectKey(String uuidHex) {
     String location = root.getAbsolutePath()+"/"+uuidHex.toUpperCase(java.util.Locale.US);
     return java.util.UUID.nameUUIDFromBytes(location.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
   }

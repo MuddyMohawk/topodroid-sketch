@@ -130,6 +130,9 @@ public final class ProjectStore implements Closeable {
 
   public SketchSaveQueue sketchSaves() { return sketchSaves; }
 
+  public void observeBackupTiming(BackupTrace trace) { sketchSaves.trace=trace; }
+  public BackupTrace backupTrace() { return sketchSaves.trace; }
+
   /** Write a standalone database image including pending drawing edits. */
   public void snapshotTo(File target) {
     requireIndependentTransaction();
@@ -181,6 +184,9 @@ public final class ProjectStore implements Closeable {
       } catch (Throwable error) { throw tx.failed(error); }
     }
     tx = new WriteTransaction(database, syncedTables);
+    BackupTrace trace=sketchSaves.trace;
+    long started=trace==null?0:BackupTrace.now();
+    boolean committed=false;
     try {
       if (reader.get() != null) throw new StoreException("Cannot promote a read snapshot to a writer");
       database.beginTransactionNonExclusive();
@@ -200,9 +206,12 @@ public final class ProjectStore implements Closeable {
           if (tx.failure == null) throw endFailure;
           tx.failure.addSuppressed(endFailure);
         }
+        committed=tx.failure==null;
       }
     } catch (Throwable error) {
       throw StoreException.reported(error);
+    } finally {
+      if (trace!=null && tx.shotWrite) trace.event("shot_transaction",started,committed?"saved":"failed");
     }
   }
 

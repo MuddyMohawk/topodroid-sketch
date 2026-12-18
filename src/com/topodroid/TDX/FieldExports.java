@@ -7,7 +7,6 @@ import android.system.Os;
 import com.topodroid.store.*;
 import com.topodroid.types.PlotType;
 import com.topodroid.util.TDStatus;
-import com.topodroid.util.TDStatus;
 import io.requery.android.database.sqlite.SQLiteDatabase;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -31,7 +30,7 @@ final class FieldExports {
   private final SharedPreferences state;
   private final JSONObject inventory;
 
-  static void submit(BackupJobs jobs,String loc,String folder,BackupManifest m,List<Trigger> triggers) throws JSONException {
+  static void submit(BackupJobs jobs,String loc,String folder,BackupManifest m,List<Trigger> triggers) throws JSONException,IOException {
     JSONObject item=new JSONObject().put("folder",folder).put("id",m.generation).put("project",m.projectId);
     synchronized (QUEUE) {
       SharedPreferences.Editor edit=jobs.state.edit();
@@ -40,17 +39,50 @@ final class FieldExports {
         if ("png".equals(format) && !jobs.state.contains("pngSince/"+loc))
           edit.putLong("pngSince/"+loc,jobs.active());
       }
-      edit.putString("todo/"+loc+"/readme",item.toString()).commit();
+      if (!edit.putString("todo/"+loc+"/readme",item.toString()).commit())
+        throw new IOException("Couldn’t save the list of human readable files to write.");
     }
     WORKER.execute(() -> drain(jobs,loc));
   }
 
+  // A retry belongs to the rule and drive that requested it. Editing a rule
+  // must not silently restart a disabled export after the next cold launch.
+  static void reconcilePlan(BackupJobs jobs,BackupPlan plan) {
+    synchronized (QUEUE) {
+      SharedPreferences state=jobs.state;
+      SharedPreferences.Editor edit=state.edit();
+      Set<String> valid=new HashSet<>();
+      for (Trigger t : plan.triggers) if (t.on("enabled")) valid.addAll(t.destinations());
+      for (String key : state.getAll().keySet()) {
+        if (!key.startsWith("todo/") && !key.startsWith("exportError/")) continue;
+        String[] parts=key.split("/",3);
+        if (parts.length!=3) continue;
+        String loc=parts[1],format=parts[2];
+        if (!valid.contains(loc)) {
+          edit.remove(key).remove("pngSince/"+loc);
+        } else if (key.startsWith("todo/") && !"readme".equals(format)) {
+          try {
+            JSONObject request=new JSONObject(state.getString(key,"{}"));
+            Trigger t=plan.find(request.getJSONObject("options").getString("id"));
+            if (t==null || !t.on("enabled") || !t.on(format) || !t.destinations().contains(loc)) {
+              edit.remove(key).remove("exportError/"+loc+"/"+format);
+              if ("png".equals(format)) edit.remove("pngSince/"+loc);
+            }
+          } catch (JSONException e) { /* drain reports malformed requests */ }
+        }
+      }
+      edit.apply();
+    }
+  }
+
   static void resume(BackupJobs jobs) {
+    reconcilePlan(jobs,jobs.plan());
     for (String loc : jobs.locations()) for (String k : jobs.state.getAll().keySet())
       if (k.startsWith("todo/"+loc+"/")) { WORKER.execute(() -> drain(jobs,loc)); break; }
   }
 
   private static void drain(BackupJobs jobs,String loc) {
+    if (jobs.retired) return;
     SharedPreferences s=jobs.state;
     Map<String,?> pending=s.getAll();
     String prefix="todo/"+loc+"/";
@@ -63,15 +95,26 @@ final class FieldExports {
       } catch (JSONException e) { s.edit().putString("exportError/"+loc+"/queue","Invalid export request").apply(); }
     }
     for (Map<String,String> tasks : byId.values()) {
+      if (jobs.retired) return;
       long start=SystemClock.elapsedRealtime();
       try {
         FieldExports run=new FieldExports(jobs,loc,new JSONObject(tasks.values().iterator().next()));
+        jobs.trace.event("export_start",0,"target="+loc+" version="+run.generation);
         run.render(tasks);
+        jobs.trace.event("export_finished",start,"target="+loc+" version="+run.generation);
         s.edit().putLong("exportDuration/"+loc,SystemClock.elapsedRealtime()-start).remove("exportError/"+loc+"/queue").apply();
       } catch (Exception | OutOfMemoryError e) {
+        if (jobs.retired || Collections.disjoint(s.getAll().keySet(),pendingKeys(prefix,tasks))) continue;
+        jobs.trace.event("export_failed",start,"target="+loc+" cause="+e.getClass().getSimpleName());
         s.edit().putString("exportError/"+loc+"/queue",BackupJobs.message(e)).commit();
       }
     }
+  }
+
+  private static Set<String> pendingKeys(String prefix,Map<String,String> tasks) {
+    Set<String> keys=new HashSet<>();
+    for (String format : tasks.keySet()) keys.add(prefix+format);
+    return keys;
   }
 
   private FieldExports(BackupJobs jobs,String loc,JSONObject request) throws Exception {
@@ -89,13 +132,14 @@ final class FieldExports {
   }
 
   private void render(Map<String,String> tasks) throws Exception {
-    File image=File.createTempFile("field-", ".sqlite",jobs.context.getCacheDir());
+    File image=File.createTempFile("field-", ".sqlite",SurveyBackup.staging(jobs.context));
     try (BackupEngine.Reader hold=BackupEngine.retain(target,folder,generation)) {
       BackupManifest m=BackupEngine.exportImage(target,folder,generation,project,image);
       try (SQLiteDatabase db=ProjectStore.openReader(image)) {
         SurveyInfo info=DataHelper.readSurveyInfo(db,1,true);
         readme();
         for (String format : FORMATS) {
+          if (jobs.retired) return;
           String value=tasks.get(format);
           if (value==null || !value.equals(state.getString("todo/"+loc+"/"+format,null))) continue;
           try {
@@ -106,6 +150,7 @@ final class FieldExports {
               String geometry=geometry(db,m);
               List<String> errors=new ArrayList<>();
               for (PlotInfo plot : plots) {
+                if (jobs.retired || !value.equals(state.getString("todo/"+loc+"/png",null))) break;
                 boolean pair=PlotType.isSketch2D(plot.type);
                 if (!pair && !PlotType.isAnySection(plot.type)) continue;
                 String view=pair?(PlotType.isPlan(plot.type)?"Plan":"Profile"):"Section";
@@ -116,10 +161,16 @@ final class FieldExports {
                   path="Sketches/"+name+"-"+plot.id+".png";
                   if (!wanted.add(path.toLowerCase(Locale.US))) throw new IOException("Duplicate PNG name");
                 }
-                String signature=geometry+options.option("png")+drawing(db,plot.id);
+                String signature="png2:"+geometry+options.option("png")+drawing(db,plot.id);
+                long start=BackupTrace.now();
+                String detail="target="+loc+" version="+generation+" plot="+plot.id;
                 try {
-                  output(path,format,signature,m,out -> new BackupPng(db,info,plot,plots,options,m,target,folder).write(out));
-                } catch (Exception | OutOfMemoryError e) { errors.add(plot.name+" - "+BackupJobs.message(e)); }
+                  output(path,format,signature,m,out -> new BackupPng(db,info,plot,plots,options,m,target,folder)
+                      .write(out,jobs.trace,detail,start));
+                } catch (Exception | OutOfMemoryError e) {
+                  jobs.trace.event("png_failed",start,detail+" cause="+e.getClass().getSimpleName());
+                  errors.add(plot.name+" - "+BackupJobs.message(e));
+                }
               }
               if (!errors.isEmpty()) throw new IOException(android.text.TextUtils.join("\n",errors));
             } else {
@@ -144,9 +195,12 @@ final class FieldExports {
               byte[] body=bytes.toByteArray();
               output(path,format,hash(body),m,out -> out.write(body));
             }
+            if (jobs.retired || !value.equals(state.getString("todo/"+loc+"/"+format,null))) continue;
             retire(format,wanted);
             done(format,value,null);
           } catch (Exception | OutOfMemoryError failure) {
+            jobs.trace.event("format_failed",0,"target="+loc+" version="+generation+" format="+format+
+                " cause="+failure.getClass().getSimpleName());
             done(format,value,BackupJobs.message(failure));
           }
         }

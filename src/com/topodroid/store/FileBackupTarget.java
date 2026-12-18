@@ -58,6 +58,26 @@ public final class FileBackupTarget implements BackupTarget {
     return new BufferedInputStream(new FileInputStream(resolve(path)));
   }
 
+  // A process can die between exclusive creation and rename. Only finish an
+  // empty reservation when the adjacent staged file matches the expected
+  // asset or symbol byte for byte. Never replace a nonempty conflict.
+  boolean finishReservation(String folder,BackupManifest.Entry entry) throws IOException {
+    File file=resolve(folder+"/"+entry.path);
+    if (!file.isFile() || file.length()!=0 || entry.size<=0) return false;
+    String prefix=".pending-"+file.getName()+"-";
+    File[] pending=file.getParentFile().listFiles((dir,name)->name.startsWith(prefix) && name.endsWith(".tmp"));
+    if (pending==null) return false;
+    for (File staged : pending) {
+      if (!staged.isFile() || staged.length()!=entry.size || !staged.equals(staged.getCanonicalFile())) continue;
+      BackupManifest.Entry actual=BackupManifest.Entry.local(entry.path,staged);
+      if (!entry.digest.equals(actual.digest) || entry.size!=actual.size) continue;
+      if (!file.isFile() || file.length()!=0 || !staged.renameTo(file)) return false;
+      entry.check(BackupManifest.Entry.local(entry.path,file));
+      return true;
+    }
+    return false;
+  }
+
   @Override public void writeNew(String path, InputStream source) throws IOException {
     File file = resolve(path);
     File dir = file.getParentFile();
@@ -65,18 +85,14 @@ public final class FileBackupTarget implements BackupTarget {
       throw new IOException("Cannot create backup directory: " + dir);
     // Stage in the same directory. Process death during the copy must not leave a truncated
     // shared asset that prevents all later generations from using its name.
-    File staged = File.createTempFile(".pending-", ".tmp", dir);
+    File staged = File.createTempFile(".pending-"+file.getName()+"-", ".tmp", dir);
     boolean reserved = false;
     try {
       copy(source,staged);
       // Reserve exclusively before rename: Android renameTo can replace an existing file.
       reserved = resolve(path).createNewFile();
       if (!reserved) throw new IOException("Already exists: " + path);
-      if (!staged.renameTo(file)) {
-        // Some filesystems cannot rename over our reservation.
-        try (InputStream in = new FileInputStream(staged)) { copy(in,file); }
-        if (!staged.delete()) throw new IOException("Cannot remove staged backup file: " + path);
-      }
+      if (!staged.renameTo(file)) throw new IOException("Cannot publish the staged backup file: "+path);
     } catch (IOException | RuntimeException error) {
       if (reserved && !file.delete()) error.addSuppressed(new IOException("Incomplete backup file: " + path));
       if (staged.exists() && !staged.delete()) error.addSuppressed(new IOException("Incomplete staging file: " + staged));

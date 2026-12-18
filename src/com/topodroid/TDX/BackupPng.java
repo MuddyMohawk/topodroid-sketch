@@ -19,7 +19,7 @@ final class BackupPng {
   private final List<DrawingReferencePath> images=new ArrayList<>();
   private final Map<String,PointF> stations=new LinkedHashMap<>();
   private final Path legs=new Path(),splays=new Path();
-  private final RectF bounds=new RectF();
+  private final RectF bounds=new RectF(-1,-1,1,1);
   private final ProjectionBasis basis;
   private final boolean plan,extended;
   private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -73,14 +73,11 @@ final class BackupPng {
           if (path instanceof DrawingStationUser && !options.on("stations")) continue;
           paths.add(path);
         }
-        RectF rect=new RectF();
-        path.computeBounds(rect,true);
-        rect.inset(-1,-1);
-        bounds.union(rect);
+        Scrap.includeBitmapBounds(bounds,new RectF(),path,false);
       }
     }
-    if (bounds.isEmpty()) bounds.set(90,110,110,130);
-    bounds.inset(-10,-10);
+    int padding=DrawingCommandManager.BITMAP_PADDING;
+    bounds.inset(-padding,-padding);
   }
 
   private boolean visible(NumStation s) { return s!=null && s.show() && (!extended || s.hasExtend()); }
@@ -103,7 +100,15 @@ final class BackupPng {
     include(b);
   }
 
-  void write(OutputStream out) throws IOException {
+  // Process-wide samples, including concurrent editor work. Never force a GC.
+  private long javaPeak,nativePeak;
+  private void sampleMemory() {
+    Runtime runtime=Runtime.getRuntime();
+    javaPeak=Math.max(javaPeak,runtime.totalMemory()-runtime.freeMemory());
+    nativePeak=Math.max(nativePeak,android.os.Debug.getNativeHeapAllocatedSize());
+  }
+
+  void write(OutputStream out,BackupTrace trace,String detail,long started) throws IOException {
     float factor=(float)options.json.optDouble("scale",1), scale=10*factor;
     int width=Math.max(240,(int)Math.ceil(bounds.width()*scale));
     int height=Math.max(180,(int)Math.ceil(bounds.height()*scale));
@@ -111,6 +116,8 @@ final class BackupPng {
       throw new IOException("Choose a smaller PNG scale for "+plot.name);
     // Stream full-resolution strips to the fast encoder. Bound the bitmap even for a large cave.
     int strip=Math.min(height,Math.max(1,2097152/width));
+    sampleMemory();
+    long javaStart=javaPeak,nativeStart=nativePeak;
     Bitmap bitmap=Bitmap.createBitmap(width,strip,Bitmap.Config.ARGB_8888);
     Canvas canvas=new Canvas(bitmap);
     Matrix matrix=new Matrix();
@@ -131,6 +138,7 @@ final class BackupPng {
             clip.inset(-10,-10);
             draw(canvas,matrix,clip,scale,width,height);
             canvas.restore();
+            sampleMemory();
           }
           int count=Math.min(top+rows-y,start[0]+strip-y);
           bitmap.getPixels(pixels,(y-top)*width,width,0,y-start[0],width,count);
@@ -138,8 +146,10 @@ final class BackupPng {
         }
       });
       if (!ok) throw new IOException("Could not encode "+plot.name);
+      trace.event("png_complete",started,detail+" width="+width+" height="+height+" strip="+strip+
+          " java_start="+javaStart+" java_peak="+javaPeak+" native_start="+nativeStart+" native_peak="+nativePeak);
     } finally {
-      DrawingCommandManager.setBackgroundExportScale(1);
+      DrawingCommandManager.setBackgroundExportScale(0);
       bitmap.recycle();
     }
   }

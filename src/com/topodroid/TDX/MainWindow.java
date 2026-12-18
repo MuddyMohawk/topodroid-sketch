@@ -1379,6 +1379,7 @@ public class MainWindow extends Activity
     mListView.invalidate();
     mMenuImage.invalidate();
     updateDisplay( ); // this was already done
+    if (BackupLifecycle.enabled()) BackupJobs.resumeWorkFolder(getApplicationContext(),TopoDroidApp.mData);
     ((ListView) findViewById(R.id.td_list)).invalidate();
 
     // TDLog.v( "onResume runs on " + TDLog.threadId() );
@@ -1445,7 +1446,7 @@ public class MainWindow extends Activity
     // saveInstanceToData();
 
     mApp.stopPairingRequest(); // FIXME DROP_PAIRING
-    if ( TopoDroidApp.sayDialogR() ) {
+    if ( !BackupLifecycle.enabled() && TopoDroidApp.sayDialogR() ) {
       android.os.Process.killProcess( android.os.Process.myPid() );
     }
   }

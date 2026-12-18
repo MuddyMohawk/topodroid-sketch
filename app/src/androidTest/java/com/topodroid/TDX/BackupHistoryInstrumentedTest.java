@@ -43,7 +43,7 @@ public class BackupHistoryInstrumentedTest {
   }
 
   private void reopen() throws IOException {
-    engine=new BackupEngine(fixtures.app.getCacheDir(),new SurveyBackup(TopoDroidApp.mData,sid),BuildConfig.VERSION_NAME);
+    engine=new BackupEngine(SurveyBackup.staging(fixtures.app),new SurveyBackup(TopoDroidApp.mData,sid),BuildConfig.VERSION_NAME);
     tablet=new FileBackupTarget(root);
     sd=new FileBackupTarget(card);
     history=new BackupHistory(engine,work,uuid,tablet);
@@ -221,7 +221,7 @@ public class BackupHistoryInstrumentedTest {
       @Override public File definition(String kind,String name) throws IOException { return actual.definition(kind,name); }
       @Override public boolean pendingCapture() { return false; }
     };
-    BackupHistory broken=new BackupHistory(new BackupEngine(fixtures.app.getCacheDir(),interrupted,
+    BackupHistory broken=new BackupHistory(new BackupEngine(SurveyBackup.staging(fixtures.app),interrupted,
         BuildConfig.VERSION_NAME),work,uuid,tablet);
     fails("protection size",()->broken.pin(saved.manifest,Pin.MANUAL));
     reopen();
@@ -261,7 +261,7 @@ public class BackupHistoryInstrumentedTest {
       @Override public File definition(String kind,String name) { return symbol; }
       @Override public boolean pendingCapture() { return false; }
     };
-    engine=new BackupEngine(fixtures.app.getCacheDir(),definitions,BuildConfig.VERSION_NAME);
+    engine=new BackupEngine(SurveyBackup.staging(fixtures.app),definitions,BuildConfig.VERSION_NAME);
     history=new BackupHistory(engine,work,uuid,tablet);
     BackupEngine.Version pinned=save(history,true,true);
     history.pin(pinned.manifest,Pin.MANUAL);

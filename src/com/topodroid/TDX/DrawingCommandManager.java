@@ -57,7 +57,7 @@ public class DrawingCommandManager
   // FIXED_ZOOM 
   private int mFixedZoom = 0;
 
-  private static final int BITMAP_PADDING = 20;
+  static final int BITMAP_PADDING = 20;
   private static final int SCREEN_REFERENCE_MARGIN = 20;
   private static final float EXPORT_BITMAP_SCALE = 10.0f;
   private static final float MIN_EXPORT_BITMAP_SCALE = 0.125f;
@@ -2493,7 +2493,10 @@ public class DrawingCommandManager
   static final ThreadLocal< Boolean > sExportUnscaledLabels =
     ThreadLocal.withInitial( () -> Boolean.FALSE );
 
-  static void setBackgroundExportScale(float scale) { sExportTextScale.set(scale); }
+  static void setBackgroundExportScale(float scale) {
+    sExportUnscaledLabels.set(scale>0);
+    sExportTextScale.set(scale>0?scale:1f);
+  }
 
   private static final ThreadLocal< Float > sExportTextScale =
     ThreadLocal.withInitial( () -> 1.0f );
@@ -2881,6 +2884,7 @@ public class DrawingCommandManager
 
   List<SketchPersistence.Capture> captureSketch() throws java.io.IOException {
     List<SketchPersistence.Capture> result = new ArrayList<>();
+    DrawingIO.CaptureBuffer buffer=new DrawingIO.CaptureBuffer();
     synchronized (mScraps) {
       for (Scrap scrap : mScraps) {
         synchronized (TDPath.mCommandsLock) {
@@ -2891,12 +2895,12 @@ public class DrawingCommandManager
             if (path.mType == DrawingPath.DRAWING_PATH_STATION || path instanceof DrawingPicturePath) continue;
             long mediaId = path instanceof DrawingPhotoPath ? ((DrawingPhotoPath)path).getId()
                 : path instanceof DrawingAudioPath ? ((DrawingAudioPath)path).getId() : 0;
-            result.add(new SketchPersistence.Capture(path, scrap.mScrapIdx, DrawingIO.captureItem(path,-1), mediaId));
+            result.add(new SketchPersistence.Capture(path, scrap.mScrapIdx, buffer.capture(path,-1), mediaId));
           }
         }
         synchronized (TDPath.mStationsLock) {
           for (DrawingStationUser station : scrap.mUserStations)
-            result.add(new SketchPersistence.Capture(station, scrap.mScrapIdx, DrawingIO.encodeItem(station, -1)));
+            result.add(new SketchPersistence.Capture(station, scrap.mScrapIdx, buffer.capture(station,-1)));
         }
       }
     }
@@ -2905,7 +2909,11 @@ public class DrawingCommandManager
 
   void saveSketchRows(ProjectStore store) throws java.io.IOException {
     if (sketchRows == null) throw new java.io.IOException("Sketch has no loaded baseline");
-    sketchRows.reconcile(store, captureSketch());
+    com.topodroid.store.BackupTrace trace=store.backupTrace();
+    long start=android.os.SystemClock.elapsedRealtime();
+    List<SketchPersistence.Capture> rows=captureSketch();
+    if (trace!=null) trace.event("sketch_capture",start,"items="+rows.size());
+    sketchRows.reconcile(store, rows);
   }
 
   void exportAsTCsx( PrintWriter pw, String survey, String cave, String branch, /* String session, */

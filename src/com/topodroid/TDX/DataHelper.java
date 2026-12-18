@@ -100,6 +100,11 @@ public class DataHelper extends DataSetObservable
 
   SurveyBackup restoreLocal() { return new SurveyBackup(this,-1); }
 
+  ProjectRegistry backupRegistry() {
+    if (registry==null) throw StoreException.unavailable();
+    return registry;
+  }
+
   RestoreEngine restoreEngine() {
     if (registry==null) throw StoreException.unavailable();
     SurveyBackup source = restoreLocal();

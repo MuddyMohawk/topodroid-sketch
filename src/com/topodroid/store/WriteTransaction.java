@@ -18,6 +18,7 @@ final class WriteTransaction implements Tx {
   private long lamport, sequence;
   private int self;
   StoreException failure;
+  boolean shotWrite;
 
   WriteTransaction(SQLiteDatabase database, SyncTables tables) { this.database = database; this.tables = tables; }
   void finish() { active = false; }
@@ -62,6 +63,7 @@ final class WriteTransaction implements Tx {
 
   private ContentValues columns(String table, ContentValues supplied) {
     tables.require(table);
+    if ("shot".equals(table)) shotWrite=true;
     for (String key : supplied.keySet()) {
       SyncTables.identifier(key);
       if (RESERVED.contains(key.toLowerCase(Locale.ROOT))) throw new StoreException("Reserved row column: " + key);

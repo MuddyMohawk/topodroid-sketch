@@ -527,6 +527,10 @@ public class SurveyWindow extends Activity
 
   private void askDelete()
   {
+    if (BackupLifecycle.enabled()) {
+      if (saveSurvey(false)) BackupActivity.trash(this);
+      return;
+    }
     TopoDroidAlertDialog.makeAlert( mActivity, getResources(), R.string.survey_delete,
       new DialogInterface.OnClickListener() {
         @Override

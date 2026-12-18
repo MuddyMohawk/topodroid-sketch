@@ -28,6 +28,8 @@ public final class BackupActivity extends Activity {
   private BackupPlan draft;
   private volatile RestoreEngine.Prepared prepared;
   private TextView report;
+  private BackupJobs.Live live;
+  private boolean sampling;
   private String reportedWarning;
   private final Handler main=new Handler(Looper.getMainLooper());
   private final Runnable refresh=new Runnable() {
@@ -36,6 +38,21 @@ public final class BackupActivity extends Activity {
       if (!Objects.equals(reportedWarning,jobs.warning())) { home(); return; }
       report.setText(status());
       report.setTextColor(jobs.warning()==null?MUTED:YELLOW);
+      if (!sampling) {
+        sampling=true;
+        BackupJobs.NATIVE.execute(() -> {
+          BackupJobs.Live sample;
+          try { sample=jobs.live(); }
+          catch (IOException | RuntimeException e) { sample=new BackupJobs.Live(-1,"",false); }
+          final BackupJobs.Live result=sample;
+          main.post(() -> {
+            sampling=false;
+            if (report==null || isDestroyed() || isFinishing()) return;
+            live=result;
+            report.setText(status());
+          });
+        });
+      }
       main.postDelayed(this,1500);
     }
   };
@@ -44,6 +61,11 @@ public final class BackupActivity extends Activity {
     if (TDInstance.sid>0) a.startActivity(new Intent(a,BackupActivity.class)
         .putExtra("project",TopoDroidApp.mData.localProjectKey(TDInstance.sid))
         .putExtra("fromShots",a instanceof ShotWindow));
+  }
+
+  static void trash(Activity a) {
+    if (TDInstance.sid>0) a.startActivity(new Intent(a,BackupActivity.class)
+        .putExtra("project",TopoDroidApp.mData.localProjectKey(TDInstance.sid)).putExtra("trash",true));
   }
 
   @Override protected void onCreate(Bundle saved) {
@@ -57,7 +79,7 @@ public final class BackupActivity extends Activity {
     if (jobs==null || jobs.sid!=TDInstance.sid || !jobs.key.equals(getIntent().getStringExtra("project")) ||
         !jobs.current() || !BackupLifecycle.enabled()) { finish(); return; }
     survey=TDInstance.survey;
-    home();
+    if (getIntent().getBooleanExtra("trash",false)) confirmTrash(); else home();
   }
   @Override protected void onDestroy() {
     main.removeCallbacks(refresh);
@@ -239,11 +261,19 @@ public final class BackupActivity extends Activity {
         s.append("FAILED".equals(level)?" · Check failed":
             "VERIFIED".equals(level)?" · All included files checked":" · New files checked").append('\n');
         if (!stations.isEmpty()) s.append("Last stations  ").append(stations).append('\n');
+        s.append(live==null?"Checking for later edits…":jobs.coverage(loc,live)).append('\n');
+      }
+      if (all.containsKey("lastCheck/"+loc)) {
+        s.append("Last successful full check  ").append(DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT)
+            .format(new Date(jobs.state.getLong("checkTime/"+loc,0)))).append('\n');
+        String checked=jobs.state.getString("lastCheck/"+loc,null);
+        if (!Objects.equals(checked,id)) s.append("Checked version  ").append(time(checked)).append('\n');
       }
       if (all.containsKey("loss/"+loc)) s.append("Check survey changes before relying on this version.\n");
       for (String k : all.keySet()) {
         if (k.startsWith("error/"+loc+"/") || k.startsWith("checkError/"+loc+"/") || k.startsWith("exportError/"+loc+"/"))
-          s.append(all.get(k)).append('\n');
+          s.append(k.startsWith("exportError/")?"Export failed · ":k.startsWith("checkError/")?"Check failed · ":"Backup failed · ")
+              .append(all.get(k)).append('\n');
       }
       if (all.containsKey("pngSince/"+loc)) s.append(jobs.active()-jobs.state.getLong("pngSince/"+loc,0)>=1800000?
           "PNG overdue\n":"Updating sketch PNGs…\n");
@@ -257,7 +287,8 @@ public final class BackupActivity extends Activity {
     if (catalog!=null) { browse(); return; }
     screen("Backup settings",this::finish);
     BackupPlan plan=jobs.plan();
-    section("Last backup");
+    section("Backup status");
+    live=null;
     report=text("");
     reportedWarning=jobs.warning();
     refresh.run();
@@ -466,6 +497,55 @@ public final class BackupActivity extends Activity {
     return s.shots+" shots · "+s.traverseLegs+" legs · "+s.sketches.size()+" sketches · "+s.photos+" photos"+
         (s.lastStations.isEmpty()?"":"\nLast stations  "+TextUtils.join("  ",s.lastStations));
   }
+  private void confirmTrash() {
+    screen("Move to Trash",this::finish);
+    section("Remove "+survey+" from the survey list?");
+    text("Trash keeps the original survey, sketches, photos and recordings. Your backups and pins stay where they are. Nothing expires automatically.");
+    text("To bring it back, open Backups from the survey list and choose Trash.");
+    button("Move to Trash",() -> task("Moving survey",this::confirmTrash,() -> {
+      ensureIdle();
+      long start=BackupTrace.now();
+      SurveyTrash.Entry entry=SurveyTrash.move(jobs.data.backupRegistry(),jobs.sid,survey,jobs.key);
+      jobs.retired=true;
+      jobs.state.edit().remove("openProcess").apply();
+      new BackupTrace(jobs.work,entry.project).event("trash_move",start,"");
+      return () -> {
+        TopoDroidApp.mSurveyWindow=null;
+        TopoDroidApp.mShotWindow=null;
+        ((TopoDroidApp)getApplication()).setSurveyFromName(null,SurveyInfo.DATAMODE_NORMAL,false,true);
+        toast(survey+" moved to Trash");
+        startActivity(new Intent(this,MainWindow.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+      };
+    }));
+    row("Cancel","Keep this survey in the list",this::finish);
+  }
+
+  private void trashList() {
+    survey=null;
+    task("Reading Trash",this::browse,() -> {
+      ProjectRegistry registry=catalog.data.backupRegistry();
+      List<SurveyTrash.Entry> entries=SurveyTrash.list(registry);
+      return () -> {
+        screen("Trash",this::browse);
+        text(entries.isEmpty()?"Trash is empty.":"Surveys here stay on the tablet until you return them to the list.");
+        for (SurveyTrash.Entry entry : entries)
+          row(entry.name,DateFormat.getDateTimeInstance().format(new Date(entry.time))+" · "+entry.project.substring(0,8),() -> {
+            survey=entry.name;
+            screen("Return from Trash",this::trashList);
+            text("Return the original survey and all its files to the survey list? Existing surveys will be left alone.");
+            button("Return to survey list",() -> task("Returning survey",this::trashList,() -> {
+              long start=BackupTrace.now();
+              SurveyTrash.restore(registry,entry);
+              new BackupTrace(catalog.work,entry.project).event("trash_return",start,"");
+              return () -> { toast(entry.name+" returned to the survey list"); finish(); };
+            }));
+            row("Cancel","",this::trashList);
+          });
+      };
+    });
+  }
+
   private void browse() {
     survey=null;
     selected=null;
@@ -474,6 +554,7 @@ public final class BackupActivity extends Activity {
       return () -> {
         catalog=found;
         screen("Backup storage",this::finish);
+        row("Trash","Return a survey to the list",this::trashList);
         text("Choose a survey to check files or restore a copy. Connect the original card or USB drive to see its versions.");
         if (catalog.surveys.isEmpty()) text("No survey backups found.");
         List<BackupCatalog.Survey> list=new ArrayList<>(catalog.surveys.values());
@@ -507,6 +588,17 @@ public final class BackupActivity extends Activity {
     final BackupHistory ledger;
     final RestoreEngine restore;
     final String loc,folder,project;
+    BackupTrace trace() { return new BackupTrace(jobs==null?catalog.work:jobs.work,project); }
+    void checked(BackupManifest m,boolean ok,long start) {
+      trace().event(ok?"check_passed":"check_failed",start,"target="+loc+" version="+m.generation+" manual=true");
+      if (jobs!=null) jobs.recordCheck(loc,m.generation,ok);
+      else {
+        String key=catalog.data.backupRegistry().localProjectKey(project);
+        SharedPreferences state=getSharedPreferences("backup-"+key,MODE_PRIVATE);
+        if (folder.equals(state.getString("folder/"+loc,null))) BackupJobs.recordCheck(state,loc,m.generation,ok);
+      }
+    }
+
     History(String loc) throws IOException {
       this.loc=loc;
       if (selected!=null) {
@@ -609,12 +701,13 @@ public final class BackupActivity extends Activity {
     text(CHECK);
     if (status!=null && status.failure!=null) text(status.failure).setTextColor(YELLOW);
     row("Check files now","Read back the database and every included file",() -> task("Checking files",parent,() -> {
+      long start=BackupTrace.now();
       try {
         if (status==null) h.engine.verify(h.target,h.folder,m.generation);
         else h.ledger.verify(m);
-        if (jobs!=null) jobs.recordCheck(h.loc,m.generation,true);
+        h.checked(m,true,start);
       } catch (IOException failure) {
-        if (jobs!=null) jobs.recordCheck(h.loc,m.generation,false);
+        h.checked(m,false,start);
         throw failure;
       }
       return () -> { toast("All included files passed."); versions(h.loc); };
@@ -657,7 +750,10 @@ public final class BackupActivity extends Activity {
       String copy=field.getText().toString().trim();
       if (copy.isEmpty()) { field.setError("Enter a survey name"); return; }
       task("Restoring copy",parent,() -> {
+        long start=BackupTrace.now();
         RestoreEngine.Copy restored=h.restore.restoreCopy(review,copy,review.needsAgreement());
+        h.trace().event("restore_copy",start,"target="+h.loc+" version="+review.manifest.generation+
+            " omitted_or_damaged="+review.needsAgreement());
         return () -> {
           screen("Restore complete",this::home);
           section("Created "+copy);
@@ -699,12 +795,17 @@ public final class BackupActivity extends Activity {
     text("Continuing will replace the current contents of "+survey+". You can undo this by restoring the pinned version above.");
     button("Restore this survey",() -> task("Restoring survey",cancel,() -> {
       ensureIdle();
+      long start=BackupTrace.now();
       List<String> kept=result.confirm();
+      h.trace().event("restore_protected",start,"target="+h.loc+" version="+result.selected.manifest.generation+
+          " pinned="+result.beforeRestore.manifest.generation);
       jobs.retired=true;
       // A restored replica may have a lower revision. It needs fresh coverage on every drive.
-      SharedPreferences.Editor edit=jobs.state.edit().remove("pending");
+      SharedPreferences.Editor edit=jobs.state.edit().remove("pending").remove("openProcess");
       for (String key : jobs.state.getAll().keySet())
-        if (key.startsWith("version/") || key.startsWith("checked/") || key.startsWith("due/")) edit.remove(key);
+        if (key.startsWith("version/") || key.startsWith("checked/") || key.startsWith("due/") ||
+            key.startsWith("todo/") || key.startsWith("pngSince/") || key.startsWith("exportError/") ||
+            key.startsWith("error/") || key.startsWith("checkError/")) edit.remove(key);
       edit.commit();
       return () -> {
         prepared=null;

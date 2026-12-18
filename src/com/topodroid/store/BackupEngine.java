@@ -285,6 +285,8 @@ public final class BackupEngine {
       for (Entry e : needed.values()) {
         long size = target.size(folder+"/"+e.path);
         if (size==-1) required += e.size;
+        else if (size==0 && e.size>0 && target instanceof FileBackupTarget &&
+            ((FileBackupTarget)target).finishReservation(folder,e)) continue;
         else require(size==e.size,"conflicting file "+e.path);
       }
       space(available,required,"backup folder");

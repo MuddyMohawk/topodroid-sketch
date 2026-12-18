@@ -12,6 +12,23 @@ import static com.topodroid.TDX.BackupPlan.*;
 public final class BackupLifecycle implements Application.ActivityLifecycleCallbacks {
   public static volatile boolean instrumented;
   private static BackupJobs session;
+  // The survey list is still in the foreground. A leave-only rule must survive
+  // this transition, including when several surveys are closed in one visit.
+  static final class Departures {
+    private final java.util.Map<String,BackupJobs> closed=new java.util.LinkedHashMap<>();
+    void close(BackupJobs jobs) {
+      if (jobs==null || jobs.retired) return;
+      closed.put(jobs.key,jobs);
+      jobs.request(CLOSE,0);
+    }
+    void reopen(BackupJobs jobs) { closed.remove(jobs.key); }
+    void background(BackupJobs active) {
+      if (active!=null) closed.put(active.key,active);
+      for (BackupJobs jobs : closed.values()) jobs.request(LEAVE,0);
+      closed.clear();
+    }
+  }
+  private final Departures departures=new Departures();
   private final Handler ui=new Handler(Looper.getMainLooper());
   private int started;
   private Activity foreground;
@@ -73,7 +90,7 @@ public final class BackupLifecycle implements Application.ActivityLifecycleCallb
     if (!enabled()) return;
     if (a instanceof BackupActivity && a.getIntent().getBooleanExtra("catalog",false)) return;
     if (a instanceof MainWindow) {
-      account(CLOSE);
+      departures.close(session);
       session=null;
       since=0;
       return;
@@ -82,8 +99,9 @@ public final class BackupLifecycle implements Application.ActivityLifecycleCallb
     if (TDInstance.sid<=0 || TopoDroidApp.mData==null || TDInstance.survey==null) return;
     try {
       if (session==null || session.sid!=TDInstance.sid || !session.current()) {
-        account(CLOSE);
+        departures.close(session);
         session=new BackupJobs(a,TopoDroidApp.mData,TDInstance.sid);
+        departures.reopen(session);
         session.request(BackupJobs.OPEN,0);
       } else if (background) session.request(BackupJobs.OPEN,0);
       background=false;
@@ -106,9 +124,9 @@ public final class BackupLifecycle implements Application.ActivityLifecycleCallb
   }
   @Override public void onActivityStarted(Activity a) { started++; }
   @Override public void onActivityStopped(Activity a) {
-    if (--started==0 && !a.isChangingConfigurations() && session!=null) {
+    if (--started==0 && !a.isChangingConfigurations()) {
       background=true;
-      account(LEAVE);
+      departures.background(session);
     }
   }
   @Override public void onActivityCreated(Activity a,Bundle state) {}

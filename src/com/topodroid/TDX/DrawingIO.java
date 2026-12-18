@@ -867,13 +867,39 @@ public class DrawingIO
   }
 
   static byte[] captureItem(DrawingPath path, int scrap) throws IOException {
-    if (!(path instanceof DrawingAudioPath) && !(path instanceof DrawingPhotoPath)) return encodeItem(path,scrap);
-    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-    try (DataOutputStream out = new DataOutputStream(bytes)) {
-      if (path instanceof DrawingPhotoPath) ((DrawingPhotoPath)path).toDataStream(out,scrap,0);
-      else ((DrawingAudioPath)path).toDataStream(out,scrap,0);
+    return new CaptureBuffer().capture(path,scrap);
+  }
+
+  // Scratch space local to one pass under the drawing locks. Every returned
+  // item owns its bytes, including after the buffer grows or is reset.
+  static final class CaptureBuffer extends ByteArrayOutputStream {
+    private final DataOutputStream out=new DataOutputStream(this);
+
+    // This stream never leaves the capturing thread. Avoid a monitor for
+    // every coordinate, retaining the same DataOutputStream encoders.
+    private void reserve(int length) {
+      if (length>Integer.MAX_VALUE-count) throw new OutOfMemoryError("Drawing item too large");
+      if (length>buf.length-count) buf=java.util.Arrays.copyOf(buf,Math.max(count+length,buf.length*2));
     }
-    return bytes.toByteArray();
+    @Override public void write(int value) {
+      reserve(1);
+      buf[count++]=(byte)value;
+    }
+    @Override public void write(byte[] bytes,int offset,int length) {
+      if (offset<0 || length<0 || length>bytes.length-offset) throw new IndexOutOfBoundsException();
+      reserve(length);
+      System.arraycopy(bytes,offset,buf,count,length);
+      count+=length;
+    }
+
+    byte[] capture(DrawingPath path,int scrap) throws IOException {
+      reset();
+      if (path instanceof DrawingPhotoPath) ((DrawingPhotoPath)path).toDataStream(out,scrap,0);
+      else if (path instanceof DrawingAudioPath) ((DrawingAudioPath)path).toDataStream(out,scrap,0);
+      else path.toDataStream(out,scrap);
+      if (size()==0) throw new IOException("Drawing item produced no record");
+      return toByteArray();
+    }
   }
 
   static byte[] encodeItem(DrawingPath path, int scrap) throws IOException {

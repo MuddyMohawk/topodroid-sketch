@@ -49,12 +49,42 @@ public class SmokeWorkflowInstrumentedTest {
       session.assertSameSnapshot(before,session.snapshot());
       File png = support.exportPngThroughProductionApi(new SketchPngExportOptions(false,false,false,false,false,false,true,true,1f,"field-session.png"));
       session.assertPngObjects(before,png);
+      compareAutomaticPng(session,before,png);
     } catch(Throwable failure) {
       if(support!=null)try {support.captureFailureEvidence("field-session-failure");}catch(Throwable diagnostic){failure.addSuppressed(diagnostic);}
       failures.add(failure);
     }
     org.junit.runners.model.MultipleFailureException.assertEmpty(failures);
   }
+  private static void compareAutomaticPng(QaFieldSession session,QaFieldSession.Snapshot before,File manual) throws Exception {
+    File root=new File(QaFixtureRule.root(),"field-png");
+    assertTrue(QaFixtureRule.owns(root) && root.mkdir());
+    BackupJobs jobs=new BackupJobs(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext(),
+        TopoDroidApp.mData,TDInstance.sid,loc->new com.topodroid.store.FileBackupTarget(root));
+    try {
+      BackupPlan plan=new BackupPlan();
+      BackupPlan.Trigger save=plan.find(BackupPlan.MANUAL);
+      for (String key : new String[]{"stations","legs","splays","bar","north","grid","csv","raw","dat","notes"})
+        save.set(key,false);
+      save.set("transparent",true);
+      jobs.save(plan);
+      BackupJobs.NATIVE.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);
+      jobs.run(BackupPlan.MANUAL,0);
+      WeekendBackupInstrumentedTest.waitForFiles(jobs);
+      assertNull(jobs.warning());
+      File file=new File(new File(root,jobs.state.getString("folder/tablet","")),"Latest/Sketches/1-Plan.png");
+      session.assertPngObjects(before,file);
+      android.graphics.Bitmap editor=android.graphics.BitmapFactory.decodeFile(manual.getAbsolutePath());
+      android.graphics.Bitmap automatic=android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath());
+      try {
+        assertTrue("Automatic PNG matches editor pixels",editor.sameAs(automatic));
+      } finally { editor.recycle(); automatic.recycle(); }
+    } finally {
+      jobs.state.edit().clear().commit();
+      com.topodroid.store.BackupTrace.awaitWrites();
+    }
+  }
+
   /** Second process in the optional crash drill. Only the preceding smoke fixture may be opened. */
   private static void reopenCrashedDrawing(String path) throws Exception {
     assertTrue(android.os.Build.HARDWARE.contains("ranchu") || android.os.Build.HARDWARE.contains("goldfish"));

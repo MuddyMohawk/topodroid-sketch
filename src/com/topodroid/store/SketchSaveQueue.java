@@ -17,6 +17,7 @@ public final class SketchSaveQueue {
       r -> new Thread(r, "Sketch store"));
   private final Map<Long,Session> sessions = new HashMap<>();
   private static final long DELAY_MS = 500;
+  volatile BackupTrace trace;
 
   SketchSaveQueue() { worker.setRemoveOnCancelPolicy(true); }
 
@@ -28,10 +29,12 @@ public final class SketchSaveQueue {
     private ScheduledFuture<?> timer;
     private boolean retired;
     private long scheduled;
+    private long firstEdit;
     private Session(Save save) { this.save = save; }
 
     public synchronized void changed() {
       if (retired) throw new StoreException("Drawing session is closed");
+      if (trace!=null && firstEdit==0) firstEdit=BackupTrace.now();
       generation++;
       schedule();
     }
@@ -46,15 +49,22 @@ public final class SketchSaveQueue {
     private void saveOne(long token) {
       boolean timed = token != 0;
       long observed;
+      long edit;
       synchronized (this) {
         if (timed && token != scheduled) return;
         if (timed) timer = null;
         if (committed == generation || retired) return;
         observed = generation;
+        edit=firstEdit;
+        firstEdit=0;
       }
+      BackupTrace log=trace;
+      long started=log==null?0:BackupTrace.now();
+      boolean success=false;
       try {
         save.captureAndCommit();
         synchronized (this) { committed = observed; }
+        success=true;
       } catch (StoreException e) {
         // The gateway or differ already reported the failed write.
         if (!timed) throw e;
@@ -63,7 +73,12 @@ public final class SketchSaveQueue {
         StoreFailureHandler.report(failure);
         if (!timed) throw failure;
       } finally {
-        synchronized (this) { if (committed != generation) schedule(); }
+        synchronized (this) {
+          if (!success && edit!=0) firstEdit=edit;
+          if (committed != generation) schedule();
+        }
+        if (log!=null) log.event(edit==0?"sketch_flush":"sketch_save",edit==0?started:edit,
+            (success?"saved":"failed")+" capture_and_commit_ms="+(BackupTrace.now()-started));
       }
     }
 

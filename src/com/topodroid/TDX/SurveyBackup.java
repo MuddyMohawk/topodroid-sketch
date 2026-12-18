@@ -30,8 +30,27 @@ class SurveyBackup implements BackupEngine.Source, RestoreEngine.Symbols, Restor
     return new FileBackupTarget(com.topodroid.util.TDFile.getExternalDir("TopoDroid Sketch Backups"));
   }
 
+  // Android can evict ordinary cache files while the backup is publishing.
+  // Keep only rebuildable intermediate databases here, outside Android backup.
+  private static File scratch;
+  static synchronized File staging(android.content.Context context) {
+    if (scratch!=null && scratch.isDirectory()) return scratch;
+    File parent=context.getNoBackupFilesDir();
+    if (parent==null) throw new IllegalStateException("Private storage is unavailable");
+    File dir=new File(parent,"survey-backup-staging");
+    if (!dir.isDirectory() && !dir.mkdir()) throw new IllegalStateException("Cannot create backup staging folder");
+    // First use in this process, before any writer is handed the directory.
+    File[] files=dir.listFiles();
+    if (files!=null) for (File file : files) {
+      if (file.isFile() && file.getName().matches("(backup|verify|field)-[0-9]+\\.sqlite(-journal|-shm|-wal)?")
+          && !file.delete()) com.topodroid.util.TDLog.e("Could not clear interrupted backup staging file");
+    }
+    scratch=dir;
+    return dir;
+  }
+
   @Override public BackupEngine engine(long id) {
-    return new BackupEngine(TDInstance.context.getCacheDir(),new SurveyBackup(data,id),com.topodroid.util.TDVersion.VERSION);
+    return new BackupEngine(staging(TDInstance.context),new SurveyBackup(data,id),com.topodroid.util.TDVersion.VERSION);
   }
 
   @Override public File definition(String kind, String symbol) throws IOException {

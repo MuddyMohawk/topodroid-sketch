@@ -37,7 +37,7 @@ public class RestoreEngineInstrumentedTest {
 
   private BackupEngine.Version save(long id, boolean photos,boolean audio) throws Exception {
     try (ProjectRegistry.Connection p = data.db(id)) {
-      BackupEngine engine = new BackupEngine(folders.app.getCacheDir(),new SurveyBackup(data,id),BuildConfig.VERSION_NAME);
+      BackupEngine engine = new BackupEngine(SurveyBackup.staging(folders.app),new SurveyBackup(data,id),BuildConfig.VERSION_NAME);
       BackupEngine.Version version = engine.create(p.store,target,photos,audio,true);
       assertEquals(BackupEngine.Level.VERIFIED,version.level);
       return version;
@@ -263,7 +263,7 @@ public class RestoreEngineInstrumentedTest {
     File work = new File(QaFixtureRule.root(),"registration");
     assertTrue(QaFixtureRule.owns(work));
     SurveyBackup source = new SurveyBackup(data,sid);
-    BackupEngine engine = new BackupEngine(folders.app.getCacheDir(),source,BuildConfig.VERSION_NAME);
+    BackupEngine engine = new BackupEngine(SurveyBackup.staging(folders.app),source,BuildConfig.VERSION_NAME);
     try (ProjectRegistry registry = new ProjectRegistry(work,BuildConfig.VERSION_NAME)) {
       RestoreEngine copy = new RestoreEngine(registry,engine,source);
       registry.catalog().execSQL("CREATE TEMP TRIGGER fail_history BEFORE INSERT ON config "
@@ -308,7 +308,7 @@ public class RestoreEngineInstrumentedTest {
       }
       @Override public boolean pendingCapture() { return false; }
     };
-    BackupEngine engine = new BackupEngine(folders.app.getCacheDir(),source,BuildConfig.VERSION_NAME);
+    BackupEngine engine = new BackupEngine(SurveyBackup.staging(folders.app),source,BuildConfig.VERSION_NAME);
     BackupEngine.Version version;
     try (ProjectRegistry.Connection p = data.db(sid)) {
       version = engine.create(p.store,target,true,true,true);
