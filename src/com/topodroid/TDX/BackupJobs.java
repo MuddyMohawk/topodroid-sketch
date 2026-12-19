@@ -25,7 +25,7 @@ final class BackupJobs {
   final BackupEngine engine;
   final Destinations destinations;
   volatile boolean retired;
-  volatile BackupTrace trace;
+  final BackupTrace trace;
   private static final String PROCESS=UUID.randomUUID().toString();
   private static java.lang.ref.WeakReference<DataHelper> resumed=new java.lang.ref.WeakReference<>(null);
 
@@ -66,8 +66,12 @@ final class BackupJobs {
     this.sid=sid;
     this.destinations=destinations;
     work=ProjectRegistry.workFolder();
-    key=data.localProjectKey(sid);
-    if (key==null) throw new IllegalArgumentException("Survey unavailable");
+    ProjectRegistry registry=data.backupRegistry();
+    String project=registry.projectUuidHex(sid);
+    if (project==null) throw new IllegalArgumentException("Survey unavailable");
+    key=registry.localProjectKey(project);
+    // The first battery sample must not wait for the native backup queue or an SD card.
+    trace=new BackupTrace(work,project.toLowerCase(Locale.US));
     state=context.getSharedPreferences("backup-"+key,Context.MODE_PRIVATE);
     engine=new SurveyBackup(data,sid).engine(sid);
   }
@@ -84,7 +88,6 @@ final class BackupJobs {
       try (Cursor c=p.database.rawQuery("SELECT lower(hex(value)) FROM meta WHERE key='project_uuid'",null)) {
         if (!c.moveToFirst()) throw new IOException("Missing survey identity");
         String id=c.getString(0);
-        if (trace==null) trace=new BackupTrace(work,id);
         p.store.observeBackupTiming(trace);
         return id;
       }
@@ -170,7 +173,7 @@ final class BackupJobs {
     if (retired) return;
     try { run(event,now); }
     catch (Exception e) {
-      if (trace!=null) trace.event("scheduler_failed",0,event+" "+e.getClass().getSimpleName());
+      trace.event("scheduler_failed",0,event+" "+e.getClass().getSimpleName());
       state.edit().putString("error/survey",message(e)).apply();
     }
   }

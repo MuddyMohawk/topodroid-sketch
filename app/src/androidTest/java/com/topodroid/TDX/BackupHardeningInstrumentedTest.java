@@ -70,6 +70,49 @@ public class BackupHardeningInstrumentedTest {
     }
   }
 
+  @Test public void batteryUsesForegroundClockAndSharesSurveyTraceWithoutEditingIt() throws Exception {
+    assertEquals(android.content.pm.PackageManager.PERMISSION_GRANTED,
+        jobs.context.checkCallingOrSelfPermission(android.Manifest.permission.ACCESS_WIFI_STATE));
+    long before=jobs.live().revision;
+    SurveyBattery battery=new SurveyBattery();
+    androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
+      try {
+        battery.start(jobs.context,jobs.trace,"shots",100);
+        battery.tick(60099);
+        battery.tick(60100);
+        battery.tick(60101);
+        battery.onReceive(jobs.context,new android.content.Intent(android.content.Intent.ACTION_POWER_CONNECTED));
+        battery.stop();
+        battery.tick(300000);
+        battery.start(jobs.context,jobs.trace,"sketch",400000);
+      } finally { battery.stop(); }
+    });
+    drain();
+    assertEquals(before,jobs.live().revision);
+    assertEquals(0,root.list().length);
+    List<String> samples=new ArrayList<>();
+    String project=jobs.owner();
+    try (BufferedReader in=new BufferedReader(new FileReader(new File(jobs.work,BackupTrace.FILE)))) {
+      for (String line;(line=in.readLine())!=null;) {
+        String[] fields=line.split("\t");
+        if (!"battery".equals(fields[3])) continue;
+        assertEquals(6,fields.length);
+        assertEquals(project,fields[2]);
+        assertFalse(line.contains("Kitchen"));
+        assertTrue(line.contains(" charge_uah=") && line.contains(" plugged=") && line.contains(" brightness="));
+        assertTrue(line.matches(".* wifi=(on|off|unknown) .*"));
+        assertTrue(line.matches(".* level=[0-9]+ scale=[1-9][0-9]* .*"));
+        samples.add(fields[5]);
+      }
+    }
+    assertEquals(6,samples.size());
+    String[] stages={"start","tick","change","end","start","end"};
+    for (int i=0;i<stages.length;i++) {
+      assertTrue(samples.get(i).contains("screen="+(i<4?"shots":"sketch")+" seq="+(i%4)+" edge="+stages[i]+" "));
+    }
+    assertNotEquals(samples.get(0).split(" ")[0],samples.get(4).split(" ")[0]);
+  }
+
   @Test public void leaveOnlyStillRunsAfterClosingToSurveyList() throws Exception {
     BackupPlan plan=quietPlan();
     plan.find(CLOSE).set("enabled",false);

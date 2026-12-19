@@ -29,6 +29,7 @@ public final class BackupLifecycle implements Application.ActivityLifecycleCallb
     }
   }
   private final Departures departures=new Departures();
+  private final SurveyBattery battery=new SurveyBattery();
   private final Handler ui=new Handler(Looper.getMainLooper());
   private int started;
   private Activity foreground;
@@ -47,6 +48,7 @@ public final class BackupLifecycle implements Application.ActivityLifecycleCallb
     @Override public void run() {
       if (foreground==null || session==null) return;
       account(BackupJobs.TICK);
+      battery.tick(SystemClock.elapsedRealtime());
       warning();
       ui.postDelayed(this,15000);
     }
@@ -107,6 +109,8 @@ public final class BackupLifecycle implements Application.ActivityLifecycleCallb
       background=false;
       foreground=a;
       since=SystemClock.elapsedRealtime();
+      battery.start(session.context,session.trace,a instanceof DrawingWindow?"sketch":
+          a instanceof ShotWindow?"shots":a instanceof BackupActivity?"backups":"survey",since);
       warning();
       ui.removeCallbacks(clock);
       ui.postDelayed(clock,15000);
@@ -117,6 +121,7 @@ public final class BackupLifecycle implements Application.ActivityLifecycleCallb
 
   @Override public void onActivityPaused(Activity a) {
     if (a!=foreground) return;
+    battery.stop();
     account(BackupJobs.TICK);
     foreground=null;
     since=0;

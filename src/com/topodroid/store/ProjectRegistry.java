@@ -118,12 +118,16 @@ public final class ProjectRegistry implements Closeable {
     }
   }
 
+  public synchronized String projectUuidHex(long sid) {
+    try (Cursor c = catalog.rawQuery("SELECT hex(uuid) FROM project WHERE sid=?",new String[]{Long.toString(sid)})) {
+      return c.moveToFirst() ? c.getString(0) : null;
+    }
+  }
+
   /** A copied work folder must not consume this tablet's outstanding captures for the original. */
   public synchronized String localProjectKey(long sid) {
-    try (Cursor c = catalog.rawQuery("SELECT hex(uuid) FROM project WHERE sid=?",new String[]{Long.toString(sid)})) {
-      if (!c.moveToFirst()) return null;
-      return localProjectKey(c.getString(0));
-    }
+    String id=projectUuidHex(sid);
+    return id==null ? null : localProjectKey(id);
   }
 
   public String localProjectKey(String uuidHex) {
